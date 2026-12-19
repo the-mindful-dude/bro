@@ -2,6 +2,12 @@
 name = "bro"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
+description = "A practical filesystem management utility for the command line."
+readme = "README.md"
+repository = "https://github.com/the-mindful-dude/bro"
+keywords = ["cli", "filesystem", "file-management"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 anyhow = "1.0.105"
