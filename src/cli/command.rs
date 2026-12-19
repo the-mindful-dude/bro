@@ -1,29 +1,26 @@
+use crate::filesystem::{delete};
+use super::create::{handle_create_commands, CreateArgs};
+use super::delete::{handle_delete_commands, DeleteArgs};
+
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use crate::filesystem::{create, delete};
-
 
 #[derive(Parser)]
-#[command(name = "bro", version, about= "A filesystem management CLI.")]
+#[command(name = "bro", version, about = "A filesystem management CLI.")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
-    #[arg(short, long, global=true)]
+    #[arg(short, long, global = true)]
     verbose: bool,
-    #[arg(short, long, global=true)]
-    force: bool
+    #[arg(short, long, global = true)]
+    force: bool,
 }
 
 #[derive(Subcommand)]
 enum Commands {
-    Create{
-        path: PathBuf
-    },
-    Delete{
-        path: PathBuf,
-        #[arg(short, long)]
-        recursive: bool
-    }
+    /// Create files or folders
+    Create(CreateArgs),
+    Delete(DeleteArgs),
 }
 
 pub fn run() {
@@ -32,15 +29,10 @@ pub fn run() {
     if cli.verbose {
         println!("[DEBUG] verbose mode is on");
     }
+    cli.get_app_context();
 
     match cli.command {
-        Commands::Create { path } => {
-            println!("received path: {}", path.display());
-            create::create()
-        },
-        Commands::Delete { path, recursive } => {
-            println!("received path and recursive: {}, {}", path.display(), recursive);
-            delete::delete()
-        }
+        Commands::Create(cmd) => handle_create_commands(cmd.action),
+        Commands::Delete(cmd) => handle_delete_commands(cmd.action),
     }
 }

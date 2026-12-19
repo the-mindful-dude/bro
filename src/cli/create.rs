@@ -1,8 +1,16 @@
-use clap::{Subcommand};
+use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
-#[derive(subcommand)]
-enum CreateCommands {
+use crate::filesystem::create::{create_new_file};
+
+#[derive(Args)]
+pub(super) struct CreateArgs {
+    #[command(subcommand)]
+    pub(super) action: CreateCommands
+}
+
+#[derive(Subcommand)]
+pub enum CreateCommands {
     File{
         path: PathBuf
     },
@@ -12,3 +20,17 @@ enum CreateCommands {
         recursive: bool
     }
 }
+
+pub fn handle_create_commands(cmd: CreateCommands) {
+
+    match cmd {
+        CreateCommands::File { path } => {
+            println!("create file path: {}", path.display());
+            create_new_file(&path);
+        },
+        CreateCommands::Dir { path, recursive } => {
+            println!("create dir path: {}", path.display());
+        }
+    };
+}
+
