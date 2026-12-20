@@ -1,54 +1,94 @@
+use crate::app::context::AppContext;
+use crate::filesystem::create::{create_new_dir, create_new_file};
+
+use anyhow::Context;
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
-use crate::app::context::{AppContext};
 
-use crate::filesystem::create::create_new_file;
-
-#[derive(Args)]
-pub(super) struct CreateArgs {
+/// Arguments accepted by `bro create`.
+///
+/// Follow this pattern when adding another command group: an Args struct
+/// owns a nested Subcommand enum.
+#[derive(Debug, Args)]
+pub(crate) struct CreateArgs {
     #[command(subcommand)]
-    pub(super) action: CreateCommands,
+    action: CreateCommands,
 }
 
-struct Manager {
-    pub context: &AppContext
-}
-
-#[derive(Subcommand)]
-pub enum CreateCommands {
+#[derive(Debug, Subcommand)]
+enum CreateCommands {
+    /// Create a file.
     File {
+        /// File path to create.
         path: PathBuf,
     },
+
+    /// Create a directory, including missing parent directories.
     Dir {
+        /// Directory path to create.
         path: PathBuf,
-        #[arg(short, long)]
-        recursive: bool,
     },
 }
 
-pub fn handle_create_commands(context: &AppContext, cmd: CreateArgs) {
-    let mg = Manager{
-        context
-    };
+pub(crate) struct CreateManager;
 
-    match cmd.action {
-        CreateCommands::File { path } => {
-            println!("create file path: {}", path.display());
-            mg.create_file();
-            // create_new_file(&path);
+impl CreateManager {
+    pub(crate) fn execute(
+        &self,
+        context: &AppContext,
+        args: CreateArgs,
+    ) -> anyhow::Result<()> {
+        match args.action {
+            CreateCommands::File { path } => self.create_file(context, path),
+            CreateCommands::Dir { path } => self.create_dir(context, path),
         }
-        CreateCommands::Dir { path, recursive } => {
-            println!("create dir path: {}", path.display());
+    }
+
+    fn create_file(
+        &self,
+        context: &AppContext,
+        path: PathBuf,
+    ) -> anyhow::Result<()> {
+        let path = context.resolve_path(path);
+
+        if context.dry_run {
+            if !context.quiet {
+                println!("Would create file: {}", path.display());
+            }
+            return Ok(());
         }
-    };
-}
 
+        create_new_file(&path, context.force)
+            .with_context(|| format!("could not create file '{}'", path.display()))?;
 
-impl Manager {
-    pub fn create_file(&self)
-    {
-        println!("i am the manager");
+        if !context.quiet {
+            println!("Created file: {}", path.display());
+        }
+
+        Ok(())
+    }
+
+    fn create_dir(
+        &self,
+        context: &AppContext,
+        path: PathBuf,
+    ) -> anyhow::Result<()> {
+        let path = context.resolve_path(path);
+
+        if context.dry_run {
+            if !context.quiet {
+                println!("Would create directory: {}", path.display());
+            }
+            return Ok(());
+        }
+
+        create_new_dir(&path)
+            .with_context(|| format!("could not create directory '{}'", path.display()))?;
+
+        if !context.quiet {
+            println!("Created directory: {}", path.display());
+        }
+
+        Ok(())
     }
 }
-
-
