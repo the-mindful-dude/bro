@@ -1,31 +1,53 @@
+use crate::app::context::AppContext;
+
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
-#[derive(Args)]
-pub(super) struct DeleteArgs {
+/// Arguments accepted by `bro delete`.
+#[derive(Debug, Args)]
+pub(crate) struct DeleteArgs {
     #[command(subcommand)]
-    pub(super) action: DeleteCommands,
+    action: DeleteCommands,
 }
 
-#[derive(Subcommand)]
-pub enum DeleteCommands {
+#[derive(Debug, Subcommand)]
+enum DeleteCommands {
+    /// Delete a file.
     File {
+        /// File path to delete.
         path: PathBuf,
     },
+
+    /// Delete a directory.
     Dir {
+        /// Directory path to delete.
         path: PathBuf,
-        #[arg(short, long)]
-        recursive: bool,
     },
 }
 
-pub fn handle_delete_commands(cmd: DeleteArgs) {
-    match cmd.action {
-        DeleteCommands::File { path } => {
-            println!("delete file path: {}", path.display());
+pub(crate) struct DeleteManager;
+
+impl DeleteManager {
+    pub(crate) fn execute(
+        &self,
+        context: &AppContext,
+        args: DeleteArgs,
+    ) -> anyhow::Result<()> {
+        match args.action {
+            DeleteCommands::File { path } => {
+                let path = context.resolve_path(path);
+                println!("Delete file operation is not implemented yet: {}", path.display());
+            }
+            DeleteCommands::Dir { path } => {
+                let path = context.resolve_path(path);
+                if context.recursive {
+                    println!("Recursive directory deletion is not implemented yet: {}", path.display());
+                } else {
+                    println!("Directory deletion is not implemented yet: {}", path.display());
+                }
+            }
         }
-        DeleteCommands::Dir { path, recursive } => {
-            println!("delete dir path: {}", path.display());
-        }
-    };
+
+        Ok(())
+    }
 }
