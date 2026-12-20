@@ -4,30 +4,28 @@ use std::path::PathBuf;
 #[derive(Args)]
 pub(super) struct DeleteArgs {
     #[command(subcommand)]
-    pub(super) action: DeleteCommands
+    pub(super) action: DeleteCommands,
 }
 
 #[derive(Subcommand)]
 pub enum DeleteCommands {
-    File{
-        path: PathBuf
+    File {
+        path: PathBuf,
     },
-    Dir{
+    Dir {
         path: PathBuf,
         #[arg(short, long)]
-        recursive: bool
-    }
+        recursive: bool,
+    },
 }
 
-pub fn handle_delete_commands(cmd: DeleteCommands) {
-
-    match cmd {
+pub fn handle_delete_commands(cmd: DeleteArgs) {
+    match cmd.action {
         DeleteCommands::File { path } => {
             println!("delete file path: {}", path.display());
-        },
+        }
         DeleteCommands::Dir { path, recursive } => {
             println!("delete dir path: {}", path.display());
         }
     };
 }
-
