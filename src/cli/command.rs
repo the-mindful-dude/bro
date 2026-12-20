@@ -1,5 +1,6 @@
 use super::create::CreateArgs;
 use super::delete::DeleteArgs;
+use super::copy::CopyArgs;
 use crate::app::{application::Application, context::AppContext};
 
 use clap::{Parser, Subcommand};
@@ -50,6 +51,9 @@ pub(crate) enum Commands {
 
     /// Delete files or directories.
     Delete(DeleteArgs),
+
+    /// Copy file and directory
+    Copy(CopyArgs),
 }
 
 pub(crate) fn run_cli() -> anyhow::Result<()> {

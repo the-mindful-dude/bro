@@ -1,7 +1,9 @@
 use crate::app::context::AppContext;
+use crate::filesystem::delete::{delete_dir, delete_file};
 
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
+use anyhow::Context;
 
 /// Arguments accepted by `bro delete`.
 #[derive(Debug, Args)]
@@ -34,18 +36,56 @@ impl DeleteManager {
         args: DeleteArgs,
     ) -> anyhow::Result<()> {
         match args.action {
-            DeleteCommands::File { path } => {
-                let path = context.resolve_path(path);
-                println!("Delete file operation is not implemented yet: {}", path.display());
+            DeleteCommands::File { path } => self.delete_file(context, path),
+            DeleteCommands::Dir { path } => self.delete_dir(context, path),
+        }.expect("Cannot perform operation");
+
+        Ok(())
+    }
+
+    fn delete_file(
+        &self,
+        context: &AppContext,
+        path: PathBuf
+    ) -> anyhow::Result<()> {
+        let path = context.resolve_path(path);
+
+        if context.dry_run {
+            if !context.quiet {
+                println!("Would delete file: {}", path.display());
             }
-            DeleteCommands::Dir { path } => {
-                let path = context.resolve_path(path);
-                if context.recursive {
-                    println!("Recursive directory deletion is not implemented yet: {}", path.display());
-                } else {
-                    println!("Directory deletion is not implemented yet: {}", path.display());
-                }
+            return Ok(());
+        }
+
+        delete_file(&path)
+            .with_context(|| format!("\nError deleting file: {}", path.display()))?;
+
+        if !context.quiet {
+            println!("Deleted file: {}", path.display());
+        }
+
+        Ok(())
+    }
+
+    fn delete_dir(
+        &self,
+        context: &AppContext,
+        path: PathBuf
+    ) -> anyhow::Result<()> {
+        let path = context.resolve_path(path);
+
+        if context.dry_run {
+            if !context.quiet {
+                println!("Would delete directory: {}", path.display());
             }
+            return Ok(());
+        }
+
+        delete_dir(&path, context.recursive)
+            .with_context(|| format!("\nError deleting directory: {}", path.display()))?;
+
+        if !context.quiet {
+            println!("Deleted directory: {}", path.display());
         }
 
         Ok(())

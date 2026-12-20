@@ -2,6 +2,7 @@ use crate::cli::{
     command::Commands,
     create::CreateManager,
     delete::DeleteManager,
+    copy::CopyManager,
 };
 
 use super::context::AppContext;
@@ -20,12 +21,9 @@ impl Application {
 
     pub fn execute(&self, command: Commands) -> anyhow::Result<()> {
         match command {
-            Commands::Create(args) => {
-                CreateManager.execute(&self.context, args)
-            }
-            Commands::Delete(args) => {
-                DeleteManager.execute(&self.context, args)
-            }
+            Commands::Create(args) => CreateManager.execute(&self.context, args),
+            Commands::Delete(args) =>  DeleteManager.execute(&self.context, args),
+            Commands::Copy(args) => CopyManager.execute(&self.context, args),
         }
     }
 }
