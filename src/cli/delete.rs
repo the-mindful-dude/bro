@@ -1,9 +1,9 @@
 use crate::app::context::AppContext;
 use crate::filesystem::delete::{delete_dir, delete_file};
 
+use anyhow::Context;
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
-use anyhow::Context;
 
 /// Arguments accepted by `bro delete`.
 #[derive(Debug, Args)]
@@ -30,24 +30,17 @@ enum DeleteCommands {
 pub(crate) struct DeleteManager;
 
 impl DeleteManager {
-    pub(crate) fn execute(
-        &self,
-        context: &AppContext,
-        args: DeleteArgs,
-    ) -> anyhow::Result<()> {
+    pub(crate) fn execute(&self, context: &AppContext, args: DeleteArgs) -> anyhow::Result<()> {
         match args.action {
             DeleteCommands::File { path } => self.delete_file(context, path),
             DeleteCommands::Dir { path } => self.delete_dir(context, path),
-        }.expect("Cannot perform operation");
+        }
+        .expect("Cannot perform operation");
 
         Ok(())
     }
 
-    fn delete_file(
-        &self,
-        context: &AppContext,
-        path: PathBuf
-    ) -> anyhow::Result<()> {
+    fn delete_file(&self, context: &AppContext, path: PathBuf) -> anyhow::Result<()> {
         let path = context.resolve_path(path);
 
         if context.dry_run {
@@ -57,8 +50,7 @@ impl DeleteManager {
             return Ok(());
         }
 
-        delete_file(&path)
-            .with_context(|| format!("\nError deleting file: {}", path.display()))?;
+        delete_file(&path).with_context(|| format!("\nError deleting file: {}", path.display()))?;
 
         if !context.quiet {
             println!("Deleted file: {}", path.display());
@@ -67,11 +59,7 @@ impl DeleteManager {
         Ok(())
     }
 
-    fn delete_dir(
-        &self,
-        context: &AppContext,
-        path: PathBuf
-    ) -> anyhow::Result<()> {
+    fn delete_dir(&self, context: &AppContext, path: PathBuf) -> anyhow::Result<()> {
         let path = context.resolve_path(path);
 
         if context.dry_run {

@@ -33,22 +33,14 @@ enum CreateCommands {
 pub(crate) struct CreateManager;
 
 impl CreateManager {
-    pub(crate) fn execute(
-        &self,
-        context: &AppContext,
-        args: CreateArgs,
-    ) -> anyhow::Result<()> {
+    pub(crate) fn execute(&self, context: &AppContext, args: CreateArgs) -> anyhow::Result<()> {
         match args.action {
             CreateCommands::File { path } => self.create_file(context, path),
             CreateCommands::Dir { path } => self.create_dir(context, path),
         }
     }
 
-    fn create_file(
-        &self,
-        context: &AppContext,
-        path: PathBuf,
-    ) -> anyhow::Result<()> {
+    fn create_file(&self, context: &AppContext, path: PathBuf) -> anyhow::Result<()> {
         let path = context.resolve_path(path);
 
         if context.dry_run {
@@ -68,11 +60,7 @@ impl CreateManager {
         Ok(())
     }
 
-    fn create_dir(
-        &self,
-        context: &AppContext,
-        path: PathBuf,
-    ) -> anyhow::Result<()> {
+    fn create_dir(&self, context: &AppContext, path: PathBuf) -> anyhow::Result<()> {
         let path = context.resolve_path(path);
 
         if context.dry_run {

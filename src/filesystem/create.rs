@@ -7,7 +7,10 @@ use std::path::Path;
 /// Existing files are rejected unless `force` is true. With force enabled,
 /// an existing file is truncated and replaced.
 pub fn create_new_file(path: &Path, force: bool) -> io::Result<()> {
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         fs::create_dir_all(parent)?;
     }
 
