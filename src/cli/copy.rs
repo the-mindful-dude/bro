@@ -1,5 +1,5 @@
 use crate::app::context::AppContext;
-use crate::filesystem::{copy::copy, create::create_new_file};
+use crate::filesystem::{copy::copy};
 
 use anyhow::Context;
 use clap::{Args, Subcommand};
@@ -12,12 +12,17 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Args)]
 pub(crate) struct CopyArgs {
     #[command(subcommand)]
-    action: CopyCommands,
+    action: Option<CopyCommands>,
+
+    /// Source file to copy.
+    source: Option<PathBuf>,
+    /// Destination path
+    destination: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
 enum CopyCommands {
-    /// Copy a file to another file or directory.
+    /// Copy a file to another file or directory. to be specific
     File {
         /// Source file to copy.
         source: PathBuf,
@@ -25,7 +30,7 @@ enum CopyCommands {
         destination: PathBuf,
     },
 
-    /// Copy a directory to another directory.
+    /// Copy a directory to another directory. to be specific
     Dir {
         /// Directory source path to copy.
         source: PathBuf,
@@ -39,14 +44,21 @@ pub(crate) struct CopyManager;
 impl CopyManager {
     pub(crate) fn execute(&self, context: &AppContext, args: CopyArgs) -> anyhow::Result<()> {
         match args.action {
-            CopyCommands::File {
+            Some(CopyCommands::File {
                 source,
                 destination,
-            } => self.copy_file(context, source, destination),
-            CopyCommands::Dir {
+            }) => self.copy_file(context, source, destination),
+            Some(CopyCommands::Dir {
                 source,
                 destination,
-            } => self.copy_dir(context, source, destination),
+            }) => self.copy_dir(context, source, destination),
+            _ => {
+                if Some(&args.source).is_some() && Some(&args.destination).is_some() {
+                    self.copy_all(&context, args.source, args.destination)?;
+                    return Ok(())
+                }
+                Ok(())
+            }
         }
     }
 
@@ -61,81 +73,15 @@ impl CopyManager {
 
         if !source.try_exists()? {
             println!("Source file '{}' does not exist.", source.display());
-        } else if source.try_exists()? && !source.is_file() {
-            println!(
-                "Expected a file for source, but received a directory instead, '{}'",
-                source.display()
-            );
-            return Ok(());
+            return Ok(())
+        }
+        
+        if source.is_dir() {
+            println!("Expected a file for source but received '{}'", source.display());
+            return Ok(())
         }
 
-        if destination.try_exists()? {
-            if context.dry_run {
-                if !context.quiet {
-                    println!(
-                        "Would copy file: '{}' to '{}'",
-                        source.display(),
-                        destination.display()
-                    );
-                }
-                return Ok(());
-            }
-
-            if destination.is_dir() {
-                let path = &destination;
-                let file_name = source.file_name();
-                match file_name {
-                    Some(file) => {
-                        let path = path.join(file);
-                        create_new_file((&path).as_ref(), context.force)
-                            .with_context(|| format!("Cannot create file '{}'", path.display()))?;
-
-                        copy(&source, &path).with_context(|| {
-                            format!(
-                                "\ncould not copy file '{}' to destination '{}'",
-                                source.display(),
-                                path.display()
-                            )
-                        })?;
-
-                        if !context.quiet {
-                            println!(
-                                "Copied file: '{}' to '{}'",
-                                source.display(),
-                                path.display()
-                            );
-                        }
-                    }
-                    None => {}
-                }
-            } else {
-                copy(&source, &destination).with_context(|| {
-                    format!(
-                        "\ncould not copy file '{}' to destination '{}'",
-                        source.display(),
-                        destination.display()
-                    )
-                })?;
-
-                if !context.quiet {
-                    println!(
-                        "Copied file: '{}' to '{}'",
-                        source.display(),
-                        destination.display()
-                    );
-                }
-            }
-
-            return Ok(());
-        }
-
-        copy(&source, &destination).with_context(|| {
-            format!(
-                "\ncould not copy file '{}' to destination '{}'",
-                source.display(),
-                destination.display()
-            )
-        })?;
+        copy(&source, &destination, true)?;
 
         if !context.quiet {
             println!(
@@ -157,6 +103,16 @@ impl CopyManager {
         let source = context.resolve_path(source);
         let destination = context.resolve_path(destination);
 
+        if !source.try_exists()? {
+            println!("Source file '{}' does not exist.", source.display());
+            return Ok(())
+        }
+
+        if source.is_file() {
+            println!("Expected a directory for source but received '{}'", source.display());
+            return Ok(())
+        }
+
         if context.dry_run {
             if !context.quiet {
                 println!(
@@ -168,7 +124,7 @@ impl CopyManager {
             return Ok(());
         }
 
-        copy(&source, &destination).with_context(|| {
+        copy(&source, &destination, context.force).with_context(|| {
             format!(
                 "\ncould not copy directory '{}' to destination '{}'",
                 source.display(),
@@ -179,6 +135,33 @@ impl CopyManager {
         if !context.quiet {
             println!(
                 "Copied directory: '{}' to '{}'",
+                source.display(),
+                destination.display()
+            );
+        }
+
+        Ok(())
+    }
+
+    fn copy_all(
+        &self,
+        context: &AppContext,
+        source: Option<PathBuf>,
+        destination: Option<PathBuf>,
+    ) -> anyhow::Result<()> {
+        let source = context.resolve_path(source.expect("Target must be provided"));
+        let destination = context.resolve_path(destination.expect("Destination must be provided"));
+
+        if !source.try_exists()? {
+            println!("Source file '{}' does not exist.", source.display());
+            return Ok(())
+        }
+
+        copy(&source, &destination, context.force)?;
+
+        if !context.quiet {
+            println!(
+                "Copied file: '{}' to '{}'",
                 source.display(),
                 destination.display()
             );
