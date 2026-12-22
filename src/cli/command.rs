@@ -3,6 +3,7 @@ use super::create::CreateArgs;
 use super::delete::DeleteArgs;
 use crate::app::{application::Application, context::AppContext};
 
+use crate::utils::ui::Ui;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -59,6 +60,8 @@ pub(crate) enum Commands {
 pub(crate) fn run_cli() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
+    let ui = Ui::new(cli.quiet, cli.verbose);
+
     let process_cwd = std::env::current_dir()?;
     let cwd = cli
         .cwd
@@ -81,6 +84,7 @@ pub(crate) fn run_cli() -> anyhow::Result<()> {
         yes: cli.yes,
         json: cli.json,
         dry_run: cli.dry_run,
+        ui,
     };
 
     Application::new(context).execute(cli.command)

@@ -77,7 +77,6 @@ pub fn copy(
     ))
 }
 
-
 #[cfg(test)]
 mod test {
     use super::*;
@@ -135,7 +134,10 @@ mod test {
 
         // Contents land directly inside `source/`, NOT `source/target/`
         assert_eq!(fs::read_to_string(dst_dir.join("a.txt"))?, "file a");
-        assert_eq!(fs::read_to_string(dst_dir.join("nested").join("b.txt"))?, "file b");
+        assert_eq!(
+            fs::read_to_string(dst_dir.join("nested").join("b.txt"))?,
+            "file b"
+        );
         assert!(!dst_dir.join("target").exists());
 
         Ok(())

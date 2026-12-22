@@ -1,5 +1,5 @@
 use crate::app::context::AppContext;
-use crate::filesystem::{copy::copy};
+use crate::filesystem::copy::copy;
 
 use anyhow::Context;
 use clap::{Args, Subcommand};
@@ -55,7 +55,7 @@ impl CopyManager {
             _ => {
                 if Some(&args.source).is_some() && Some(&args.destination).is_some() {
                     self.copy_all(&context, args.source, args.destination)?;
-                    return Ok(())
+                    return Ok(());
                 }
                 Ok(())
             }
@@ -73,22 +73,35 @@ impl CopyManager {
 
         if !source.try_exists()? {
             println!("Source file '{}' does not exist.", source.display());
-            return Ok(())
+            return Ok(());
         }
-        
+
         if source.is_dir() {
-            println!("Expected a file for source but received '{}'", source.display());
-            return Ok(())
+            println!(
+                "Expected a file for source but received '{}'",
+                source.display()
+            );
+            return Ok(());
+        }
+
+        if context.dry_run {
+            if !context.quiet {
+                context.ui.info(format!(
+                    "Starting copy: {:?} -> {:?} (force={})",
+                    source, destination, context.force
+                ));
+            }
+            return Ok(());
         }
 
         copy(&source, &destination, true)?;
 
         if !context.quiet {
-            println!(
-                "Copied file: '{}' to '{}'",
+            context.ui.success(format!(
+                "Copied {} to {}",
                 source.display(),
                 destination.display()
-            );
+            ));
         }
 
         Ok(())
@@ -104,25 +117,32 @@ impl CopyManager {
         let destination = context.resolve_path(destination);
 
         if !source.try_exists()? {
-            println!("Source file '{}' does not exist.", source.display());
-            return Ok(())
+            context.ui.error(format!(
+                "Source file '{}' does not exist.",
+                source.display()
+            ));
+            return Ok(());
         }
 
         if source.is_file() {
-            println!("Expected a directory for source but received '{}'", source.display());
-            return Ok(())
+            context.ui.error(format!(
+                "Expected a directory for source but received '{}'",
+                source.display()
+            ));
+            return Ok(());
         }
 
         if context.dry_run {
             if !context.quiet {
-                println!(
-                    "Would copy directory: '{}' to '{}'",
-                    source.display(),
-                    destination.display()
-                );
+                context.ui.info(format!(
+                    "Starting copy: {:?} -> {:?} (force={})",
+                    source, destination, context.force
+                ));
             }
             return Ok(());
         }
+
+        let pb = context.ui.progress_bar(0, "Copying...");
 
         copy(&source, &destination, context.force).with_context(|| {
             format!(
@@ -132,12 +152,14 @@ impl CopyManager {
             )
         })?;
 
+        pb.finish_and_clear();
+
         if !context.quiet {
-            println!(
-                "Copied directory: '{}' to '{}'",
+            context.ui.success(format!(
+                "Copied {} to {}",
                 source.display(),
                 destination.display()
-            );
+            ));
         }
 
         Ok(())
@@ -153,18 +175,21 @@ impl CopyManager {
         let destination = context.resolve_path(destination.expect("Destination must be provided"));
 
         if !source.try_exists()? {
-            println!("Source file '{}' does not exist.", source.display());
-            return Ok(())
+            context.ui.error(format!(
+                "Source file '{}' does not exist.",
+                source.display()
+            ));
+            return Ok(());
         }
 
         copy(&source, &destination, context.force)?;
 
         if !context.quiet {
-            println!(
-                "Copied file: '{}' to '{}'",
+            context.ui.success(format!(
+                "Copied {} to {}",
                 source.display(),
                 destination.display()
-            );
+            ));
         }
 
         Ok(())

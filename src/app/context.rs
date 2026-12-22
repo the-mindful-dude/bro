@@ -1,3 +1,4 @@
+use crate::utils::ui::Ui;
 use std::path::{Path, PathBuf};
 
 /// Runtime settings shared by command managers.
@@ -15,6 +16,8 @@ pub struct AppContext {
     pub yes: bool,
     pub json: bool,
     pub dry_run: bool,
+
+    pub ui: Ui,
 }
 
 impl AppContext {
