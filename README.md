@@ -1,4 +1,4 @@
-<h1 align="center">bro</h1>
+# bro
 
 <p align="center">
   Filesystem commands that read like plain English.
@@ -20,46 +20,50 @@ But bro is about more than managing files. It is built around a simple principle
 
 Many command-line tools optimize for the fewest keystrokes. Over time, short options, abbreviations, aliases, and special command patterns can make the interface harder to learn than the work it is supposed to simplify.
 
-bro takes a different approach. It favors familiar words and explicit command shapes:
+bro takes a different approach. It favors familiar words and explicit command shapes, while keeping resource words optional when the paths make the intent clear:
 
 ```bash
+bro create main.ts packages/
 bro create file main.ts
-bro create dir src/components
-bro copy file main.ts README.md --to backup/
+bro copy src/ resource/
+bro copy src/ packages/ -t project/
 bro delete file old-notes.txt
 ```
 
 This is intentionally more descriptive than a compressed command such as `bro -c -f main.ts`. The objective is not to make every command as short as possible. It is to reduce the mental effort required to use it.
 
-Once you understand `bro create file`, the shape of `bro copy file`, `bro move file`, and `bro delete file` is easy to anticipate, even when you are using them for the first time. The command tells you what it will do before you run it.
+Use `file` or `dir` when you want to enforce a resource type. Leave the resource word out for shorthand behavior: create infers from an existing path or trailing directory separator, while copy detects each source from the filesystem.
 
 ## Commands that feel consistent
 
 The command grammar follows one predictable structure:
 
 ```text
-bro [global-options] <action> <resource> [arguments] [options]
+bro [global-options] <action> [resource] [arguments] [options]
 ```
 
-The action describes what you want to do. The resource identifies what you want to work with. Paths and options follow.
+The action describes what you want to do. The resource is optional for commands that can infer it. Paths and options follow.
 
 ```bash
-# Create several files or directories
-bro create file src/main.rs src/lib.rs README.md
-bro create dir src/commands src/services tests
+# Create files and directories together
+bro create main.ts packages/
 
-# Copy one file or several files
-bro copy file main.rs --to backup/
-bro copy file main.rs lib.rs README.md --to backup/
+# Explicitly create only files or only directories
+bro create file src/main.rs src/lib.rs
+bro create dir src/commands src/services
 
-# Copy a directory
-bro copy dir src --to backup/
+# Copy a file or directory
+bro copy main.ts backup/
+bro copy src/ resource/
+
+# Copy multiple sources, including files and directories
+bro copy src/ packages/ -t project/
 
 # Preview an operation
-bro --dry-run copy file main.rs README.md --to backup/
+bro --dry-run copy src/ packages/ -t project/
 ```
 
-bro creates missing parent directories when creating files and directories. Multi-source file copying uses an explicit `--to` destination, so the destination is never confused with another source path.
+bro creates missing parent directories when creating files and directories. Multi-source copy uses an explicit `--to` destination, so the destination is never confused with another source path.
 
 ## Designed for people and scripts
 
