@@ -150,3 +150,53 @@ fn write_json(response: &CommandResponse) -> io::Result<()> {
         .map_err(|error| io::Error::new(io::ErrorKind::Other, error))?;
     output.write_all(b"\n")
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_shorthand_create_with_file_and_directory_paths() {
+        let cli = Cli::try_parse_from(["bro", "create", "main.ts", "packages/"])
+            .expect("shorthand create syntax should parse");
+
+        assert!(matches!(cli.command, Commands::Create(_)));
+    }
+
+    #[test]
+    fn parses_explicit_create_resource_type() {
+        let cli = Cli::try_parse_from(["bro", "create", "file", "main.ts"])
+            .expect("explicit file create syntax should parse");
+
+        assert!(matches!(cli.command, Commands::Create(_)));
+    }
+
+    #[test]
+    fn parses_shorthand_copy_with_positional_destination() {
+        let cli = Cli::try_parse_from(["bro", "copy", "src/", "resource/"])
+            .expect("shorthand copy syntax should parse");
+
+        assert!(matches!(cli.command, Commands::Copy(_)));
+    }
+
+    #[test]
+    fn parses_multiple_copy_sources_with_to_option() {
+        let cli = Cli::try_parse_from([
+            "bro", "copy", "src/", "packages/", "-t", "project/",
+        ])
+        .expect("multi-source copy syntax should parse");
+
+        assert!(matches!(cli.command, Commands::Copy(_)));
+    }
+
+    #[test]
+    fn parses_explicit_copy_resource_type() {
+        let cli = Cli::try_parse_from([
+            "bro", "copy", "file", "main.ts", "--to", "backup/",
+        ])
+        .expect("explicit file copy syntax should parse");
+
+        assert!(matches!(cli.command, Commands::Copy(_)));
+    }
+}
