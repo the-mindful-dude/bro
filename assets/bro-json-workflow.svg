@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="auto" viewBox="0 0 1000 620" role="img" aria-labelledby="title desc">
+  <title id="title">bro structured output preview</title>
+  <desc id="desc">An animated terminal showing a multi-source copy command and the matching structured JSON response.</desc>
+  <defs>
+    <linearGradient id="shell2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#131c28"/>
+      <stop offset="1" stop-color="#0b1119"/>
+    </linearGradient>
+    <linearGradient id="top2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#202b39"/>
+      <stop offset="1" stop-color="#17212d"/>
+    </linearGradient>
+    <filter id="shadow2" x="-20%" y="-20%" width="140%" height="150%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .muted { fill: #8c9bad; }
+      .white { fill: #e8eef5; }
+      .green { fill: #a8d9bb; }
+      .blue { fill: #9ab9db; }
+      .gold { fill: #d7c28e; }
+      .line { opacity: 0; animation: enter .45s ease-out forwards; animation-delay: var(--delay); }
+      .caret { animation: blink .9s steps(2, start) infinite; }
+      @keyframes enter {
+        from { opacity: 0; transform: translateY(6px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes blink { 50% { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) {
+        .line { animation: none; opacity: 1; }
+        .caret { animation: none; }
+      }
+    </style>
+  </defs>
+
+  <rect x="50" y="42" width="900" height="540" rx="22" fill="#000000" opacity=".3" filter="url(#shadow2)"/>
+  <rect x="32" y="24" width="936" height="560" rx="18" fill="url(#shell2)" stroke="#344254" stroke-width="1.5"/>
+  <path d="M50 24h900a18 18 0 0 1 18 18v44H32V42a18 18 0 0 1 18-18z" fill="url(#top2)"/>
+  <path d="M32 86h936" stroke="#344254"/>
+  <circle cx="62" cy="55" r="6" fill="#8793a1"/>
+  <circle cx="84" cy="55" r="6" fill="#657587"/>
+  <circle cx="106" cy="55" r="6" fill="#536477"/>
+  <text x="500" y="60" text-anchor="middle" class="mono muted" font-size="13">bro  /  structured response</text>
+  <text x="920" y="60" text-anchor="end" class="mono muted" font-size="11">JSON MODE</text>
+
+  <g class="line" style="--delay:.35s">
+    <text x="66" y="126" class="mono green" font-size="16">$</text>
+    <text x="90" y="126" class="mono white" font-size="16">bro copy file main.rs README.md --to backup/ --json</text>
+  </g>
+
+  <g class="line" style="--delay:1s">
+    <text x="72" y="171" class="mono muted" font-size="15">{</text>
+  </g>
+  <g class="line" style="--delay:1.2s">
+    <text x="100" y="200" class="mono blue" font-size="14">"schema_version"</text>
+    <text x="265" y="200" class="mono muted" font-size="14">:</text>
+    <text x="282" y="200" class="mono gold" font-size="14">1,</text>
+  </g>
+  <g class="line" style="--delay:1.4s">
+    <text x="100" y="229" class="mono blue" font-size="14">"exit_code"</text>
+    <text x="215" y="229" class="mono muted" font-size="14">:</text>
+    <text x="232" y="229" class="mono green" font-size="14">0,</text>
+  </g>
+  <g class="line" style="--delay:1.6s">
+    <text x="100" y="258" class="mono blue" font-size="14">"stdout"</text>
+    <text x="190" y="258" class="mono muted" font-size="14">: [</text>
+  </g>
+  <g class="line" style="--delay:1.8s">
+    <text x="128" y="287" class="mono green" font-size="13">"Copied main.rs to backup/main.rs",</text>
+  </g>
+  <g class="line" style="--delay:2s">
+    <text x="128" y="314" class="mono green" font-size="13">"Copied README.md to backup/README.md"</text>
+  </g>
+  <g class="line" style="--delay:2.2s">
+    <text x="100" y="343" class="mono muted" font-size="14">],</text>
+  </g>
+  <g class="line" style="--delay:2.4s">
+    <text x="100" y="372" class="mono blue" font-size="14">"stderr"</text>
+    <text x="190" y="372" class="mono muted" font-size="14">: [],</text>
+  </g>
+  <g class="line" style="--delay:2.6s">
+    <text x="100" y="401" class="mono blue" font-size="14">"data"</text>
+    <text x="164" y="401" class="mono muted" font-size="14">: {</text>
+  </g>
+  <g class="line" style="--delay:2.8s">
+    <text x="128" y="430" class="mono blue" font-size="13">"resource_type"</text>
+    <text x="270" y="430" class="mono muted" font-size="13">:</text>
+    <text x="287" y="430" class="mono gold" font-size="13">"file",</text>
+  </g>
+  <g class="line" style="--delay:3s">
+    <text x="128" y="459" class="mono blue" font-size="13">"total"</text>
+    <text x="195" y="459" class="mono muted" font-size="13">:</text>
+    <text x="212" y="459" class="mono gold" font-size="13">2,</text>
+    <text x="263" y="459" class="mono blue" font-size="13">"succeeded"</text>
+    <text x="370" y="459" class="mono muted" font-size="13">:</text>
+    <text x="387" y="459" class="mono gold" font-size="13">2,</text>
+    <text x="438" y="459" class="mono blue" font-size="13">"failed"</text>
+    <text x="514" y="459" class="mono muted" font-size="13">:</text>
+    <text x="531" y="459" class="mono gold" font-size="13">0</text>
+  </g>
+  <g class="line" style="--delay:3.2s">
+    <text x="100" y="488" class="mono muted" font-size="14">},</text>
+  </g>
+  <g class="line" style="--delay:3.4s">
+    <text x="100" y="517" class="mono blue" font-size="14">"metadata"</text>
+    <text x="207" y="517" class="mono muted" font-size="14">: {</text>
+  </g>
+  <g class="line" style="--delay:3.6s">
+    <text x="128" y="546" class="mono blue" font-size="13">"command"</text>
+    <text x="230" y="546" class="mono muted" font-size="13">:</text>
+    <text x="247" y="546" class="mono gold" font-size="13">"copy",</text>
+    <text x="340" y="546" class="mono blue" font-size="13">"duration_ms"</text>
+    <text x="466" y="546" class="mono muted" font-size="13">:</text>
+    <text x="483" y="546" class="mono gold" font-size="13">15</text>
+  </g>
+
+  <rect x="72" y="554" width="10" height="18" rx="1" fill="#dce7f1" class="caret" opacity="0"/>
+  <text x="930" y="570" text-anchor="end" class="mono muted" font-size="11">one response shape  /  command-specific data</text>
+</svg>

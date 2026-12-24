@@ -1,145 +1,126 @@
-use fs_extra::dir::{self, CopyOptions};
-use fs_extra::file;
+use fs_extra::{dir, file};
 use std::fs;
 use std::path::Path;
 
-pub fn copy(
-    src: impl AsRef<Path>,
-    dst: impl AsRef<Path>,
+pub fn copy_file_with_progress(
+    source: &Path,
+    destination: &Path,
     force: bool,
+    mut on_progress: impl FnMut(u64, u64),
 ) -> fs_extra::error::Result<u64> {
-    let src = src.as_ref();
-    let dst = dst.as_ref();
-
-    if !src.exists() {
-        return Err(fs_extra::error::Error::new(
-            fs_extra::error::ErrorKind::NotFound,
-            &format!("Source path does not exist: {}", src.display()),
-        ));
+    if let Some(parent) = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
     }
 
-    // Check raw string for trailing slash (e.g. "dest/dir/")
-    let dst_str = dst.to_string_lossy();
-    let has_trailing_slash = dst_str.ends_with('/') || dst_str.ends_with('\\');
+    let mut options = file::CopyOptions::new();
+    options.overwrite = force;
 
-    // --- CASE 1: Source is a FILE ---
-    if src.is_file() {
-        // Destination is a directory if:
-        // 1. It already exists on disk as a directory
-        // 2. It ends with `/` or `\`
-        // 3. It doesn't exist yet and has no file extension (like `root.join("destination").join("dir")`)
-        let treat_dst_as_dir =
-            dst.is_dir() || has_trailing_slash || (!dst.exists() && dst.extension().is_none());
+    file::copy_with_progress(source, destination, &options, |progress| {
+        on_progress(progress.copied_bytes, progress.total_bytes);
+    })
+}
 
-        let final_dst = if treat_dst_as_dir {
-            fs::create_dir_all(dst)?;
-            let file_name = src.file_name().ok_or_else(|| {
-                fs_extra::error::Error::new(
-                    fs_extra::error::ErrorKind::InvalidFileName,
-                    "Source file has no valid filename",
-                )
-            })?;
-            dst.join(file_name)
-        } else {
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            dst.to_path_buf()
-        };
-
-        let mut file_options = file::CopyOptions::new();
-        file_options.overwrite = force;
-        return file::copy(src, final_dst, &file_options);
+pub fn copy_dir_with_progress(
+    source: &Path,
+    destination: &Path,
+    force: bool,
+    mut on_progress: impl FnMut(u64, u64),
+) -> fs_extra::error::Result<u64> {
+    if let Some(parent) = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
     }
 
-    // --- CASE 2: Source is a DIRECTORY ---
-    if src.is_dir() {
-        if dst.is_file() {
-            return Err(fs_extra::error::Error::new(
-                fs_extra::error::ErrorKind::AlreadyExists,
-                "Cannot copy a directory onto an existing file",
-            ));
-        }
+    fs::create_dir_all(destination)?;
 
-        fs::create_dir_all(dst)?;
+    let mut options = dir::CopyOptions::new();
+    options.overwrite = force;
+    options.copy_inside = true;
+    options.content_only = true;
 
-        let mut dir_options = CopyOptions::new();
-        dir_options.overwrite = force;
-        dir_options.copy_inside = true;
-        dir_options.content_only = true; // Copy contents of `src` directly into `dst` (avoids dst/src/)
-
-        return dir::copy(src, dst, &dir_options);
-    }
-
-    Err(fs_extra::error::Error::new(
-        fs_extra::error::ErrorKind::Other,
-        "Unsupported source path type",
-    ))
+    dir::copy_with_progress(source, destination, &options, |progress| {
+        on_progress(progress.copied_bytes, progress.total_bytes);
+        dir::TransitProcessResult::ContinueOrAbort
+    })
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
-    use anyhow;
     use std::fs;
-    use tempfile;
+    use tempfile::tempdir;
+
+    fn ignore_progress(_: u64, _: u64) {}
 
     #[test]
-    fn test_copy_file_to_file() -> anyhow::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
+    fn copies_file_to_exact_destination() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let source = temp.path().join("source.txt");
+        let destination = temp.path().join("nested").join("destination.txt");
 
-        let source = root.join("source.txt");
-        let destination = root.join("destination.txt");
-
-        fs::write(&source, "The normal text")?;
-        copy(&source, &destination, true)?;
-
-        assert_eq!(fs::read(&source)?, fs::read(&destination)?);
-        Ok(())
-    }
-
-    #[test]
-    fn test_copy_file_to_directory() -> anyhow::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-
-        let source = root.join("source.txt");
-        let destination = root.join("destination").join("dir");
-
-        fs::write(&source, "Test Content!")?;
-        copy(&source, &destination, true)?;
+        fs::write(&source, "source contents")?;
+        copy_file_with_progress(&source, &destination, false, ignore_progress)?;
 
         assert_eq!(
-            fs::read_to_string(&source)?,
-            fs::read_to_string(destination.join("source.txt"))?
+            fs::read_to_string(destination)?,
+            "source contents"
         );
-        assert!(destination.is_dir());
+        assert_eq!(fs::read_to_string(source)?, "source contents");
         Ok(())
     }
 
     #[test]
-    fn test_copy_dir_to_dir_without_nesting() -> anyhow::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
+    fn refuses_to_overwrite_file_without_force() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let source = temp.path().join("source.txt");
+        let destination = temp.path().join("destination.txt");
 
-        let src_dir = root.join("target");
-        let nested = src_dir.join("nested");
+        fs::write(&source, "source")?;
+        fs::write(&destination, "destination")?;
+
+        assert!(copy_file_with_progress(&source, &destination, false, ignore_progress).is_err());
+        assert_eq!(fs::read_to_string(destination)?, "destination");
+        Ok(())
+    }
+
+    #[test]
+    fn force_overwrites_existing_file() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let source = temp.path().join("source.txt");
+        let destination = temp.path().join("destination.txt");
+
+        fs::write(&source, "new contents")?;
+        fs::write(&destination, "old contents")?;
+        copy_file_with_progress(&source, &destination, true, ignore_progress)?;
+
+        assert_eq!(fs::read_to_string(destination)?, "new contents");
+        Ok(())
+    }
+
+    #[test]
+    fn copies_directory_contents_recursively() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let source = temp.path().join("source");
+        let nested = source.join("nested");
+        let destination = temp.path().join("destination");
+
         fs::create_dir_all(&nested)?;
-        fs::write(src_dir.join("a.txt"), "file a")?;
-        fs::write(nested.join("b.txt"), "file b")?;
+        fs::write(source.join("root.txt"), "root")?;
+        fs::write(nested.join("child.txt"), "child")?;
 
-        let dst_dir = root.join("source");
-        copy(&src_dir, &dst_dir, true)?;
+        copy_dir_with_progress(&source, &destination, false, ignore_progress)?;
 
-        // Contents land directly inside `source/`, NOT `source/target/`
-        assert_eq!(fs::read_to_string(dst_dir.join("a.txt"))?, "file a");
+        assert_eq!(fs::read_to_string(destination.join("root.txt"))?, "root");
         assert_eq!(
-            fs::read_to_string(dst_dir.join("nested").join("b.txt"))?,
-            "file b"
+            fs::read_to_string(destination.join("nested").join("child.txt"))?,
+            "child"
         );
-        assert!(!dst_dir.join("target").exists());
-
+        assert!(!destination.join("source").exists());
         Ok(())
     }
 }

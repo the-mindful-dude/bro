@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="auto" viewBox="0 0 1000 600" role="img" aria-labelledby="title desc">
+  <title id="title">bro terminal preview</title>
+  <desc id="desc">An animated terminal showing plain-language create and copy commands with their results.</desc>
+  <defs>
+    <linearGradient id="shell" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#131c28"/>
+      <stop offset="1" stop-color="#0b1119"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#202b39"/>
+      <stop offset="1" stop-color="#17212d"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .muted { fill: #8c9bad; }
+      .white { fill: #e8eef5; }
+      .green { fill: #a8d9bb; }
+      .blue { fill: #9ab9db; }
+      .line { opacity: 0; animation: enter .5s ease-out forwards; animation-delay: var(--delay); }
+      .caret { animation: blink .9s steps(2, start) infinite; }
+      @keyframes enter {
+        from { opacity: 0; transform: translateY(7px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes blink { 50% { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) {
+        .line { animation: none; opacity: 1; }
+        .caret { animation: none; }
+      }
+    </style>
+  </defs>
+
+  <rect x="50" y="44" width="900" height="520" rx="22" fill="#000000" opacity=".3" filter="url(#shadow)"/>
+  <rect x="32" y="26" width="936" height="540" rx="18" fill="url(#shell)" stroke="#344254" stroke-width="1.5"/>
+  <path d="M50 26h900a18 18 0 0 1 18 18v44H32V44a18 18 0 0 1 18-18z" fill="url(#top)"/>
+  <path d="M32 88h936" stroke="#344254"/>
+  <circle cx="62" cy="57" r="6" fill="#8793a1"/>
+  <circle cx="84" cy="57" r="6" fill="#657587"/>
+  <circle cx="106" cy="57" r="6" fill="#536477"/>
+  <text x="500" y="62" text-anchor="middle" class="mono muted" font-size="13">bro  /  filesystem workspace</text>
+  <text x="920" y="62" text-anchor="end" class="mono muted" font-size="11">LOCAL TERMINAL</text>
+
+  <text x="70" y="132" class="mono blue" font-size="16">A clear command. A clear result.</text>
+
+  <g class="line" style="--delay:.4s">
+    <text x="72" y="178" class="mono green" font-size="17">$</text>
+    <text x="96" y="178" class="mono white" font-size="17">bro create file src/main.rs</text>
+  </g>
+  <g class="line" style="--delay:1.05s">
+    <text x="96" y="210" class="mono green" font-size="15">[ok]</text>
+    <text x="145" y="210" class="mono white" font-size="15">Created file: src/main.rs</text>
+  </g>
+
+  <g class="line" style="--delay:1.9s">
+    <text x="72" y="264" class="mono green" font-size="17">$</text>
+    <text x="96" y="264" class="mono white" font-size="17">bro create dir src/commands src/services</text>
+  </g>
+  <g class="line" style="--delay:2.55s">
+    <text x="96" y="296" class="mono green" font-size="15">[ok]</text>
+    <text x="145" y="296" class="mono white" font-size="15">Created directory: src/commands</text>
+  </g>
+  <g class="line" style="--delay:2.85s">
+    <text x="96" y="322" class="mono green" font-size="15">[ok]</text>
+    <text x="145" y="322" class="mono white" font-size="15">Created directory: src/services</text>
+  </g>
+
+  <g class="line" style="--delay:3.65s">
+    <text x="72" y="376" class="mono green" font-size="17">$</text>
+    <text x="96" y="376" class="mono white" font-size="17">bro copy file src/main.rs README.md --to backup/</text>
+  </g>
+  <g class="line" style="--delay:4.35s">
+    <text x="96" y="408" class="mono green" font-size="15">[ok]</text>
+    <text x="145" y="408" class="mono white" font-size="15">Copied src/main.rs to backup/main.rs</text>
+  </g>
+  <g class="line" style="--delay:4.65s">
+    <text x="96" y="434" class="mono green" font-size="15">[ok]</text>
+    <text x="145" y="434" class="mono white" font-size="15">Copied README.md to backup/README.md</text>
+  </g>
+
+  <g class="line" style="--delay:5.25s">
+    <text x="72" y="492" class="mono green" font-size="17">$</text>
+    <rect x="96" y="472" width="10" height="23" rx="1" fill="#dce7f1" class="caret"/>
+  </g>
+
+  <path d="M64 526h872" stroke="#293747"/>
+  <text x="70" y="548" class="mono muted" font-size="11">plain commands  /  predictable behavior  /  useful output</text>
+  <text x="930" y="548" text-anchor="end" class="mono muted" font-size="11">bro</text>
+</svg>

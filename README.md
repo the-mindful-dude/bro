@@ -1,118 +1,80 @@
-# bro
+<h1 align="center">bro</h1>
 
-**A practical filesystem management utility for the command line.**
+<p align="center">
+  Filesystem commands that read like plain English.
+</p>
 
-bro is a Rust-based command-line application for working with files and directories through one consistent interface. It brings common filesystem operations together under a predictable command model: action first, resource second, followed by the arguments and options needed to complete the operation.
+<p align="center">
+  <img src="assets/bro-terminal.svg" alt="Animated bro terminal showing clear filesystem commands and their results" width="100%">
+</p>
 
-The goal is to make routine filesystem work easier to understand, easier to repeat, and straightforward to automate. Instead of remembering a different command shape for every operation, users work with a small set of consistent verbs such as **create**, **find**, **copy**, **move**, and **delete**.
+<p align="center">
+  <a href="docs/CLI.md">CLI reference</a>
+</p>
 
-## Why bro
+## A different idea for the command line
 
-Filesystem work is part of almost every development workflow. Creating project files, locating source code, inspecting directories, moving resources, and cleaning up generated files are ordinary tasks, but the commands and conventions used to perform them can vary across shells and operating systems.
+bro is a filesystem management CLI written in Rust. It brings common file and directory operations into one consistent command interface.
 
-bro aims to provide a focused, coherent interface for these operations. Its command structure is designed to be predictable, its defaults are intended to avoid accidental overwrites, and its output is designed to work both for people in a terminal and for scripts that need structured data.
+But bro is about more than managing files. It is built around a simple principle: **commands should be easy to understand, remember, and predict.**
 
-bro is not intended to replace a shell or become a general-purpose command interpreter. It concentrates on filesystem management and keeps shell responsibilities such as changing the current shell directory out of scope.
+Many command-line tools optimize for the fewest keystrokes. Over time, short options, abbreviations, aliases, and special command patterns can make the interface harder to learn than the work it is supposed to simplify.
 
-## What it is for
+bro takes a different approach. It favors familiar words and explicit command shapes:
 
-bro is being designed for workflows such as:
+```bash
+bro create file main.ts
+bro create dir src/components
+bro copy file main.ts README.md --to backup/
+bro delete file old-notes.txt
+```
 
-- **Project setup:** create nested directories and files without having to create each parent directory separately.
-- **Codebase discovery:** find files by name or locate text within files, with controls for hidden paths, patterns, and search depth.
-- **Everyday file management:** list, read, write, copy, move, and delete files or directories through a consistent command grammar.
-- **Inspection and maintenance:** examine filesystem metadata and prepare cleanup operations.
-- **Automation:** use **--json** for structured output and **--dry-run** to preview supported changes before applying them.
+This is intentionally more descriptive than a compressed command such as `bro -c -f main.ts`. The objective is not to make every command as short as possible. It is to reduce the mental effort required to use it.
 
-## Command model
+Once you understand `bro create file`, the shape of `bro copy file`, `bro move file`, and `bro delete file` is easy to anticipate, even when you are using them for the first time. The command tells you what it will do before you run it.
 
-The interface follows this structure:
+## Commands that feel consistent
 
-~~~text
-bro [global-options] <command> [resource] [arguments] [options]
-~~~
+The command grammar follows one predictable structure:
 
-The main command groups planned for the first stable interface are:
+```text
+bro [global-options] <action> <resource> [arguments] [options]
+```
 
-~~~text
-bro
-├── create
-│   ├── file
-│   └── dir
-├── find
-├── list
-├── read
-│   └── file
-├── write
-│   └── file
-├── copy
-│   ├── file
-│   └── dir
-├── move
-│   ├── file
-│   └── dir
-├── delete
-│   ├── file
-│   └── dir
-├── info
-└── config
-    ├── show
-    ├── path
-    ├── init
-    └── set
-~~~
+The action describes what you want to do. The resource identifies what you want to work with. Paths and options follow.
 
-A few examples illustrate the intended workflow:
+```bash
+# Create several files or directories
+bro create file src/main.rs src/lib.rs README.md
+bro create dir src/commands src/services tests
 
-~~~bash
-# Create files and directories, including missing parent directories
-bro create file workspace/src/main.rs
-bro create dir workspace/config
+# Copy one file or several files
+bro copy file main.rs --to backup/
+bro copy file main.rs lib.rs README.md --to backup/
 
-# Find resources by name or text content
-bro find -n "main" workspace
-bro find -c "TODO" workspace/src
+# Copy a directory
+bro copy dir src --to backup/
 
-# Inspect and manage resources
-bro list workspace/src --long
-bro read file workspace/src/main.rs
-bro write file notes.txt "Review filesystem behavior"
+# Preview an operation
+bro --dry-run copy file main.rs README.md --to backup/
+```
 
-# Copy, move, and remove resources
-bro copy dir workspace backup
-bro move file notes.txt archive/
-bro delete dir workspace/cache --recursive
-~~~
+bro creates missing parent directories when creating files and directories. Multi-source file copying uses an explicit `--to` destination, so the destination is never confused with another source path.
 
-Creating a file or directory automatically creates any missing parent directories. Recursive directory deletion is explicit: **--recursive** is required, and that flag is sufficient. It does not require **--yes**.
+## Designed for people and scripts
 
-## Output and automation
+Human-readable output is the default. Use `--json` when another program needs a predictable response.
 
-Human-readable terminal output is the default. Commands that return structured results will also support JSON through the global **--json** option.
+The JSON response uses a shared structure for command status, standard output, errors, command data, and execution metadata. The create and copy commands provide structured per-path results, including partial failures.
 
-Common options such as **--force**, **--recursive**, **--verbose**, **--cwd**, and **--dry-run** are designed to behave consistently across the commands where they apply. Global options can be placed before or after the command.
+For large copies, bro displays a progress bar only when the operation is large enough to benefit from one. Small operations stay quiet and immediate.
 
-See the [CLI reference](docs/CLI.md) for the complete command grammar, option behavior, path resolution rules, and examples.
+<p align="center">
+  <img src="assets/bro-json-workflow.svg" alt="Animated terminal showing bro returning a structured JSON response for a multi-file copy" width="100%">
+</p>
 
-## Project status
+## Learn the command interface
 
-bro is in early development. The current repository contains the initial Rust project structure and a basic command-line scaffold. The README and CLI reference describe the intended first-version interface; they are a design specification, not a claim that every documented command or option is already available in the current binary.
+The [CLI reference](docs/CLI.md) documents command syntax, global options, destination behavior, JSON fields, exit codes, and examples.
 
-Implementation will proceed incrementally against that documented interface. The initial scope is deliberately limited to core filesystem operations and configuration. Broader features such as directory trees, duplicate detection, filesystem statistics, batch operations, and filesystem watching can be considered after the core behavior is established.
-
-## Development
-
-The project uses Cargo.
-
-~~~bash
-cargo check
-cargo test
-cargo fmt --check
-cargo build --release
-~~~
-
-The executable is produced under **target/release/** after a successful release build.
-
-## Documentation
-
-- [CLI reference](docs/CLI.md): command syntax, resources, options, global flags, and behavior.
+bro is being developed as a focused filesystem tool. Its command surface is intentionally built around clear, repeatable language rather than a large collection of abbreviations and flags.

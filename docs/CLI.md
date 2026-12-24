@@ -1,397 +1,262 @@
 # CLI Reference
 
-This document defines the intended first-version command-line interface for bro. It is the reference for command names, argument order, option scope, and expected behavior.
+This document describes bro's command syntax and current behavior for file creation, file copying, directory copying, and the existing delete command.
 
-> **Implementation status:** bro is in early development. The current binary is a scaffold, and not every command or option described here is implemented yet. This document specifies the target interface.
+## Command structure
 
-## Command syntax
-
-The general syntax is:
-
-~~~text
+```text
 bro [global-options] <command> [resource] [arguments] [options]
-~~~
+```
 
-The command identifies the action. A resource subcommand identifies the kind of filesystem object being acted on. Positional arguments then identify the path, content, or other required values.
+Commands use an action followed by a resource type. Paths and command-specific options follow that structure.
 
-For example:
-
-~~~bash
+```bash
 bro create file src/main.rs
-bro create dir projects/config
-bro copy file main.ts backup.ts
-bro copy main.ts /dev/
-bro move dir projects archive
-bro delete dir cache --recursive
-~~~
-
-Global options are available throughout the command tree and may be supplied before or after the command:
-
-~~~bash
-bro --verbose create file src/main.rs
-bro create file src/main.rs --verbose
-bro find -n "main" . --json
-~~~
-
-Short options that belong to a specific command remain local to that command. In particular, **-n** means name matching for **find** and line numbering for **read**. Dry-run therefore uses the long option **--dry-run** and has no **-n** alias.
+bro create dir src/commands
+bro copy file main.rs README.md --to backup/
+bro copy dir src --to backup/
+bro delete file old-notes.txt
+```
 
 ## Global options
 
-These options are shared by commands where their behavior is relevant.
+Global options can be supplied before or after the command.
 
-- **-f, --force:** allow an operation to replace an existing compatible destination. It applies to operations such as file creation, writing, copying, moving, and configuration initialization. It does not bypass path-safety checks.
-- **-r, --recursive:** enable recursive behavior for commands that expose it. It enables recursive listing and is required to delete a directory and its contents. Copying or moving a directory is recursive by nature and does not require this option.
-- **--json:** emit supported command results as JSON instead of human-readable terminal output.
-- **-v, --verbose:** include additional operation details.
-- **-q, --quiet:** suppress routine status output while preserving errors.
-- **--dry-run:** preview a supported operation without applying filesystem changes. This option has no short alias because **-n** is used by command-specific options.
-- **-y, --yes:** automatically answer yes to confirmation prompts for commands that request confirmation. It is not required for recursive directory deletion. For deletion, **--recursive** is the explicit authorization to remove a directory and its contents.
-- **--no-color:** disable colored terminal output.
-- **--cwd <DIR>:** resolve relative filesystem paths from the specified directory without changing the shell's actual working directory.
-- **--config <FILE>:** load configuration from the specified file instead of the default configuration file.
-- **-h, --help:** display help for the application or a command.
-- **-V, --version:** display the application version.
+- `-f, --force`: allow supported operations to replace existing files. For create, this replaces an existing regular file with an empty file. For copy, it permits overwriting conflicting destination files.
+- `-r, --recursive`: enable recursive behavior for commands that use it. Directory deletion requires this option when the directory is not empty.
+- `-v, --verbose`: show additional diagnostic information.
+- `-q, --quiet`: suppress routine human-readable messages. Errors remain visible.
+- `-y, --yes`: automatically confirm prompts in commands that use confirmation prompts.
+- `--json`: emit the shared JSON response envelope. Structured JSON output is currently supported by `create` and `copy`.
+- `--dry-run`: report what a supported operation would do without changing the filesystem.
+- `--cwd <DIR>`: resolve relative paths from the supplied directory without changing the parent shell's working directory.
+- `--config <FILE>`: select a configuration file path.
+- `-h, --help`: display help.
+- `-V, --version`: display the application version.
 
-**--verbose** and **--quiet** are mutually exclusive. JSON output is written to standard output without terminal color codes. Diagnostic and error messages are written to standard error so they do not corrupt JSON output.
+`--verbose` and `--quiet` cannot be used together. The `--force` and `--recursive` options are global so their meaning can be shared by commands that support them. A global option does not automatically change the behavior of commands where it is not relevant.
 
-### Working directory and path resolution
+### Working directory
 
-Relative paths are resolved against the directory supplied to **--cwd**. If the option is omitted, paths are resolved against the process working directory.
+Relative paths are resolved against `--cwd` when supplied. Otherwise, bro uses the process working directory. Absolute paths are used as provided.
 
-~~~bash
-bro --cwd ./workspace find -n "main.rs"
-bro create file src/main.rs --cwd ./workspace
-~~~
+```bash
+bro --cwd ./workspace create file src/main.rs
+bro copy file src/main.rs --to backup/ --cwd ./workspace
+```
 
-An absolute path is used as provided and is not prefixed with the selected working directory. **--cwd** does not change the working directory of the parent shell.
+## Create
 
-## Commands
+Create one or more files or directories.
 
-### create
+### Create files
 
-Create a file or directory.
+```text
+bro create file <PATH>...
+```
 
-~~~text
-bro create <file|dir> <PATH>
-~~~
-
-Examples:
-
-~~~bash
+```bash
 bro create file main.ts
-bro create file src/lib.rs package.json README.md
-bro create dir projects packages tools
-bro create dir projects/config
-bro create file workspace/src/main.rs
-~~~
+bro create file src/main.rs src/lib.rs README.md
+```
 
 Behavior:
 
-- Creating a file creates any missing parent directories automatically.
-- Creating a directory also creates any missing parent directories automatically.
-- An existing file is not replaced unless **--force** is supplied.
-- With **--force**, an existing file is replaced with a new empty file.
-- If the requested directory already exists, it is left unchanged and reported as existing.
-- If a path exists with an incompatible resource type, the operation fails.
+- One or more file paths are required.
+- Missing parent directories are created automatically.
+- An existing regular file is not replaced unless `--force` is supplied.
+- With `--force`, an existing regular file is truncated and replaced with an empty file.
+- Existing directories and symbolic links are not replaced by file creation.
+- If one path fails, bro continues processing the remaining paths. The overall process exits with code `1` if any path fails.
 
-There is no **--parents** option. Parent directories are always created when needed.
+### Create directories
 
-### find
+```text
+bro create dir <PATH>...
+```
 
-Search for files and directories by name, or search file contents for text.
-
-~~~text
-bro find (--name <VALUE> | --content <VALUE>) [DIRECTORY] [OPTIONS]
-~~~
-
-The search directory defaults to the current working directory.
-
-Find by name:
-
-~~~bash
-bro find -n "main"
-bro find --name "config" ./projects
-bro find -n "*.rs" ./src --glob
-bro find -n "config" . --type dir
-~~~
-
-Find by content:
-
-~~~bash
-bro find -c "TODO" .
-bro find --content "fn main" ./src
-bro find -c "use std::fs" ./src --max-depth 3
-bro find -c "todo" . --ignore-case
-~~~
-
-Options:
-
-- **-n, --name <VALUE>:** match resource names. This option is mutually exclusive with **--content**.
-- **-c, --content <TEXT>:** search text inside files. This option is mutually exclusive with **--name**.
-- **-i, --ignore-case:** perform case-insensitive matching.
-- **-g, --glob:** interpret a name value as a glob pattern. This applies to name searches.
-- **-t, --type <TYPE>:** restrict name-search results to **file** or **dir**. Without this option, name searches can return both.
-- **--hidden:** include hidden files and directories.
-- **--no-ignore:** include paths excluded by the default ignore rules.
-- **--max-depth <DEPTH>:** limit how deeply the search traverses from the starting directory.
-
-Matching behavior:
-
-- Name matching uses substring matching by default. For example, **main** can match **main.rs**, **main.ts**, and **main.py**.
-- With **--glob**, the supplied value is treated as a filename pattern, such as ***.rs**.
-- Name searches traverse directories recursively. **--max-depth** can limit that traversal.
-- Content searches operate on files and report the matching file path, line number, and matching line.
-- The default search excludes hidden paths and paths covered by supported ignore rules. **--hidden** and **--no-ignore** opt into those results.
-
-A content search should produce output in this form:
-
-~~~text
-Found 2 matches
-
-src/main.rs:12    // TODO: improve error handling
-src/lib.rs:28     // TODO: implement this
-~~~
-
-### list
-
-List the contents of a directory.
-
-~~~text
-bro list [DIRECTORY] [OPTIONS]
-~~~
-
-The directory defaults to the current working directory.
-
-~~~bash
-bro list
-bro list .
-bro list ./src
-bro list ./projects
-bro list . --all
-bro list ./src --recursive
-bro list . --long
-bro list . --sort size
-~~~
-
-Options:
-
-- **-a, --all:** include hidden entries.
-- **-r, --recursive:** list entries in nested directories. This is the command-specific behavior of the global recursive option.
-- **-l, --long:** include additional metadata for each entry.
-- **--dirs-only:** show directories only.
-- **--files-only:** show files only. The two type filters are mutually exclusive.
-- **--sort <FIELD>:** sort by **name**, **size**, or **modified**. Name ascending is the default.
-
-Listing is non-recursive unless **--recursive** is supplied.
-
-### read
-
-Read the contents of a file.
-
-~~~text
-bro read file <PATH> [OPTIONS]
-~~~
-
-Examples:
-
-~~~bash
-bro read file main.rs
-bro read file ./config/settings.toml
-bro read file main.rs --number
-bro read file main.rs --lines 10:30
-bro read file main.rs --limit 50
-~~~
-
-Options:
-
-- **-n, --number:** display line numbers.
-- **--lines <START:END>:** display an inclusive, one-based line range. For example, **10:30** includes lines 10 through 30.
-- **--limit <COUNT>:** display at most the specified number of lines from the beginning of the file.
-
-**--lines** and **--limit** are mutually exclusive.
-
-### write
-
-Write content to a file or append content to it.
-
-~~~text
-bro write file <PATH> <CONTENT> [OPTIONS]
-~~~
-
-Examples:
-
-~~~bash
-bro write file notes.txt "Hello Rust"
-bro write file notes.txt "Another line" --append
-bro write file src/config/settings.toml "enabled = true"
-bro write file notes.txt "Replace the file contents" --force
-~~~
-
-Options:
-
-- **-a, --append:** append content instead of replacing the file.
-- **-f, --force:** replace an existing file.
+```bash
+bro create dir projects
+bro create dir src/commands src/services tests
+```
 
 Behavior:
 
-- If the target file does not exist, **write** creates it and any missing parent directories.
-- If the target already exists, the default behavior is to fail rather than replace its contents silently.
-- **--append** appends to an existing file. If the file does not exist, it is created.
-- **--force** replaces the existing file contents.
-- **--append** and **--force** cannot be used together.
+- One or more directory paths are required.
+- Missing parent directories are created automatically.
+- An existing directory is left unchanged.
+- A path that already exists as a non-directory causes that item to fail.
+- bro continues processing the remaining paths after an individual failure.
 
-Content is passed as one shell argument. Quote values containing spaces or shell-special characters.
+There is no automatic file-versus-directory inference. The resource is explicit in the command, so a path without an extension can still be created as a file:
 
-### copy
+```bash
+bro create file Dockerfile
+bro create dir archive
+```
 
-Copy a file or directory.
+### Create dry run
 
-~~~text
-bro copy <file|dir> <SOURCE> <DESTINATION>
-~~~
+```bash
+bro --dry-run create file src/main.rs README.md
+bro create dir src/modules --dry-run
+```
 
-Examples:
+A dry run reports planned operations without creating files or directories.
 
-~~~bash
-bro copy file main.ts backup.ts
-bro copy file main.ts ./backup/
-bro copy dir projects/ backup/
-~~~
+## Copy
 
-Behavior:
+Copy files or directories to an explicit destination.
 
-- Copying a directory includes its contents recursively by default.
-- If the destination is an existing directory, the source is copied into it using the source name.
-- If the destination does not exist, it is treated as the new path for the copied resource.
-- Existing destinations are not replaced unless **--force** is supplied.
-- **--force** does not permit incompatible resource types to be replaced.
-- The operation rejects attempts to copy a directory into itself or one of its descendants.
+### Copy one file
 
-Directory copying is inherently recursive, so it does not require **--recursive**.
+```text
+bro copy file <SOURCE> --to <DESTINATION>
+```
 
-### move
+```bash
+bro copy file main.ts --to backup.ts
+bro copy file main.ts --to backup/
+```
 
-Move a file or directory. Moving a resource to a different name in the same directory is also a rename.
+For a single source file:
 
-~~~text
-bro move <file|dir> <SOURCE> <DESTINATION>
-~~~
+- If the destination already exists as a directory, the source file is copied into it using its original filename.
+- If the destination ends with a directory separator, it is treated as a directory, even when it does not exist yet.
+- Otherwise, the destination is treated as the new file path.
+- Missing parent directories are created automatically.
 
-Examples:
+For example, `--to backup/` copies `main.ts` to `backup/main.ts`, while `--to backup.ts` copies it to a file named `backup.ts`.
 
-~~~bash
-bro move file main.ts ./archive/
-bro move file main.ts new-main.ts
-bro move dir projects/ archive/
-~~~
+### Copy multiple files
 
-Behavior:
+```text
+bro copy file <SOURCE>... --to <DESTINATION>
+```
 
-- If the destination is an existing directory, the source is moved into it using the source name.
-- If the destination does not exist, it is treated as the new path for the moved resource.
-- Existing destinations are not replaced unless **--force** is supplied.
-- **--force** does not permit incompatible resource types to be replaced.
-- Moving a directory moves the directory and its contents as a single resource.
+```bash
+bro copy file main.ts lib.ts README.md --to backup/
+bro copy file src/main.rs src/lib.rs --to ./archive
+```
 
-### delete
+When more than one source is provided, `--to` or `-t` is required and always represents a destination directory. The directory is created when it does not exist. Each source is copied into it using the source filename.
 
-Delete a file or directory.
+The explicit destination option prevents the parser from confusing the last source path with the destination.
 
-~~~text
-bro delete <file|dir> <PATH> [OPTIONS]
-~~~
+### Copy a directory
 
-Examples:
+```text
+bro copy dir <SOURCE> --to <DESTINATION>
+```
 
-~~~bash
+```bash
+bro copy dir src --to backup/
+bro copy dir projects --to archive/projects
+```
+
+Directory copying includes nested contents.
+
+- If the destination already exists as a directory, or ends with a directory separator, bro creates a child directory using the source directory's name.
+- Otherwise, the destination is treated as the new path for the copied directory.
+- The contents are copied into that target directory.
+- bro rejects copying a directory into itself or one of its descendants.
+- Conflicting files are not overwritten unless `--force` is supplied.
+
+Directory copying is recursive by definition. It does not require `--recursive`.
+
+### Copy behavior and partial failures
+
+Every source is processed independently. If one source fails, bro continues with the remaining sources and records the failure. Successful copies are not rolled back.
+
+The command exits with code `0` when all requested copies succeed, or code `1` when one or more copies fail.
+
+### Copy progress
+
+bro uses the copy library's byte-progress callbacks. A progress bar is displayed when the reported workload reaches approximately 4 MiB. Small copies do not display a progress bar.
+
+### Copy dry run
+
+```bash
+bro --dry-run copy file main.ts README.md --to backup/
+bro copy dir src --to backup/ --dry-run
+```
+
+A dry run validates the source and reports the planned destination without creating or modifying filesystem resources.
+
+## Delete
+
+The current delete command supports one path at a time.
+
+```bash
 bro delete file main.ts
-bro delete dir projects/
-bro delete dir projects/ --recursive
-bro --dry-run delete dir projects/ --recursive
-~~~
+bro delete dir cache
+bro delete dir cache --recursive
+```
 
-Behavior:
+A non-empty directory requires `--recursive`. The recursive flag is the explicit authorization to remove the directory and its contents; `--yes` is not required.
 
-- Deleting a file does not require recursive mode.
-- An empty directory can be deleted without recursive mode.
-- A non-empty directory requires **--recursive**.
-- Recursive directory deletion removes the directory and its contents immediately. It does not prompt for confirmation, and **--yes** is not required.
-- The command refuses to delete filesystem roots and other paths protected by the application's safety checks.
-- **--dry-run** previews the deletion without removing anything.
+The delete command does not currently support the shared JSON response format.
 
-The recursive flag is the explicit opt-in for deleting a directory tree. The force flag does not bypass deletion safety checks.
+## JSON response format
 
-### info
+Use `--json` with `create` and `copy` to receive one JSON object on standard output.
 
-Display metadata about a file or directory.
+The response envelope is consistent across both commands:
 
-~~~text
-bro info <PATH>
-~~~
+```json
+{
+  "schema_version": 1,
+  "exit_code": 0,
+  "stdout": [
+    "Copied main.ts to backup/main.ts"
+  ],
+  "stderr": [],
+  "data": {
+    "resource_type": "file",
+    "total": 1,
+    "succeeded": 1,
+    "failed": 0,
+    "items": [
+      {
+        "source": "main.ts",
+        "destination": "backup/main.ts",
+        "bytes_copied": 2048,
+        "status": "copied",
+        "error": null
+      }
+    ]
+  },
+  "metadata": {
+    "command": "copy",
+    "cwd": "/workspace",
+    "started_at_unix_ms": 1798120000000,
+    "finished_at_unix_ms": 1798120000015,
+    "duration_ms": 15
+  }
+}
+```
 
-Examples:
+The envelope contains:
 
-~~~bash
-bro info main.rs
-bro info ./projects
-~~~
+- `schema_version`: version of the response contract.
+- `exit_code`: process exit code. Zero indicates success. One indicates an operation or command failure.
+- `stdout`: informational and success messages.
+- `stderr`: error messages.
+- `data`: command-specific structured results.
+- `metadata`: command name, resolved working directory, start time, finish time, and elapsed duration.
 
-For files, the output is intended to include the name, resource type, size, extension, and available timestamps. For directories, it reports directory-specific metadata. Creation timestamps are shown only when the operating system and filesystem provide them.
+Timestamps use Unix time in milliseconds and are expressed in UTC. Duration is measured with a monotonic clock.
 
-Metadata availability and timestamp precision can vary between operating systems and filesystems.
+Create data contains a summary and one result per requested path. Its item statuses are `created`, `replaced`, `already_exists`, `planned`, or `failed`.
 
-### config
+Copy data contains a summary and one result per source. Its item statuses are `copied`, `planned`, or `failed`. Each copy item includes the source, destination when resolved, bytes copied when available, and an error when the operation failed.
 
-Inspect and manage the application configuration.
+When processing multiple paths, successful and failed items are both included. The process exit code is non-zero if at least one item failed.
 
-~~~text
-bro config <show|path|init|set> [ARGUMENTS]
-~~~
+JSON mode suppresses terminal spinners and human-readable UI messages. Use the JSON envelope's `stdout` and `stderr` fields instead.
 
-Commands:
+## Exit codes
 
-- **bro config show:** display the active configuration.
-- **bro config path:** display the path of the active configuration file.
-- **bro config init:** create a default configuration file.
-- **bro config set <KEY> <VALUE>:** set a configuration value.
-
-The default configuration location is platform-specific. Use **bro config path** to inspect the resolved path. **--config <FILE>** selects an alternative configuration file. Configuration keys and supported values will be documented as the configuration schema is established.
-
-## Output formats
-
-Human-readable output is the default. Use the global **--json** option to request JSON from commands that return structured results.
-
-~~~bash
-bro list ./src --json
-bro find -n "main" . --json
-bro info Cargo.toml --json
-~~~
-
-JSON is intended for scripts and other tools. It is emitted on standard output without terminal styling. Human-readable diagnostics and errors are sent to standard error.
-
-The exact JSON field schema will be finalized alongside the command implementations. Scripts should treat the JSON structure as part of the CLI contract once that schema is published.
-
-## Operation previews
-
-Use **--dry-run** with supported mutating commands to inspect the planned effect without changing the filesystem.
-
-~~~bash
-bro --dry-run copy dir projects backup/
-bro delete dir cache --recursive --dry-run
-~~~
-
-A dry run must not create, replace, move, or delete filesystem resources.
-
-## Features outside the initial interface
-
-The following ideas are candidates for later releases. They are not part of the first-version command contract:
-
-- **tree:** display a directory hierarchy.
-- **size:** calculate file and directory sizes.
-- **empty:** remove the contents of a directory while keeping the directory itself.
-- **batch:** execute a sequence of operations from a file.
-- **watch:** monitor filesystem changes.
-- **duplicate:** identify duplicate files.
-- **stats:** summarize filesystem information.
-
-These commands will be specified separately if and when they are selected for implementation.
+- `0`: all requested operations completed, or a dry run was successfully prepared.
+- `1`: the command failed or at least one requested path failed.
+- Other codes may be used by the command-line parser for invalid arguments and help/version handling.

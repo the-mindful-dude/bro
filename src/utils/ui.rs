@@ -17,62 +17,58 @@ impl Ui {
         }
     }
 
-    /// Print a standard status message without breaking active spinners/bars
-    pub fn info(&self, msg: impl AsRef<str>) {
+    pub fn is_visible(&self) -> bool {
+        !self.quiet
+    }
+
+    pub fn info(&self, message: impl AsRef<str>) {
         if !self.quiet {
-            let _ = self.multi.println(format!("ℹ {}", msg.as_ref()));
+            let _ = self.multi.println(format!("[info] {}", message.as_ref()));
         }
     }
 
-    /// Print debug/verbose details only when `--verbose` is passed
-    pub fn debug(&self, msg: impl AsRef<str>) {
+    pub fn debug(&self, message: impl AsRef<str>) {
         if self.verbose && !self.quiet {
-            let _ = self.multi.println(format!("🔍 {}", msg.as_ref()));
+            let _ = self.multi.println(format!("[debug] {}", message.as_ref()));
         }
     }
 
-    /// Print a success message
-    pub fn success(&self, msg: impl AsRef<str>) {
+    pub fn success(&self, message: impl AsRef<str>) {
         if !self.quiet {
-            let _ = self.multi.println(format!("✔ {}", msg.as_ref()));
+            let _ = self.multi.println(format!("[ok] {}", message.as_ref()));
         }
     }
 
-    /// Print an error message (always shown, even in `--quiet` mode)
-    pub fn error(&self, msg: impl AsRef<str>) {
-        let _ = self.multi.println(format!("✖ {}", msg.as_ref()));
+    pub fn error(&self, message: impl AsRef<str>) {
+        let _ = self.multi.println(format!("[error] {}", message.as_ref()));
     }
 
-    /// Create an indeterminate spinner for tasks without known byte sizes
-    pub fn spinner(&self, msg: impl Into<String>) -> ProgressBar {
+    pub fn spinner(&self, message: impl Into<String>) -> ProgressBar {
         if self.quiet {
             return ProgressBar::hidden();
         }
-        let pb = self.multi.add(ProgressBar::new_spinner());
-        pb.set_style(
-            ProgressStyle::with_template("{spinner:.cyan} {msg}")
-                .unwrap()
-                .tick_chars("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏ "),
-        );
-        pb.set_message(msg.into());
-        pb.enable_steady_tick(Duration::from_millis(80));
-        pb
+
+        let progress = self.multi.add(ProgressBar::new_spinner());
+        if let Ok(style) = ProgressStyle::with_template("{spinner} {msg}") {
+            progress.set_style(style.tick_chars("|/-\\ "));
+        }
+        progress.set_message(message.into());
+        progress.enable_steady_tick(Duration::from_millis(100));
+        progress
     }
 
-    /// Create a byte-tracking progress bar (ideal for `fs_extra` copy/move)
-    pub fn progress_bar(&self, total_bytes: u64, msg: impl Into<String>) -> ProgressBar {
+    pub fn progress_bar(&self, total_bytes: u64, message: impl Into<String>) -> ProgressBar {
         if self.quiet {
             return ProgressBar::hidden();
         }
-        let pb = self.multi.add(ProgressBar::new(total_bytes));
-        pb.set_style(
-            ProgressStyle::with_template(
-                "{spinner:.green} [{elapsed_precise}] [{bar:35.cyan/blue}] {bytes}/{total_bytes} ({eta}) {msg}",
-            )
-                .unwrap()
-                .progress_chars("#>-"),
-        );
-        pb.set_message(msg.into());
-        pb
+
+        let progress = self.multi.add(ProgressBar::new(total_bytes));
+        if let Ok(style) =
+            ProgressStyle::with_template("{msg} [{bar:32}] {bytes}/{total_bytes} {eta}")
+        {
+            progress.set_style(style.progress_chars("=> "));
+        }
+        progress.set_message(message.into());
+        progress
     }
 }
