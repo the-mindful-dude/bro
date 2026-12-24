@@ -2,7 +2,7 @@ use crate::app::context::AppContext;
 use crate::filesystem::create::{create_new_dir, create_new_file};
 use crate::output::report::CommandReport;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 use std::fs;
@@ -12,25 +12,28 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Args)]
 pub(crate) struct CreateArgs {
     #[command(subcommand)]
-    action: CreateCommands,
+    action: Option<CreateCommands>,
+
+    #[arg(value_name = "PATH", num_args = 1..)]
+    paths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
 enum CreateCommands {
-    /// Create one or more files.
+    /// Create one or more files. Every path must resolve to a file.
     File {
         #[arg(required = true, num_args = 1..)]
         paths: Vec<PathBuf>,
     },
 
-    /// Create one or more directories.
+    /// Create one or more directories. Every path must resolve to a directory.
     Dir {
         #[arg(required = true, num_args = 1..)]
         paths: Vec<PathBuf>,
     },
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ResourceType {
     File,
@@ -72,12 +75,13 @@ impl CreateManager {
         args: CreateArgs,
     ) -> anyhow::Result<CommandReport> {
         match args.action {
-            CreateCommands::File { paths } => {
-                self.create_many(context, paths, ResourceType::File)
+            Some(CreateCommands::File { paths }) => {
+                self.create_many(context, paths, Some(ResourceType::File))
             }
-            CreateCommands::Dir { paths } => {
-                self.create_many(context, paths, ResourceType::Directory)
+            Some(CreateCommands::Dir { paths }) => {
+                self.create_many(context, paths, Some(ResourceType::Directory))
             }
+            None => self.create_many(context, args.paths, None),
         }
     }
 
@@ -85,8 +89,12 @@ impl CreateManager {
         &self,
         context: &AppContext,
         paths: Vec<PathBuf>,
-        resource_type: ResourceType,
+        expected_type: Option<ResourceType>,
     ) -> anyhow::Result<CommandReport> {
+        if paths.is_empty() {
+            bail!("provide at least one path to create");
+        }
+
         let mut report = CommandReport::empty();
         let mut items = Vec::with_capacity(paths.len());
         let mut succeeded = 0usize;
@@ -94,7 +102,8 @@ impl CreateManager {
 
         for input_path in paths {
             let path = context.resolve_path(input_path);
-            let result = self.create_one(context, &path, &resource_type);
+            let resource_type = expected_type.unwrap_or_else(|| Self::infer_resource_type(&path));
+            let result = self.create_one(context, &path, resource_type);
 
             let (status, error) = match result {
                 Ok(status) => {
@@ -102,22 +111,22 @@ impl CreateManager {
                     match &status {
                         CreateStatus::Created => report.success(format!(
                             "Created {}: {}",
-                            resource_label(&resource_type),
+                            resource_label(resource_type),
                             path.display()
                         )),
                         CreateStatus::Replaced => report.success(format!(
                             "Replaced {}: {}",
-                            resource_label(&resource_type),
+                            resource_label(resource_type),
                             path.display()
                         )),
                         CreateStatus::AlreadyExists => report.info(format!(
                             "{} already exists: {}",
-                            resource_label(&resource_type),
+                            resource_label(resource_type),
                             path.display()
                         )),
                         CreateStatus::Planned => report.info(format!(
                             "Would create {}: {}",
-                            resource_label(&resource_type),
+                            resource_label(resource_type),
                             path.display()
                         )),
                         CreateStatus::Failed => {}
@@ -134,10 +143,7 @@ impl CreateManager {
 
             items.push(CreateItem {
                 path: path.display().to_string(),
-                resource_type: match resource_type {
-                    ResourceType::File => ResourceType::File,
-                    ResourceType::Directory => ResourceType::Directory,
-                },
+                resource_type,
                 status,
                 error,
             });
@@ -157,7 +163,7 @@ impl CreateManager {
         &self,
         context: &AppContext,
         path: &Path,
-        resource_type: &ResourceType,
+        resource_type: ResourceType,
     ) -> anyhow::Result<CreateStatus> {
         if context.dry_run {
             return Ok(CreateStatus::Planned);
@@ -169,7 +175,7 @@ impl CreateManager {
                     .with_context(|| format!("could not inspect '{}'", path.display()))?;
 
                 if path.try_exists()? && !existed {
-                    anyhow::bail!(
+                    bail!(
                         "path exists but is not a regular file: {}",
                         path.display()
                     );
@@ -185,7 +191,15 @@ impl CreateManager {
                 })
             }
             ResourceType::Directory => {
-                let existed = path.is_dir();
+                let existed = Self::is_directory(path)
+                    .with_context(|| format!("could not inspect '{}'", path.display()))?;
+
+                if path.try_exists()? && !existed {
+                    bail!(
+                        "path exists but is not a directory: {}",
+                        path.display()
+                    );
+                }
 
                 create_new_dir(path)
                     .with_context(|| format!("could not create directory '{}'", path.display()))?;
@@ -199,6 +213,15 @@ impl CreateManager {
         }
     }
 
+    fn infer_resource_type(path: &Path) -> ResourceType {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_dir() => ResourceType::Directory,
+            Ok(_) => ResourceType::File,
+            Err(_) if has_trailing_separator(path) => ResourceType::Directory,
+            Err(_) => ResourceType::File,
+        }
+    }
+
     fn is_file(path: &Path) -> io::Result<bool> {
         match fs::symlink_metadata(path) {
             Ok(metadata) => Ok(metadata.file_type().is_file()),
@@ -206,15 +229,27 @@ impl CreateManager {
             Err(error) => Err(error),
         }
     }
+
+    fn is_directory(path: &Path) -> io::Result<bool> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) => Ok(metadata.file_type().is_dir()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
 }
 
-fn resource_label(resource_type: &ResourceType) -> &'static str {
+fn has_trailing_separator(path: &Path) -> bool {
+    let value = path.as_os_str().to_string_lossy();
+    value.ends_with('/') || value.ends_with('\\')
+}
+
+fn resource_label(resource_type: ResourceType) -> &'static str {
     match resource_type {
         ResourceType::File => "file",
         ResourceType::Directory => "directory",
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -243,7 +278,24 @@ mod tests {
         let path = temp.path().join("Dockerfile");
         fs::write(&path, "FROM scratch")?;
 
-        assert!(CreateManager::is_file(&path)?);
+        assert_eq!(CreateManager::infer_resource_type(&path), ResourceType::File);
+        Ok(())
+    }
+
+    #[test]
+    fn infers_file_and_directory_from_shorthand_paths() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let context = test_context(temp.path().to_path_buf());
+        let args = CreateArgs {
+            action: None,
+            paths: vec![PathBuf::from("main.ts"), PathBuf::from("packages/")],
+        };
+
+        let report = CreateManager.execute(&context, args)?;
+
+        assert_eq!(report.exit_code, 0);
+        assert!(temp.path().join("main.ts").is_file());
+        assert!(temp.path().join("packages").is_dir());
         Ok(())
     }
 
@@ -255,12 +307,13 @@ mod tests {
 
         let context = test_context(temp.path().to_path_buf());
         let args = CreateArgs {
-            action: CreateCommands::File {
+            action: Some(CreateCommands::File {
                 paths: vec![
                     PathBuf::from("existing.txt"),
                     PathBuf::from("new.txt"),
                 ],
-            },
+            }),
+            paths: Vec::new(),
         };
 
         let report = CreateManager.execute(&context, args)?;
@@ -272,6 +325,24 @@ mod tests {
         assert_eq!(data["total"], 2);
         assert_eq!(data["succeeded"], 1);
         assert_eq!(data["failed"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_file_mode_rejects_a_directory() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("packages"))?;
+        let context = test_context(temp.path().to_path_buf());
+        let args = CreateArgs {
+            action: Some(CreateCommands::File {
+                paths: vec![PathBuf::from("packages")],
+            }),
+            paths: Vec::new(),
+        };
+
+        let report = CreateManager.execute(&context, args)?;
+        assert_eq!(report.exit_code, 1);
+        assert!(temp.path().join("packages").is_dir());
         Ok(())
     }
 }
