@@ -6,8 +6,8 @@ use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use indicatif::ProgressBar;
 use serde::Serialize;
-use std::fs;
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 const PROGRESS_THRESHOLD_BYTES: u64 = 4 * 1024 * 1024;
@@ -15,12 +15,18 @@ const PROGRESS_THRESHOLD_BYTES: u64 = 4 * 1024 * 1024;
 #[derive(Debug, Args)]
 pub(crate) struct CopyArgs {
     #[command(subcommand)]
-    action: CopyCommands,
+    action: Option<CopyCommands>,
+
+    #[arg(value_name = "PATH", num_args = 1..)]
+    paths: Vec<PathBuf>,
+
+    #[arg(short, long, value_name = "DESTINATION")]
+    to: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
 enum CopyCommands {
-    /// Copy one or more files to a destination.
+    /// Copy one or more files. Every source must be a file.
     File {
         #[arg(required = true, num_args = 1..)]
         sources: Vec<PathBuf>,
@@ -29,13 +35,28 @@ enum CopyCommands {
         to: PathBuf,
     },
 
-    /// Copy a directory and its contents to a destination.
+    /// Copy a directory and its contents. The source must be a directory.
     Dir {
         source: PathBuf,
 
         #[arg(short, long, value_name = "DESTINATION")]
         to: PathBuf,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopyResourceType {
+    File,
+    Directory,
+}
+
+impl CopyResourceType {
+    fn label(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Directory => "directory",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -49,6 +70,7 @@ enum CopyStatus {
 #[derive(Debug, Serialize)]
 struct CopyItem {
     source: String,
+    resource_type: Option<&'static str>,
     destination: Option<String>,
     bytes_copied: Option<u64>,
     status: CopyStatus,
@@ -57,7 +79,7 @@ struct CopyItem {
 
 #[derive(Debug, Serialize)]
 struct CopyData {
-    resource_type: &'static str,
+    resource_type: String,
     total: usize,
     succeeded: usize,
     failed: usize,
@@ -73,42 +95,87 @@ impl CopyManager {
         args: CopyArgs,
     ) -> anyhow::Result<CommandReport> {
         match args.action {
-            CopyCommands::File { sources, to } => {
-                self.copy_files(context, sources, to)
+            Some(CopyCommands::File { sources, to }) => {
+                self.copy_many(context, sources, to, Some(CopyResourceType::File))
             }
-            CopyCommands::Dir { source, to } => {
-                self.copy_directory(context, source, to)
-            }
+            Some(CopyCommands::Dir { source, to }) => self.copy_many(
+                context,
+                vec![source],
+                to,
+                Some(CopyResourceType::Directory),
+            ),
+            None => match args.to {
+                Some(destination) => {
+                    if args.paths.is_empty() {
+                        bail!("provide at least one source path before --to");
+                    }
+                    self.copy_many(context, args.paths, destination, None)
+                }
+                None if args.paths.len() == 2 => {
+                    let mut paths = args.paths.into_iter();
+                    let source = paths.next().expect("length checked");
+                    let destination = paths.next().expect("length checked");
+                    self.copy_many(context, vec![source], destination, None)
+                }
+                None => bail!(
+                    "use 'bro copy <SOURCE> <DESTINATION>' for one source, or provide --to/-t when copying multiple sources"
+                ),
+            },
         }
     }
 
-    fn copy_files(
+    fn copy_many(
         &self,
         context: &AppContext,
         sources: Vec<PathBuf>,
         destination: PathBuf,
+        expected_type: Option<CopyResourceType>,
     ) -> anyhow::Result<CommandReport> {
+        if sources.is_empty() {
+            bail!("provide at least one source path");
+        }
+
         let destination = context.resolve_path(destination);
         let multiple_sources = sources.len() > 1;
 
-        if multiple_sources
-            && destination.try_exists()?
-            && !destination.is_dir()
-        {
-            bail!(
-                "the destination for multiple files must be a directory: {}",
-                destination.display()
-            );
+        if multiple_sources {
+            reject_symlink_destination(&destination)?;
+            match fs::symlink_metadata(&destination) {
+                Ok(metadata) if !metadata.file_type().is_dir() => {
+                    bail!(
+                        "the destination for multiple sources must be a directory: {}",
+                        destination.display()
+                    );
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
 
         let mut report = CommandReport::empty();
         let mut items = Vec::with_capacity(sources.len());
         let mut succeeded = 0usize;
         let mut failed = 0usize;
+        let mut observed_types: Vec<&'static str> = Vec::new();
 
         for input_source in sources {
             let source = context.resolve_path(input_source);
-            match self.copy_one_file(context, &source, &destination, multiple_sources) {
+            let detected_type = detect_resource_type(&source).ok();
+
+            if let Some(resource_type) = detected_type {
+                observed_types.push(resource_type.label());
+            } else if let Some(resource_type) = expected_type {
+                observed_types.push(resource_type.label());
+            }
+
+            match self.copy_one(
+                context,
+                &source,
+                &destination,
+                multiple_sources,
+                expected_type,
+            ) {
                 Ok(item) => {
                     match &item.status {
                         CopyStatus::Copied => {
@@ -139,6 +206,7 @@ impl CopyManager {
                     report.error(format!("Could not copy {}: {message}", source.display()));
                     items.push(CopyItem {
                         source: source.display().to_string(),
+                        resource_type: detected_type.map(CopyResourceType::label),
                         destination: None,
                         bytes_copied: None,
                         status: CopyStatus::Failed,
@@ -148,8 +216,21 @@ impl CopyManager {
             }
         }
 
+        let resource_type = if let Some(expected_type) = expected_type {
+            expected_type.label().to_string()
+        } else {
+            let mut unique = observed_types.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            match unique.as_slice() {
+                [single] => (*single).to_string(),
+                [] => "unknown".to_string(),
+                _ => "mixed".to_string(),
+            }
+        };
+
         report.data = Some(serde_json::to_value(CopyData {
-            resource_type: "file",
+            resource_type,
             total: items.len(),
             succeeded,
             failed,
@@ -159,6 +240,38 @@ impl CopyManager {
         Ok(report)
     }
 
+    fn copy_one(
+        &self,
+        context: &AppContext,
+        source: &Path,
+        destination: &Path,
+        multiple_sources: bool,
+        expected_type: Option<CopyResourceType>,
+    ) -> anyhow::Result<CopyItem> {
+        let resource_type = detect_resource_type(source)
+            .with_context(|| format!("could not inspect source '{}'", source.display()))?;
+
+        if let Some(expected) = expected_type {
+            if expected != resource_type {
+                bail!(
+                    "expected a {} source, but '{}' is a {}",
+                    expected.label(),
+                    source.display(),
+                    resource_type.label()
+                );
+            }
+        }
+
+        match resource_type {
+            CopyResourceType::File => {
+                self.copy_one_file(context, source, destination, multiple_sources)
+            }
+            CopyResourceType::Directory => {
+                self.copy_one_directory(context, source, destination, multiple_sources)
+            }
+        }
+    }
+
     fn copy_one_file(
         &self,
         context: &AppContext,
@@ -166,13 +279,6 @@ impl CopyManager {
         destination: &Path,
         multiple_sources: bool,
     ) -> anyhow::Result<CopyItem> {
-        let metadata = fs::metadata(source)
-            .with_context(|| format!("could not inspect source '{}'", source.display()))?;
-
-        if !metadata.is_file() {
-            bail!("source is not a file: {}", source.display());
-        }
-
         reject_symlink_destination(destination)?;
 
         let file_name = source
@@ -193,10 +299,7 @@ impl CopyManager {
 
         match fs::symlink_metadata(&target) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                bail!(
-                    "destination is not a regular file: {}",
-                    target.display()
-                );
+                bail!("destination is not a regular file: {}", target.display());
             }
             Ok(_) if !context.force => {
                 bail!(
@@ -212,6 +315,7 @@ impl CopyManager {
         if context.dry_run {
             return Ok(CopyItem {
                 source: source.display().to_string(),
+                resource_type: Some("file"),
                 destination: Some(target.display().to_string()),
                 bytes_copied: None,
                 status: CopyStatus::Planned,
@@ -250,6 +354,7 @@ impl CopyManager {
 
         Ok(CopyItem {
             source: source.display().to_string(),
+            resource_type: Some("file"),
             destination: Some(target.display().to_string()),
             bytes_copied: Some(bytes_copied),
             status: CopyStatus::Copied,
@@ -257,84 +362,20 @@ impl CopyManager {
         })
     }
 
-    fn copy_directory(
-        &self,
-        context: &AppContext,
-        source: PathBuf,
-        destination: PathBuf,
-    ) -> anyhow::Result<CommandReport> {
-        let source = context.resolve_path(source);
-        let destination = context.resolve_path(destination);
-
-        let result = self.copy_one_directory(context, &source, &destination);
-        let (item, succeeded, failed, mut report) = match result {
-            Ok(item) => {
-                let mut report = CommandReport::empty();
-                match item.status {
-                    CopyStatus::Copied => report.success(format!(
-                        "Copied directory {} to {}",
-                        source.display(),
-                        item.destination.as_deref().unwrap_or_default()
-                    )),
-                    CopyStatus::Planned => report.info(format!(
-                        "Would copy directory {} to {}",
-                        source.display(),
-                        item.destination.as_deref().unwrap_or_default()
-                    )),
-                    CopyStatus::Failed => {}
-                }
-                (item, 1, 0, report)
-            }
-            Err(error) => {
-                let message = format!("{error:#}");
-                let mut report = CommandReport::empty();
-                report.error(format!("Could not copy directory {}: {message}", source.display()));
-                (
-                    CopyItem {
-                        source: source.display().to_string(),
-                        destination: None,
-                        bytes_copied: None,
-                        status: CopyStatus::Failed,
-                        error: Some(message),
-                    },
-                    0,
-                    1,
-                    report,
-                )
-            }
-        };
-
-        report.data = Some(serde_json::to_value(CopyData {
-            resource_type: "directory",
-            total: 1,
-            succeeded,
-            failed,
-            items: vec![item],
-        })?);
-
-        Ok(report)
-    }
-
     fn copy_one_directory(
         &self,
         context: &AppContext,
         source: &Path,
         destination: &Path,
+        multiple_sources: bool,
     ) -> anyhow::Result<CopyItem> {
-        let metadata = fs::metadata(source)
-            .with_context(|| format!("could not inspect source '{}'", source.display()))?;
-
-        if !metadata.is_dir() {
-            bail!("source is not a directory: {}", source.display());
-        }
-
         let directory_name = source
             .file_name()
             .context("source path does not have a directory name")?;
 
         reject_symlink_destination(destination)?;
 
-        let target = if is_directory_destination(destination) {
+        let target = if multiple_sources || is_directory_destination(destination) {
             destination.join(directory_name)
         } else {
             destination.to_path_buf()
@@ -344,7 +385,10 @@ impl CopyManager {
 
         match fs::symlink_metadata(&target) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                bail!("destination exists and is not a regular directory: {}", target.display());
+                bail!(
+                    "destination exists and is not a directory: {}",
+                    target.display()
+                );
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -354,6 +398,7 @@ impl CopyManager {
         if context.dry_run {
             return Ok(CopyItem {
                 source: source.display().to_string(),
+                resource_type: Some("directory"),
                 destination: Some(target.display().to_string()),
                 bytes_copied: None,
                 status: CopyStatus::Planned,
@@ -392,11 +437,25 @@ impl CopyManager {
 
         Ok(CopyItem {
             source: source.display().to_string(),
+            resource_type: Some("directory"),
             destination: Some(target.display().to_string()),
             bytes_copied: Some(bytes_copied),
             status: CopyStatus::Copied,
             error: None,
         })
+    }
+}
+
+fn detect_resource_type(path: &Path) -> anyhow::Result<CopyResourceType> {
+    let metadata = fs::metadata(path)
+        .with_context(|| format!("could not inspect source '{}'", path.display()))?;
+
+    if metadata.is_file() {
+        Ok(CopyResourceType::File)
+    } else if metadata.is_dir() {
+        Ok(CopyResourceType::Directory)
+    } else {
+        bail!("source is neither a regular file nor a directory: {}", path.display())
     }
 }
 
@@ -407,6 +466,17 @@ fn is_directory_destination(path: &Path) -> bool {
 
     let value = path.as_os_str().to_string_lossy();
     value.ends_with('/') || value.ends_with('\\')
+}
+
+fn reject_symlink_destination(path: &Path) -> anyhow::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            bail!("destination is a symbolic link: {}", path.display());
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn reject_copy_into_source(source: &Path, destination: &Path) -> anyhow::Result<()> {
@@ -452,7 +522,6 @@ fn canonicalize_candidate(path: &Path) -> anyhow::Result<PathBuf> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,28 +544,104 @@ mod tests {
     }
 
     #[test]
-    fn copies_multiple_files_to_the_requested_directory() -> anyhow::Result<()> {
+    fn copies_one_file_to_a_positional_destination() -> anyhow::Result<()> {
         let temp = tempdir()?;
-        let first = temp.path().join("first.txt");
-        let second = temp.path().join("second.txt");
-        let destination = temp.path().join("backup");
-
-        fs::write(&first, "first")?;
-        fs::write(&second, "second")?;
-
+        fs::write(temp.path().join("main.ts"), "contents")?;
         let context = test_context(temp.path().to_path_buf());
-        let args = CopyArgs {
-            action: CopyCommands::File {
-                sources: vec![PathBuf::from("first.txt"), PathBuf::from("second.txt")],
-                to: PathBuf::from("backup"),
-            },
-        };
 
-        let report = CopyManager.execute(&context, args)?;
+        let report = CopyManager.execute(
+            &context,
+            CopyArgs {
+                action: None,
+                paths: vec![PathBuf::from("main.ts"), PathBuf::from("backup.ts")],
+                to: None,
+            },
+        )?;
 
         assert_eq!(report.exit_code, 0);
-        assert_eq!(fs::read_to_string(destination.join("first.txt"))?, "first");
-        assert_eq!(fs::read_to_string(destination.join("second.txt"))?, "second");
+        assert_eq!(fs::read_to_string(temp.path().join("backup.ts"))?, "contents");
+        Ok(())
+    }
+
+    #[test]
+    fn copies_a_directory_to_a_positional_directory_destination() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let source = temp.path().join("src");
+        fs::create_dir_all(source.join("nested"))?;
+        fs::write(source.join("nested").join("module.ts"), "module")?;
+        let context = test_context(temp.path().to_path_buf());
+
+        let report = CopyManager.execute(
+            &context,
+            CopyArgs {
+                action: None,
+                paths: vec![PathBuf::from("src/"), PathBuf::from("resource/")],
+                to: None,
+            },
+        )?;
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("resource").join("src").join("nested").join("module.ts"))?,
+            "module"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn copies_multiple_files_and_directories_with_to() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::write(temp.path().join("main.ts"), "main")?;
+        fs::create_dir_all(temp.path().join("src").join("nested"))?;
+        fs::write(
+            temp.path().join("src").join("nested").join("module.ts"),
+            "module",
+        )?;
+        let context = test_context(temp.path().to_path_buf());
+
+        let report = CopyManager.execute(
+            &context,
+            CopyArgs {
+                action: None,
+                paths: vec![
+                    PathBuf::from("main.ts"),
+                    PathBuf::from("src/"),
+                ],
+                to: Some(PathBuf::from("project/")),
+            },
+        )?;
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(fs::read_to_string(temp.path().join("project").join("main.ts"))?, "main");
+        assert_eq!(
+            fs::read_to_string(
+                temp.path().join("project").join("src").join("nested").join("module.ts")
+            )?,
+            "module"
+        );
+        assert_eq!(report.data.as_ref().expect("copy data")[ "resource_type" ], "mixed");
+        Ok(())
+    }
+
+    #[test]
+    fn typed_file_copy_rejects_a_directory_source() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("src"))?;
+        let context = test_context(temp.path().to_path_buf());
+
+        let report = CopyManager.execute(
+            &context,
+            CopyArgs {
+                action: Some(CopyCommands::File {
+                    sources: vec![PathBuf::from("src")],
+                    to: PathBuf::from("backup"),
+                }),
+                paths: Vec::new(),
+                to: None,
+            },
+        )?;
+
+        assert_eq!(report.exit_code, 1);
         Ok(())
     }
 
@@ -504,18 +649,17 @@ mod tests {
     fn dry_run_does_not_create_copy_destinations() -> anyhow::Result<()> {
         let temp = tempdir()?;
         fs::write(temp.path().join("source.txt"), "content")?;
-
         let mut context = test_context(temp.path().to_path_buf());
         context.dry_run = true;
 
-        let args = CopyArgs {
-            action: CopyCommands::File {
-                sources: vec![PathBuf::from("source.txt")],
-                to: PathBuf::from("destination.txt"),
+        let report = CopyManager.execute(
+            &context,
+            CopyArgs {
+                action: None,
+                paths: vec![PathBuf::from("source.txt"), PathBuf::from("destination.txt")],
+                to: None,
             },
-        };
-
-        let report = CopyManager.execute(&context, args)?;
+        )?;
 
         assert_eq!(report.exit_code, 0);
         assert!(!temp.path().join("destination.txt").exists());
@@ -523,76 +667,44 @@ mod tests {
     }
 
     #[test]
-    fn rejects_copying_a_directory_into_itself() -> anyhow::Result<()> {
+    fn refuses_to_copy_a_directory_into_its_child() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let source = temp.path().join("source");
         fs::create_dir(&source)?;
-
         let context = test_context(temp.path().to_path_buf());
-        let args = CopyArgs {
-            action: CopyCommands::Dir {
-                source: PathBuf::from("source"),
-                to: PathBuf::from("source/child"),
-            },
-        };
 
-        let report = CopyManager.execute(&context, args)?;
+        let report = CopyManager.execute(
+            &context,
+            CopyArgs {
+                action: None,
+                paths: vec![PathBuf::from("source/"), PathBuf::from("source/child/")],
+                to: None,
+            },
+        )?;
 
         assert_eq!(report.exit_code, 1);
         assert!(!source.join("child").exists());
         Ok(())
     }
-}
-
-
-#[cfg(test)]
-mod safety_tests {
-    use super::*;
-    use crate::utils::ui::Ui;
-    use tempfile::tempdir;
 
     #[test]
     fn refuses_to_copy_a_file_onto_itself() -> anyhow::Result<()> {
         let temp = tempdir()?;
-        let source = temp.path().join("same.txt");
-        fs::write(&source, "keep this content")?;
-
-        let context = AppContext {
-            cwd: temp.path().to_path_buf(),
-            config_path: None,
-            verbose: false,
-            quiet: true,
-            force: true,
-            recursive: false,
-            yes: false,
-            json: false,
-            dry_run: false,
-            ui: Ui::new(true, false),
-        };
+        fs::write(temp.path().join("same.txt"), "keep this content")?;
+        let mut context = test_context(temp.path().to_path_buf());
+        context.force = true;
 
         let report = CopyManager.execute(
             &context,
             CopyArgs {
-                action: CopyCommands::File {
-                    sources: vec![PathBuf::from("same.txt")],
-                    to: PathBuf::from("same.txt"),
-                },
+                action: None,
+                paths: vec![PathBuf::from("same.txt"), PathBuf::from("same.txt")],
+                to: None,
             },
         )?;
 
         assert_eq!(report.exit_code, 1);
-        assert_eq!(fs::read_to_string(source)?, "keep this content");
+        assert_eq!(fs::read_to_string(temp.path().join("same.txt"))?, "keep this content");
         Ok(())
-    }
-}
-
-fn reject_symlink_destination(path: &Path) -> anyhow::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            bail!("destination is a symbolic link: {}", path.display());
-        }
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
     }
 }
