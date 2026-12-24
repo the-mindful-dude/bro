@@ -20,6 +20,7 @@ For example:
 bro create file src/main.rs
 bro create dir projects/config
 bro copy file main.ts backup.ts
+bro copy main.ts /dev/
 bro move dir projects archive
 bro delete dir cache --recursive
 ~~~
@@ -78,8 +79,8 @@ Examples:
 
 ~~~bash
 bro create file main.ts
-bro create file src/lib.rs
-bro create dir projects
+bro create file src/lib.rs package.json README.md
+bro create dir projects packages tools
 bro create dir projects/config
 bro create file workspace/src/main.rs
 ~~~
