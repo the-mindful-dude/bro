@@ -107,11 +107,11 @@ Find searches recursively from the supplied directory. If no directory is suppli
 
 ```text
 bro find <QUERY> [SEARCH_FROM]
-bro find file <QUERY> [SEARCH_FROM] [--auto]
-bro find dir <QUERY> [SEARCH_FROM] [--auto]
+bro find file [QUERY] [SEARCH_FROM] [--auto]
+bro find dir [QUERY] [SEARCH_FROM] [--auto]
 ```
 
-Without a resource type, find searches both files and directories. File searches match file names and file contents. Directory searches match directory names only. The explicit `file` and `dir` forms restrict results to that resource type.
+Omitting the query from a typed form lists every resource of that type. Without a resource type, find requires a query and searches both files and directories. File searches match file names and file contents. Directory searches match directory names only. The explicit `file` and `dir` forms restrict results to that resource type.
 
 By default, matching is case-sensitive. Use `--auto` to match without regard to uppercase or lowercase letters. Symbolic links are not followed. Results include the matching path and whether the match came from the name or file content.
 
