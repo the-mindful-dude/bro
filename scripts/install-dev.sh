@@ -28,7 +28,14 @@ mkdir -p "$DEV_DIR"
 
 echo "==> Installing development command"
 mkdir -p "$USER_BIN_DIR"
-ln -sfn "$BINARY" "$USER_BIN_DIR/bro"
+LINK="$USER_BIN_DIR/bro"
+if [ -e "$LINK" ] || [ -L "$LINK" ]; then
+  if [ ! -L "$LINK" ] || [ "$(readlink "$LINK")" != "$BINARY" ]; then
+    echo "error: refusing to replace an existing command not owned by this checkout: $LINK" >&2
+    exit 1
+  fi
+fi
+ln -sfn "$BINARY" "$LINK"
 
 echo
 echo "Development installation complete."
