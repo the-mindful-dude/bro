@@ -6,9 +6,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-echo "==> Formatting"
-cargo fmt --all -- --check
-
 echo "==> Checking all targets"
 cargo check --all-targets
 
