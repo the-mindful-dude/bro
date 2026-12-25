@@ -73,7 +73,6 @@ dependencies = [
  "fs_extra",
  "indicatif",
  "tempfile",
- "thiserror",
 ]
 
 [[package]]
