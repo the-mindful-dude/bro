@@ -1,1 +1,219 @@
+use crate::app::context::AppContext;
+use crate::output::report::CommandReport;
+use anyhow::{Context, bail};
+use clap::{Args, Subcommand};
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
 
+#[derive(Debug, Args)]
+pub(crate) struct FindArgs {
+    #[command(subcommand)]
+    action: Option<FindCommands>,
+    #[arg(value_name = "QUERY")]
+    query: Option<String>,
+    #[arg(value_name = "SEARCH_FROM")]
+    search_from: Option<PathBuf>,
+    #[arg(long, help = "Match without regard to uppercase or lowercase letters")]
+    auto: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum FindCommands {
+    /// Find files by name or file content.
+    File {
+        query: String,
+        #[arg(value_name = "SEARCH_FROM")]
+        search_from: Option<PathBuf>,
+        #[arg(long, help = "Match without regard to uppercase or lowercase letters")]
+        auto: bool,
+    },
+    /// Find directories by name.
+    Dir {
+        query: String,
+        #[arg(value_name = "SEARCH_FROM")]
+        search_from: Option<PathBuf>,
+        #[arg(long, help = "Match without regard to uppercase or lowercase letters")]
+        auto: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum FindType { File, Directory }
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+enum MatchKind { Name, Content }
+
+#[derive(Debug, Serialize)]
+struct FindMatch {
+    path: String,
+    resource_type: FindType,
+    matched_by: MatchKind,
+}
+
+#[derive(Debug, Serialize)]
+struct FindData {
+    query: String,
+    search_from: String,
+    case_insensitive: bool,
+    total: usize,
+    matches: Vec<FindMatch>,
+}
+
+pub(crate) struct FindManager;
+
+impl FindManager {
+    pub(crate) fn execute(&self, context: &AppContext, args: FindArgs) -> anyhow::Result<CommandReport> {
+        let (query, search_from, expected, auto) = match args.action {
+            Some(FindCommands::File { query, search_from, auto }) => (query, search_from, Some(FindType::File), auto),
+            Some(FindCommands::Dir { query, search_from, auto }) => (query, search_from, Some(FindType::Directory), auto),
+            None => (args.query.context("provide a search query, or use 'bro find file <QUERY>' / 'bro find dir <QUERY>'")?, args.search_from, None, args.auto),
+        };
+        if query.is_empty() { bail!("search query cannot be empty"); }
+        let root = context.resolve_path(search_from.unwrap_or_else(|| PathBuf::from(".")));
+        let metadata = fs::metadata(&root).with_context(|| format!("could not inspect search directory '{}'", root.display()))?;
+        if !metadata.is_dir() { bail!("search path is not a directory: {}", root.display()); }
+
+        let mut report = CommandReport::empty();
+        let mut matches = Vec::new();
+        let mut errors = Vec::new();
+        walk(&root, &query, expected, auto, &mut matches, &mut errors);
+
+        for item in &matches {
+            let kind = match item.resource_type { FindType::File => "file", FindType::Directory => "directory" };
+            let by = match item.matched_by { MatchKind::Name => "name", MatchKind::Content => "content" };
+            report.success(format!("Found {kind} by {by}: {}", item.path));
+        }
+        for error in errors {
+            report.error(error);
+        }
+        if matches.is_empty() && report.exit_code == 0 {
+            report.info(format!("No matches found for '{query}' in {}", root.display()));
+        }
+        report.data = Some(serde_json::to_value(FindData {
+            query,
+            search_from: root.display().to_string(),
+            case_insensitive: auto,
+            total: matches.len(),
+            matches,
+        })?);
+        Ok(report)
+    }
+}
+
+fn walk(
+    directory: &Path,
+    query: &str,
+    expected: Option<FindType>,
+    auto: bool,
+    matches: &mut Vec<FindMatch>,
+    errors: &mut Vec<String>,
+) {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) => {
+            errors.push(format!("Could not read directory '{}': {error}", directory.display()));
+            return;
+        }
+    };
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                errors.push(format!("Could not read an entry in '{}': {error}", directory.display()));
+                continue;
+            }
+        };
+        let path = entry.path();
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                errors.push(format!("Could not inspect '{}': {error}", path.display()));
+                continue;
+            }
+        };
+        let file_type = metadata.file_type();
+        if file_type.is_symlink() { continue; }
+
+        if file_type.is_dir() {
+            if expected != Some(FindType::File) && contains(entry.file_name().to_string_lossy().as_ref(), query, auto) {
+                matches.push(FindMatch { path: path.display().to_string(), resource_type: FindType::Directory, matched_by: MatchKind::Name });
+            }
+            walk(&path, query, expected, auto, matches, errors);
+        } else if file_type.is_file() && expected != Some(FindType::Directory) {
+            if contains(entry.file_name().to_string_lossy().as_ref(), query, auto) {
+                matches.push(FindMatch { path: path.display().to_string(), resource_type: FindType::File, matched_by: MatchKind::Name });
+            } else {
+                match fs::read(&path) {
+                    Ok(bytes) => {
+                        let content = String::from_utf8_lossy(&bytes);
+                        if contains(&content, query, auto) {
+                            matches.push(FindMatch { path: path.display().to_string(), resource_type: FindType::File, matched_by: MatchKind::Content });
+                        }
+                    }
+                    Err(error) => errors.push(format!("Could not read '{}': {error}", path.display())),
+                }
+            }
+        }
+    }
+}
+
+fn contains(value: &str, query: &str, auto: bool) -> bool {
+    if auto { value.to_lowercase().contains(&query.to_lowercase()) } else { value.contains(query) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::ui::Ui;
+    use tempfile::tempdir;
+
+    fn context(cwd: PathBuf) -> AppContext {
+        AppContext { cwd, config_path: None, verbose: false, quiet: true, force: false, recursive: false, yes: false, json: false, dry_run: false, ui: Ui::new(true, false) }
+    }
+
+    #[test]
+    fn finds_file_content_without_case_sensitivity_when_auto_is_enabled() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("nested"))?;
+        fs::write(temp.path().join("nested/readme.txt"), "Hello FROM Rust")?;
+        let report = FindManager.execute(&context(temp.path().to_path_buf()), FindArgs {
+            action: Some(FindCommands::File { query: "hello from".into(), search_from: Some("nested".into()), auto: true }),
+            query: None, search_from: None, auto: false,
+        })?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        assert_eq!(report.data.as_ref().unwrap()["matches"][0]["matched_by"], "content");
+        Ok(())
+    }
+
+    #[test]
+    fn directory_mode_only_returns_matching_directories() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("packages"))?;
+        fs::write(temp.path().join("packages.txt"), "packages")?;
+        let report = FindManager.execute(&context(temp.path().to_path_buf()), FindArgs {
+            action: Some(FindCommands::Dir { query: "pack".into(), search_from: None, auto: false }),
+            query: None, search_from: None, auto: false,
+        })?;
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        assert_eq!(report.data.as_ref().unwrap()["matches"][0]["resource_type"], "directory");
+        Ok(())
+    }
+
+    #[test]
+    fn shorthand_search_finds_names_recursively() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("src"))?;
+        fs::write(temp.path().join("src/main.rs"), "fn main() {}")?;
+        let report = FindManager.execute(&context(temp.path().to_path_buf()), FindArgs {
+            action: None, query: Some("main.rs".into()), search_from: None, auto: false,
+        })?;
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        Ok(())
+    }
+}
