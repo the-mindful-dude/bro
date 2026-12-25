@@ -6,7 +6,6 @@ pub enum MessageLevel {
     Info,
     Success,
     Error,
-    Debug,
 }
 
 #[derive(Debug)]
@@ -46,10 +45,6 @@ impl CommandReport {
         self.push(MessageLevel::Error, message);
     }
 
-    pub fn debug(&mut self, message: impl Into<String>) {
-        self.push(MessageLevel::Debug, message);
-    }
-
     fn push(&mut self, level: MessageLevel, message: impl Into<String>) {
         self.messages.push(ReportMessage {
             level,
@@ -79,7 +74,6 @@ impl CommandReport {
                 MessageLevel::Info => ui.info(&message.text),
                 MessageLevel::Success => ui.success(&message.text),
                 MessageLevel::Error => ui.error(&message.text),
-                MessageLevel::Debug => ui.debug(&message.text),
             }
         }
     }
