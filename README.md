@@ -55,19 +55,19 @@ Use `--dry-run` to preview supported operations. Use `--force` to replace confli
 Install a development build into `~/.local/bin`:
 
 ```bash
-./scripts/install-dev.sh
+bash scripts/install-dev.sh
 ```
 
 Remove only the symlink and binary owned by this checkout:
 
 ```bash
-./scripts/uninstall-dev.sh
+bash scripts/uninstall-dev.sh
 ```
 
 Run the local CI checks:
 
 ```bash
-./scripts/script.sh
+bash scripts/script.sh
 ```
 
 The GitHub Actions workflow runs formatting, compilation checks, Clippy, tests, and shell syntax checks on pushes and pull requests targeting `main` or `dev`.
