@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/bro-terminal.svg" alt="Animated bro terminal showing clear filesystem commands and their results" width="100%">
+  <img src="assets/bro-terminal.svg" alt="Animated bro terminal showing filesystem commands" width="100%">
 </p>
 
 <p align="center">
@@ -16,69 +16,60 @@
 
 bro is a filesystem management CLI written in Rust. It brings common file and directory operations into one consistent command interface.
 
-But bro is about more than managing files. It is built around a simple principle: **commands should be easy to understand, remember, and predict.**
+Its central principle is simple: **commands should be easy to understand, remember, and predict.** bro favors familiar words and explicit command shapes over compressed flags and abbreviations.
 
-Many command-line tools optimize for the fewest keystrokes. Over time, short options, abbreviations, aliases, and special command patterns can make the interface harder to learn than the work it is supposed to simplify.
-
-bro takes a different approach. It favors familiar words and explicit command shapes, while keeping resource words optional when the paths make the intent clear:
+Resource words are optional when paths and filesystem metadata make the intent clear. Use `file` or `dir` when you want to enforce a resource type.
 
 ```bash
 bro create main.ts packages/
 bro create file main.ts
 bro copy src/ resource/
 bro copy src/ packages/ -t project/
-bro delete file old-notes.txt
+bro delete old-notes.txt
+bro delete dir cache/ --recursive
+bro move src/ resource/
+bro move main.ts backup.ts
 ```
 
-This is intentionally more descriptive than a compressed command such as `bro -c -f main.ts`. The objective is not to make every command as short as possible. It is to reduce the mental effort required to use it.
-
-Use `file` or `dir` when you want to enforce a resource type. Leave the resource word out for shorthand behavior: create infers from an existing path or trailing directory separator, while copy detects each source from the filesystem.
-
-## Commands that feel consistent
-
-The command grammar follows one predictable structure:
+## Consistent command grammar
 
 ```text
 bro [global-options] <action> [resource] [arguments] [options]
 ```
 
-The action describes what you want to do. The resource is optional for commands that can infer it. Paths and options follow.
+- `create` creates files and directories.
+- `copy` copies one or more files or directories.
+- `move` moves one or more files or directories.
+- `delete` removes files or directories.
 
-```bash
-# Create files and directories together
-bro create main.ts packages/
-
-# Explicitly create only files or only directories
-bro create file src/main.rs src/lib.rs
-bro create dir src/commands src/services
-
-# Copy a file or directory
-bro copy main.ts backup/
-bro copy src/ resource/
-
-# Copy multiple sources, including files and directories
-bro copy src/ packages/ -t project/
-
-# Preview an operation
-bro --dry-run copy src/ packages/ -t project/
-```
-
-bro creates missing parent directories when creating files and directories. Multi-source copy uses an explicit `--to` destination, so the destination is never confused with another source path.
+Each command supports a shorthand form that infers the resource type, plus explicit `file` and `dir` forms that enforce it. Multiple sources use `--to` or `-t` to make the destination unambiguous.
 
 ## Designed for people and scripts
 
-Human-readable output is the default. Use `--json` when another program needs a predictable response.
+Human-readable output is the default. Use `--json` for a stable response envelope with command status, stdout, stderr, structured per-item data, and execution metadata. Operations continue after an individual path fails and return a non-zero exit code if any item fails.
 
-The JSON response uses a shared structure for command status, standard output, errors, command data, and execution metadata. The create and copy commands provide structured per-path results, including partial failures.
+Use `--dry-run` to preview supported operations. Use `--force` to replace conflicting destinations during copy or move, and `--recursive` to remove non-empty directories.
 
-For large copies, bro displays a progress bar only when the operation is large enough to benefit from one. Small operations stay quiet and immediate.
+## Development
 
-<p align="center">
-  <img src="assets/bro-json-workflow.svg" alt="Animated terminal showing bro returning a structured JSON response for a multi-file copy" width="100%">
-</p>
+Install a development build into `~/.local/bin`:
 
-## Learn the command interface
+```bash
+./scripts/install-dev.sh
+```
 
-The [CLI reference](docs/CLI.md) documents command syntax, global options, destination behavior, JSON fields, exit codes, and examples.
+Remove only the symlink and binary owned by this checkout:
 
-bro is being developed as a focused filesystem tool. Its command surface is intentionally built around clear, repeatable language rather than a large collection of abbreviations and flags.
+```bash
+./scripts/uninstall-dev.sh
+```
+
+Run the local CI checks:
+
+```bash
+./scripts/script.sh
+```
+
+The GitHub Actions workflow runs formatting, compilation checks, Clippy, tests, and shell syntax checks on pushes and pull requests targeting `main` or `dev`.
+
+See the [CLI reference](docs/CLI.md) for complete syntax and behavior.
