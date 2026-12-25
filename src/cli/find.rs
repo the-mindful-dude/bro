@@ -30,7 +30,7 @@ enum FindCommands {
     },
     /// Find directories by name.
     Dir {
-        query: String,
+        query: Option<String>,
         #[arg(value_name = "SEARCH_FROM")]
         search_from: Option<PathBuf>,
         #[arg(long, help = "Match without regard to uppercase or lowercase letters")]
@@ -144,7 +144,7 @@ fn walk(
             }
             walk(&path, query, expected, auto, matches, errors);
         } else if file_type.is_file() && expected != Some(FindType::Directory) {
-            if contains(entry.file_name().to_string_lossy().as_ref(), query, auto) {
+            if matches_query(entry.file_name().to_string_lossy().as_ref(), query, auto) {
                 matches.push(FindMatch { path: path.display().to_string(), resource_type: FindType::File, matched_by: MatchKind::Name });
             } else {
                 match fs::read(&path) {
@@ -216,4 +216,18 @@ mod tests {
         assert_eq!(report.data.as_ref().unwrap()["total"], 1);
         Ok(())
     }
+    #[test]
+    fn file_mode_without_query_lists_all_files() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("nested"))?;
+        fs::write(temp.path().join("a.txt"), "a")?;
+        fs::write(temp.path().join("nested/b.txt"), "b")?;
+        let report = FindManager.execute(&context(temp.path().to_path_buf()), FindArgs {
+            action: Some(FindCommands::File { query: None, search_from: None, auto: false }),
+            query: None, search_from: None, auto: false,
+        })?;
+        assert_eq!(report.data.as_ref().unwrap()["total"], 2);
+        Ok(())
+    }
+
 }
