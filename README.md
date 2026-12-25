@@ -28,6 +28,9 @@ bro copy src/ packages/ -t project/
 bro delete old-notes.txt
 bro delete dir cache/ --recursive
 bro move src/ resource/
+bro find file README.md ./src/
+bro find dir packages ./
+bro find file rust --auto
 bro move main.ts backup.ts
 ```
 
@@ -41,6 +44,7 @@ bro [global-options] <action> [resource] [arguments] [options]
 - `copy` copies one or more files or directories.
 - `move` moves one or more files or directories.
 - `delete` removes files or directories.
+- `find` searches recursively by name or file content.
 
 Each command supports a shorthand form that infers the resource type, plus explicit `file` and `dir` forms that enforce it. Multiple sources use `--to` or `-t` to make the destination unambiguous.
 
