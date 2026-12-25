@@ -539,6 +539,8 @@ mod tests {
             yes: false,
             json: false,
             dry_run: false,
+            excludes: vec![],
+            exclude_defaults: false,
             ui: Ui::new(true, false),
         }
     }
