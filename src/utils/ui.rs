@@ -4,15 +4,13 @@ use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 pub struct Ui {
     multi: MultiProgress,
     quiet: bool,
-    verbose: bool,
 }
 
 impl Ui {
-    pub fn new(quiet: bool, verbose: bool) -> Self {
+    pub fn new(quiet: bool, _verbose: bool) -> Self {
         Self {
             multi: MultiProgress::new(),
             quiet,
-            verbose,
         }
     }
 
