@@ -85,9 +85,13 @@ impl MoveManager {
         if let Some(expected) = expected { if expected != kind { bail!("expected a {} source, but '{}' is a {}", expected.label(), source.display(), kind.label()); } }
         let name = source.file_name().context("source path has no name")?;
         let target = if multiple || is_directory_destination(destination) { destination.join(name) } else { destination.to_path_buf() };
-        if kind == Kind::Directory {
-            let src = fs::canonicalize(source)?; let dst = canonicalize_candidate(&target)?;
-            if dst == src || dst.starts_with(&src) { bail!("cannot move a directory into itself or one of its descendants"); }
+        let canonical_source = fs::canonicalize(source)?;
+        let canonical_target = canonicalize_candidate(&target)?;
+        if canonical_source == canonical_target {
+            bail!("source and destination resolve to the same path");
+        }
+        if kind == Kind::Directory && canonical_target.starts_with(&canonical_source) {
+            bail!("cannot move a directory into one of its descendants");
         }
         match fs::symlink_metadata(&target) {
             Ok(m) if m.file_type().is_symlink() => bail!("destination is a symbolic link: {}", target.display()),
