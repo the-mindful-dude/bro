@@ -1,6 +1,5 @@
 mod app;
 mod cli;
-mod config;
 mod filesystem;
 mod output;
 mod utils;
