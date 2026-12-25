@@ -96,7 +96,7 @@ impl MoveManager {
         match fs::symlink_metadata(&target) {
             Ok(m) if m.file_type().is_symlink() => bail!("destination is a symbolic link: {}", target.display()),
             Ok(m) if (kind == Kind::File && !m.is_file()) || (kind == Kind::Directory && !m.is_dir()) => bail!("destination has an incompatible type: {}", target.display()),
-            Ok(m) if !ctx.force => bail!("destination already exists; use --force to replace it: {}", target.display()),
+            Ok(_) if !ctx.force => bail!("destination already exists; use --force to replace it: {}", target.display()),
             Ok(m) => { if ctx.dry_run { return Ok((kind, target, Status::Planned)); } if m.is_dir() { fs::remove_dir_all(&target)?; } else { fs::remove_file(&target)?; } }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
             Err(e) => return Err(e.into()),
