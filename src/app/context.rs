@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 /// Keep command-specific arguments in their command Args structs rather
 /// than adding them to this application-wide context.
 #[derive(Debug)]
+#[allow(dead_code)] // Shared runtime options are consumed as command support is added.
 pub struct AppContext {
     pub cwd: PathBuf,
     pub config_path: Option<PathBuf>,
