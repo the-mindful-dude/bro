@@ -1,0 +1,234 @@
+use crate::app::context::AppContext;
+use crate::output::report::CommandReport;
+use anyhow::{Context, bail};
+use clap::{Args, Subcommand};
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Args)]
+pub(crate) struct ListArgs {
+    #[command(subcommand)]
+    action: ListCommands,
+}
+
+#[derive(Debug, Subcommand)]
+enum ListCommands {
+    /// List files in a directory.
+    File { #[arg(value_name = "PATH")] path: Option<PathBuf> },
+    /// List directories in a directory.
+    Dir { #[arg(value_name = "PATH")] path: Option<PathBuf> },
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ResourceType { File, Directory }
+
+#[derive(Debug, Serialize)]
+struct ListEntry { path: String, resource_type: ResourceType, size_bytes: u64 }
+
+#[derive(Debug, Serialize)]
+struct ListData {
+    resource_type: String,
+    path: String,
+    recursive: bool,
+    total: usize,
+    entries: Vec<ListEntry>,
+}
+
+pub(crate) struct ListManager;
+
+impl ListManager {
+    pub(crate) fn execute(&self, context: &AppContext, args: ListArgs) -> anyhow::Result<CommandReport> {
+        let (path, files_only) = match args.action {
+            ListCommands::File { path } => (path, true),
+            ListCommands::Dir { path } => (path, false),
+        };
+        let root = context.resolve_path(path.unwrap_or_else(|| PathBuf::from(".")));
+        let metadata = fs::metadata(&root).with_context(|| format!("could not inspect '{}'", root.display()))?;
+        if !metadata.is_dir() { bail!("list path is not a directory: {}", root.display()); }
+
+        let spinner = context.ui.spinner(format!("Listing {}", root.display()));
+        let mut report = CommandReport::empty();
+        let mut entries = Vec::new();
+        let root_label = root.file_name().map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty()).unwrap_or_else(|| root.display().to_string());
+        if context.verbose {
+            let (files, dirs) = direct_counts(context, &root, &root)?;
+            let size = directory_size(context, &root, &root);
+            context.ui.tree_entry(&format!("{root_label}/  [{files} files, {dirs} dirs, {}]", human_size(size)), false);
+        } else {
+            context.ui.tree_entry(&format!("{root_label}/"), false);
+        }
+
+        let mut errors = Vec::new();
+        let mut batch = Vec::with_capacity(32);
+        walk(context, &root, &root, files_only, 0, &mut entries, &mut errors, &mut batch, &spinner)?;
+        flush_batch(context, &mut batch);
+        spinner.finish_and_clear();
+
+        for error in errors {
+            context.ui.error(&error);
+            report.error(error);
+        }
+        if entries.is_empty() && report.exit_code == 0 {
+            let message = format!("No {} found in {}", if files_only { "files" } else { "directories" }, root.display());
+            context.ui.info(&message);
+            report.info(message);
+        }
+        report.data = Some(serde_json::to_value(ListData {
+            resource_type: if files_only { "file" } else { "directory" }.into(),
+            path: root.display().to_string(),
+            recursive: context.recursive,
+            total: entries.len(),
+            entries,
+        })?);
+        report.mark_streamed();
+        Ok(report)
+    }
+}
+
+fn walk(
+    context: &AppContext, root: &Path, directory: &Path, files_only: bool, depth: usize,
+    output: &mut Vec<ListEntry>, errors: &mut Vec<String>, batch: &mut Vec<(String, bool)>,
+    spinner: &indicatif::ProgressBar,
+) -> anyhow::Result<()> {
+    let mut entries = match fs::read_dir(directory) {
+        Ok(entries) => entries.filter_map(Result::ok).collect::<Vec<_>>(),
+        Err(error) => {
+            errors.push(format!("Could not read directory '{}': {error}", directory.display()));
+            return Ok(());
+        }
+    };
+    entries.sort_by_key(|entry| entry.file_name());
+    for (index, entry) in entries.iter().enumerate() {
+        let path = entry.path();
+        if context.is_excluded(root, &path) { continue; }
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => { errors.push(format!("Could not inspect '{}': {error}", path.display())); continue; }
+        };
+        let kind = metadata.file_type();
+        if kind.is_symlink() { continue; }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = kind.is_dir();
+        let is_file = kind.is_file();
+        if !is_dir && !is_file { continue; }
+
+        if is_dir {
+            let show = !files_only || context.recursive;
+            if show {
+                let connector = if index + 1 == entries.len() { "└── " } else { "├── " };
+                let prefix = format!("{}{}", "  ".repeat(depth), connector);
+                let label = if context.verbose {
+                    let (files, dirs) = direct_counts(context, root, &path)?;
+                    let size = directory_size(context, root, &path);
+                    format!("{name}/  [{files} files, {dirs} dirs, {}]", human_size(size))
+                } else { format!("{name}/") };
+                batch.push((format!("{prefix}{label}"), false));
+            }
+            if context.recursive {
+                walk(context, root, &path, files_only, depth + 1, output, errors, batch, spinner)?;
+            }
+        } else if files_only {
+            let size = metadata.len();
+            let connector = if index + 1 == entries.len() { "└── " } else { "├── " };
+            let prefix = format!("{}{}", "  ".repeat(depth), connector);
+            let label = if context.verbose { format!("{name}  [{}]", human_size(size)) } else { name };
+            batch.push((format!("{prefix}{label}"), true));
+            output.push(ListEntry { path: path.display().to_string(), resource_type: ResourceType::File, size_bytes: size });
+        }
+        if !files_only && is_dir {
+            output.push(ListEntry { path: path.display().to_string(), resource_type: ResourceType::Directory, size_bytes: directory_size(context, root, &path) });
+        }
+        if batch.len() >= 32 {
+            flush_batch(context, batch);
+            spinner.set_message(format!("Listed {} entries", output.len()));
+        }
+    }
+    Ok(())
+}
+
+fn flush_batch(context: &AppContext, batch: &mut Vec<(String, bool)>) {
+    for (line, is_file) in batch.drain(..) { context.ui.tree_entry(&line, is_file); }
+}
+
+fn direct_counts(context: &AppContext, root: &Path, directory: &Path) -> anyhow::Result<(usize, usize)> {
+    let mut files = 0;
+    let mut dirs = 0;
+    for entry in fs::read_dir(directory).with_context(|| format!("could not count '{}'", directory.display()))? {
+        let entry = match entry { Ok(entry) => entry, Err(_) => continue };
+        let path = entry.path();
+        if context.is_excluded(root, &path) { continue; }
+        let metadata = match fs::symlink_metadata(&path) { Ok(value) => value, Err(_) => continue };
+        if metadata.file_type().is_symlink() { continue; }
+        if metadata.is_file() { files += 1; } else if metadata.is_dir() { dirs += 1; }
+    }
+    Ok((files, dirs))
+}
+
+fn directory_size(context: &AppContext, root: &Path, directory: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(directory) else { return 0; };
+    entries.filter_map(Result::ok).map(|entry| {
+        let path = entry.path();
+        if context.is_excluded(root, &path) { return 0; }
+        let Ok(metadata) = fs::symlink_metadata(&path) else { return 0; };
+        if metadata.file_type().is_symlink() { 0 }
+        else if metadata.is_file() { metadata.len() }
+        else if metadata.is_dir() { directory_size(context, root, &path) }
+        else { 0 }
+    }).sum()
+}
+
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut size = bytes as f64;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 { size /= 1024.0; unit += 1; }
+    if unit == 0 { format!("{bytes} B") } else { format!("{size:.1} {}", UNITS[unit]) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::ui::Ui;
+    use tempfile::tempdir;
+
+    fn context(cwd: PathBuf, recursive: bool, verbose: bool, excludes: Vec<String>, exclude_defaults: bool) -> AppContext {
+        AppContext { cwd, config_path: None, verbose, quiet: true, force: false, recursive, yes: false, json: false, dry_run: false, excludes, exclude_defaults, ui: Ui::new(true, verbose) }
+    }
+
+    #[test]
+    fn lists_only_direct_files_without_recursive() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("nested"))?;
+        fs::write(temp.path().join("one.txt"), "a")?;
+        fs::write(temp.path().join("nested/two.txt"), "b")?;
+        let report = ListManager.execute(&context(temp.path().to_path_buf(), false, false, vec![], false), ListArgs { action: ListCommands::File { path: None } })?;
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn recursive_file_listing_honors_excludes() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("node_modules"))?;
+        fs::create_dir(temp.path().join("src"))?;
+        fs::write(temp.path().join("node_modules/skip.js"), "x")?;
+        fs::write(temp.path().join("src/main.rs"), "x")?;
+        let report = ListManager.execute(&context(temp.path().to_path_buf(), true, false, vec!["node_modules".into()], false), ListArgs { action: ListCommands::File { path: None } })?;
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn directory_verbose_counts_are_direct_only() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir_all(temp.path().join("outer/inner"))?;
+        fs::write(temp.path().join("outer/a.txt"), "123")?;
+        fs::write(temp.path().join("outer/inner/b.txt"), "12345")?;
+        let report = ListManager.execute(&context(temp.path().to_path_buf(), true, true, vec![], false), ListArgs { action: ListCommands::Dir { path: None } })?;
+        assert_eq!(report.data.as_ref().unwrap()["total"], 2);
+        Ok(())
+    }
+}

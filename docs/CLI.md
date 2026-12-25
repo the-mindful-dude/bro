@@ -1,6 +1,6 @@
 # CLI Reference
 
-This document describes the command syntax and behavior for creating, copying, moving, deleting, and finding filesystem resources.
+This document describes the command syntax and behavior for creating, copying, moving, deleting, finding, and listing filesystem resources.
 
 ## Command structure
 
@@ -8,7 +8,7 @@ This document describes the command syntax and behavior for creating, copying, m
 bro [global-options] <command> [resource] [arguments] [options]
 ```
 
-The resource word is optional. Without it, bro inspects existing filesystem entries to determine whether a path is a file or directory. For a new create path, a trailing directory separator means directory; otherwise it means file. Supplying `file` or `dir` makes the type explicit and strict.
+The resource word is optional for operations that infer type from an existing path. For a new create path, a trailing directory separator means directory; otherwise means file. Supplying `file` or `dir` makes the type explicit and strict.
 
 ```bash
 bro create main.ts packages/
@@ -20,18 +20,25 @@ bro delete old-notes.txt
 bro delete dir cache/ --recursive
 bro move src/ resource/
 bro move file main.ts README.md --to backup/
-bro move dir packages/ --to archive/
 bro find file README.md ./src/
 bro find dir packages ./
 bro find file rust --auto
+bro list file
+bro list dir .
+bro list dir . -r
+bro list file ./src -r --verbose
+bro list dir . -r -e node_modules -e docs
+bro find file hello . --exclude-defaults
 ```
 
 ## Global options
 
 - `-f, --force`: replace conflicting destinations for copy and move; for create, replace an existing regular file with an empty file.
-- `-r, --recursive`: remove non-empty directories during delete.
-- `-v, --verbose`: show additional diagnostics.
+- `-r, --recursive`: remove non-empty directories during delete; include nested directories when listing.
+- `-v, --verbose`: show additional diagnostics. For `list`, show direct-child file/directory counts for each directory and human-readable sizes.
 - `-q, --quiet`: suppress routine human-readable messages. Errors remain visible.
+- `-e, --exclude <NAME>`: exclude a file or directory by name. Repeat the option to exclude multiple names. A value containing a path separator matches that root-relative path.
+- `--exclude-defaults`: exclude common generated or dependency directories such as `node_modules`, `target`, `obj`, `bin`, `dist`, `.git`, and caches. Applies to both `find` and `list`.
 - `-y, --yes`: reserved for commands that require confirmation; current filesystem commands do not prompt.
 - `--json`: emit the shared JSON response envelope for all implemented commands.
 - `--dry-run`: report planned operations without changing the filesystem.
@@ -50,25 +57,12 @@ bro create file <PATH>...
 bro create dir <PATH>...
 ```
 
-Shorthand paths are inferred independently, so files and directories can be created together:
-
-```bash
-bro create main.ts packages/ Dockerfile
-```
-
-Existing regular files are not replaced unless `--force` is supplied. Missing parent directories are created automatically. Explicit type forms reject conflicting existing resource types.
+Shorthand paths are inferred independently, so files and directories can be created together. Existing regular files are not replaced unless `--force` is supplied. Missing parent directories are created automatically. Explicit type forms reject conflicting existing resource types.
 
 ## Copy
 
-One source uses a positional destination:
-
 ```text
 bro copy <SOURCE> <DESTINATION>
-```
-
-Multiple sources require `--to` or `-t`:
-
-```text
 bro copy <SOURCE>... --to <DESTINATION>
 bro copy file <SOURCE>... --to <DESTINATION>
 bro copy dir <SOURCE> --to <DESTINATION>
@@ -78,18 +72,7 @@ An existing directory or destination ending in a directory separator receives th
 
 ## Move
 
-Move follows the same source and destination grammar as copy:
-
-```text
-bro move <SOURCE> <DESTINATION>
-bro move <SOURCE>... --to <DESTINATION>
-bro move file <SOURCE>... --to <DESTINATION>
-bro move dir <SOURCE> --to <DESTINATION>
-```
-
-An existing directory or destination ending in a directory separator receives the source under its original name. Otherwise, a single source moves to the exact destination path. Multi-source moves require a directory destination. `--force` replaces an existing compatible destination. Directory moves into themselves or descendants are rejected.
-
-Moves use the filesystem rename operation. A move across filesystem boundaries may fail; bro reports that failure rather than silently switching to copy-and-delete semantics.
+Move follows the same source and destination grammar as copy. Moves use the filesystem rename operation. A move across filesystem boundaries may fail; bro reports that failure rather than silently switching to copy-and-delete semantics.
 
 ## Delete
 
@@ -111,13 +94,26 @@ bro find file [QUERY] [SEARCH_FROM] [--auto]
 bro find dir [QUERY] [SEARCH_FROM] [--auto]
 ```
 
-Omitting the query from a typed form lists every resource of that type. Without a resource type, find requires a query and searches both files and directories. File searches match file names and file contents. Directory searches match directory names only. The explicit `file` and `dir` forms restrict results to that resource type.
+Omitting the query from a typed form lists every resource of that type. Without a resource type, find requires a query and searches both files and directories. File searches match file names and file contents. Directory searches match directory names only. By default, matching is case-sensitive. Use `--auto` for case-insensitive matching. Symbolic links are not followed. Use `-e` repeatedly or `--exclude-defaults` to skip unwanted paths. Matches are printed as they are found in small batches.
 
-By default, matching is case-sensitive. Use `--auto` to match without regard to uppercase or lowercase letters. Symbolic links are not followed. Results include the matching path and whether the match came from the name or file content.
+## List
+
+```text
+bro list file [PATH]
+bro list dir [PATH]
+```
+
+Both forms default to the current working directory. Without `-r`, only direct children are listed. Add `-r` or `--recursive` to include nested directories. File listings show files, with directories rendered as tree branches when needed to show nested files. Directory listings show directories only. Output is sorted, uses compact tree indentation, and renders file names in light blue.
+
+Use `--verbose` to show the direct file and directory counts for the root and every displayed directory. Counts include only immediate children, not descendants. Verbose output also shows the size of each file and the recursive aggregate size of each directory.
+
+List and find share `-e, --exclude` and `--exclude-defaults`. Exclusion names are matched against entry names; values containing a path separator match a root-relative path. The default exclusion set skips common generated/dependency directories, including `node_modules`, `target`, `obj`, `bin`, `dist`, and cache folders.
+
+Traversal uses a live spinner and emits results incrementally in batches. `--json` suppresses the interactive display and emits the final structured response instead.
 
 ## Results and exit codes
 
-All implemented commands return the same JSON envelope when `--json` is used. The `data` field contains per-item results with totals, successes, failures, statuses, paths, and errors where relevant. A command continues processing remaining paths after an item fails.
+All implemented commands return the same JSON envelope when `--json` is used. The `data` field contains structured results, totals, paths, sizes, and errors where relevant. A command continues processing remaining paths after an item fails.
 
 Exit code `0` means all requested items succeeded or were planned. Exit code `1` means one or more items failed or the command could not run. Clap handles invalid syntax and help output before command execution.
 

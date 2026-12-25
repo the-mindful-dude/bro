@@ -31,6 +31,10 @@ bro move src/ resource/
 bro find file README.md ./src/
 bro find dir packages ./
 bro find file rust --auto
+bro list file
+bro list dir . -r
+bro list dir . -r -e node_modules -e docs
+bro list file ./src --exclude-defaults
 bro move main.ts backup.ts
 ```
 
@@ -45,6 +49,7 @@ bro [global-options] <action> [resource] [arguments] [options]
 - `move` moves one or more files or directories.
 - `delete` removes files or directories.
 - `find` searches recursively by name or file content.
+- `list` displays files or directories in a compact tree.
 
 Each command supports a shorthand form that infers the resource type, plus explicit `file` and `dir` forms that enforce it. Multiple sources use `--to` or `-t` to make the destination unambiguous.
 
@@ -52,7 +57,11 @@ Each command supports a shorthand form that infers the resource type, plus expli
 
 Human-readable output is the default. Use `--json` for a stable response envelope with command status, stdout, stderr, structured per-item data, and execution metadata. Operations continue after an individual path fails and return a non-zero exit code if any item fails.
 
-Use `--dry-run` to preview supported operations. Use `--force` to replace conflicting destinations during copy or move, and `--recursive` to remove non-empty directories.
+Use `--dry-run` to preview supported operations. Use `--force` to replace conflicting destinations during copy or move, and `--recursive` to remove non-empty directories or traverse nested directories with `list`.
+
+<p align="center">
+  <img src="assets/bro-json-workflow.svg" alt="Animated example of bro structured JSON output" width="100%">
+</p>
 
 ## Development
 

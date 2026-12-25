@@ -1,4 +1,4 @@
-use crate::cli::{command::Commands, copy::CopyManager, create::CreateManager, delete::DeleteManager, find::FindManager, r#move::MoveManager};
+use crate::cli::{command::Commands, copy::CopyManager, create::CreateManager, delete::DeleteManager, find::FindManager, list::ListManager, r#move::MoveManager};
 use crate::output::report::CommandReport;
 use super::context::AppContext;
 
@@ -12,6 +12,7 @@ impl Application {
             Commands::Delete(args) => DeleteManager.execute(&self.context, args),
             Commands::Move(args) => MoveManager.execute(&self.context, args),
             Commands::Find(args) => FindManager.execute(&self.context, args),
+            Commands::List(args) => ListManager.execute(&self.context, args),
         }
     }
 }

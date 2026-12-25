@@ -2,6 +2,7 @@ use super::copy::CopyArgs;
 use super::create::CreateArgs;
 use super::delete::DeleteArgs;
 use super::find::FindArgs;
+use super::list::ListArgs;
 use super::r#move::MoveArgs;
 use crate::app::{application::Application, context::AppContext};
 use crate::output::{report::CommandReport, response::CommandResponse};
@@ -23,6 +24,9 @@ pub(crate) struct Cli {
     #[arg(short, long, global = true)] yes: bool,
     #[arg(long, global = true)] json: bool,
     #[arg(long, global = true)] dry_run: bool,
+    #[arg(short = 'e', long = "exclude", value_name = "NAME", action = clap::ArgAction::Append, global = true)]
+    excludes: Vec<String>,
+    #[arg(long, global = true)] exclude_defaults: bool,
     #[arg(long, value_name = "DIR", global = true)] cwd: Option<PathBuf>,
     #[arg(long, value_name = "FILE", global = true)] config: Option<PathBuf>,
 }
@@ -39,10 +43,12 @@ pub(crate) enum Commands {
     Move(MoveArgs),
     /// Find files, directories, or matching file content.
     Find(FindArgs),
+    /// List files or directories as a tree.
+    List(ListArgs),
 }
 impl Commands {
     fn name(&self) -> &'static str {
-        match self { Self::Create(_) => "create", Self::Delete(_) => "delete", Self::Copy(_) => "copy", Self::Move(_) => "move", Self::Find(_) => "find" }
+        match self { Self::Create(_) => "create", Self::Delete(_) => "delete", Self::Copy(_) => "copy", Self::Move(_) => "move", Self::Find(_) => "find", Self::List(_) => "list" }
     }
 }
 
@@ -56,7 +62,7 @@ pub(crate) fn run_cli() -> ExitCode {
     let cwd = cli.cwd.map_or_else(|| process_cwd.clone(), |path| if path.is_absolute() { path } else { process_cwd.join(path) });
     let config_path = cli.config.map(|path| if path.is_absolute() { path } else { cwd.join(path) });
     let ui = Ui::new(cli.quiet || cli.json, cli.verbose);
-    let context = AppContext { cwd: cwd.clone(), config_path, verbose: cli.verbose, quiet: cli.quiet, force: cli.force, recursive: cli.recursive, yes: cli.yes, json: cli.json, dry_run: cli.dry_run, ui: ui.clone() };
+    let context = AppContext { cwd: cwd.clone(), config_path, verbose: cli.verbose, quiet: cli.quiet, force: cli.force, recursive: cli.recursive, yes: cli.yes, json: cli.json, dry_run: cli.dry_run, excludes: cli.excludes, exclude_defaults: cli.exclude_defaults, ui: ui.clone() };
     let report = match current_dir {
         Ok(_) => Application::new(context).execute(cli.command).unwrap_or_else(|error| CommandReport::failure(format!("{error:#}"))),
         Err(error) => CommandReport::failure(format!("Could not determine the current working directory: {error}")),
@@ -89,4 +95,8 @@ mod tests {
     #[test] fn parses_typed_directory_find() { assert!(Cli::try_parse_from(["bro", "find", "dir", "packages", "./"]).is_ok()); }
     #[test] fn parses_find_file_listing() { assert!(Cli::try_parse_from(["bro", "find", "file"]).is_ok()); }
     #[test] fn parses_find_directory_listing() { assert!(Cli::try_parse_from(["bro", "find", "dir"]).is_ok()); }
+    #[test] fn parses_recursive_list_with_repeated_excludes() {
+        assert!(Cli::try_parse_from(["bro", "list", "dir", ".", "-r", "-e", "node_modules", "-e", "docs", "--exclude-defaults"]).is_ok());
+    }
+    #[test] fn parses_file_list_with_path() { assert!(Cli::try_parse_from(["bro", "list", "file", "./src"]).is_ok()); }
 }
