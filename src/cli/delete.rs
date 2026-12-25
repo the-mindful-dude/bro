@@ -1,64 +1,108 @@
 use crate::app::context::AppContext;
 use crate::filesystem::delete::{delete_dir, delete_file};
-
-use anyhow::Context;
+use crate::output::report::CommandReport;
+use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
+use serde::Serialize;
+use std::fs;
 use std::path::PathBuf;
 
 #[derive(Debug, Args)]
 pub(crate) struct DeleteArgs {
-    #[command(subcommand)]
-    action: DeleteCommands,
+    #[command(subcommand)] action: Option<DeleteCommands>,
+    #[arg(value_name = "PATH", num_args = 1..)] paths: Vec<PathBuf>,
 }
-
 #[derive(Debug, Subcommand)]
 enum DeleteCommands {
-    /// Delete a file.
-    File {
-        path: PathBuf,
-    },
-
-    /// Delete a directory.
-    Dir {
-        path: PathBuf,
-    },
+    File { #[arg(required = true, num_args = 1..)] paths: Vec<PathBuf> },
+    Dir { #[arg(required = true, num_args = 1..)] paths: Vec<PathBuf> },
 }
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DeleteResourceType { File, Directory }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DeleteStatus { Deleted, Planned, Failed }
+#[derive(Debug, Serialize)]
+struct DeleteItem { path: String, resource_type: DeleteResourceType, status: DeleteStatus, error: Option<String> }
+#[derive(Debug, Serialize)]
+struct DeleteData { total: usize, succeeded: usize, failed: usize, items: Vec<DeleteItem> }
 
 pub(crate) struct DeleteManager;
-
 impl DeleteManager {
-    pub(crate) fn execute(&self, context: &AppContext, args: DeleteArgs) -> anyhow::Result<()> {
-        match args.action {
-            DeleteCommands::File { path } => self.delete_file(context, path),
-            DeleteCommands::Dir { path } => self.delete_dir(context, path),
+    pub(crate) fn execute(&self, context: &AppContext, args: DeleteArgs) -> anyhow::Result<CommandReport> {
+        let (paths, expected) = match args.action {
+            Some(DeleteCommands::File { paths }) => (paths, Some(DeleteResourceType::File)),
+            Some(DeleteCommands::Dir { paths }) => (paths, Some(DeleteResourceType::Directory)),
+            None => (args.paths, None),
+        };
+        if paths.is_empty() { bail!("provide at least one path to delete"); }
+        let mut report = CommandReport::empty();
+        let mut items = Vec::with_capacity(paths.len());
+        let mut succeeded = 0usize;
+        let mut failed = 0usize;
+        for input in paths {
+            let path = context.resolve_path(input);
+            let result = (|| {
+                let meta = fs::symlink_metadata(&path).with_context(|| format!("could not inspect '{}'", path.display()))?;
+                let kind = if meta.file_type().is_dir() { DeleteResourceType::Directory }
+                    else if meta.file_type().is_file() || meta.file_type().is_symlink() { DeleteResourceType::File }
+                    else { bail!("unsupported filesystem entry: {}", path.display()) };
+                if let Some(expected) = expected {
+                    if expected != kind { bail!("expected a {}, but '{}' is a {}", label(expected), path.display(), label(kind)); }
+                }
+                if !context.dry_run {
+                    match kind {
+                        DeleteResourceType::File => delete_file(&path).with_context(|| format!("could not delete file '{}'", path.display()))?,
+                        DeleteResourceType::Directory => delete_dir(&path, context.recursive).with_context(|| format!("could not delete directory '{}'; use --recursive for a non-empty directory", path.display()))?,
+                    }
+                }
+                Ok((kind, if context.dry_run { DeleteStatus::Planned } else { DeleteStatus::Deleted }))
+            })();
+            match result {
+                Ok((kind, status)) => {
+                    succeeded += 1;
+                    match status { DeleteStatus::Deleted => report.success(format!("Deleted {}: {}", label(kind), path.display())), DeleteStatus::Planned => report.info(format!("Would delete {}: {}", label(kind), path.display())), DeleteStatus::Failed => unreachable!() }
+                    items.push(DeleteItem { path: path.display().to_string(), resource_type: kind, status, error: None });
+                }
+                Err(error) => {
+                    failed += 1;
+                    let message = format!("{error:#}");
+                    report.error(format!("Could not delete {}: {message}", path.display()));
+                    items.push(DeleteItem { path: path.display().to_string(), resource_type: expected.unwrap_or(DeleteResourceType::File), status: DeleteStatus::Failed, error: Some(message) });
+                }
+            }
         }
+        report.data = Some(serde_json::to_value(DeleteData { total: items.len(), succeeded, failed, items })?);
+        Ok(report)
     }
+}
+fn label(kind: DeleteResourceType) -> &'static str { match kind { DeleteResourceType::File => "file", DeleteResourceType::Directory => "directory" } }
 
-    fn delete_file(&self, context: &AppContext, path: PathBuf) -> anyhow::Result<()> {
-        let path = context.resolve_path(path);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::ui::Ui;
+    use tempfile::tempdir;
+    fn context(cwd: PathBuf) -> AppContext { AppContext { cwd, config_path: None, verbose: false, quiet: true, force: false, recursive: false, yes: true, json: false, dry_run: false, ui: Ui::new(true, false) } }
 
-        if context.dry_run {
-            context.ui.info(format!("Would delete file: {}", path.display()));
-            return Ok(());
-        }
-
-        delete_file(&path).with_context(|| format!("could not delete file '{}'", path.display()))?;
-        context.ui.success(format!("Deleted file: {}", path.display()));
+    #[test]
+    fn deletes_multiple_files_and_continues_after_failure() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::write(temp.path().join("a.txt"), "a")?;
+        let report = DeleteManager.execute(&context(temp.path().to_path_buf()), DeleteArgs { action: Some(DeleteCommands::File { paths: vec![PathBuf::from("missing"), PathBuf::from("a.txt")] }), paths: vec![] })?;
+        assert_eq!(report.exit_code, 1);
+        assert!(!temp.path().join("a.txt").exists());
+        assert_eq!(report.data.as_ref().unwrap()["succeeded"], 1);
+        assert_eq!(report.data.as_ref().unwrap()["failed"], 1);
         Ok(())
     }
-
-    fn delete_dir(&self, context: &AppContext, path: PathBuf) -> anyhow::Result<()> {
-        let path = context.resolve_path(path);
-
-        if context.dry_run {
-            context.ui.info(format!("Would delete directory: {}", path.display()));
-            return Ok(());
-        }
-
-        delete_dir(&path, context.recursive)
-            .with_context(|| format!("could not delete directory '{}'", path.display()))?;
-
-        context.ui.success(format!("Deleted directory: {}", path.display()));
-        Ok(())
+    #[test]
+    fn dry_run_does_not_delete() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::write(temp.path().join("a.txt"), "a")?;
+        let mut ctx = context(temp.path().to_path_buf()); ctx.dry_run = true;
+        let report = DeleteManager.execute(&ctx, DeleteArgs { action: None, paths: vec![PathBuf::from("a.txt")] })?;
+        assert_eq!(report.exit_code, 0); assert!(temp.path().join("a.txt").exists()); Ok(())
     }
 }
