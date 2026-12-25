@@ -125,4 +125,4 @@ Exit code `0` means all requested items succeeded or were planned. Exit code `1`
 
 - `scripts/install-dev.sh` builds the current checkout and links it from `~/.local/bin`.
 - `scripts/uninstall-dev.sh` removes only the development link and binary owned by the current checkout.
-- `scripts/script.sh` runs formatting, check, Clippy, and test gates locally.
+- `scripts/script.sh` runs compilation checks, Clippy, and tests locally.
