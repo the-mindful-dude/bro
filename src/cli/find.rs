@@ -44,7 +44,6 @@ enum FindType { File, Directory }
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
 enum MatchKind { Name, Content }
 
 #[derive(Debug, Serialize)]
