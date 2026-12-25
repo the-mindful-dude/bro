@@ -77,7 +77,13 @@ impl FindManager {
         let mut matches = Vec::new();
         let mut pending = Vec::with_capacity(32);
         let mut errors = Vec::new();
-        walk(context, &root, &root, query.as_deref(), expected, auto, &mut matches, &mut pending, &mut errors, &spinner);
+        {
+            let mut walker = FindWalker {
+                context, root: &root, query: query.as_deref(), expected, auto,
+                matches: &mut matches, pending: &mut pending, errors: &mut errors, spinner: &spinner,
+            };
+            walker.walk(&root);
+        }
         flush_matches(context, &mut pending);
         spinner.finish_and_clear();
 
@@ -106,61 +112,75 @@ impl FindManager {
     }
 }
 
-fn walk(
-    context: &AppContext,
-    root: &Path,
-    directory: &Path,
-    query: Option<&str>,
+struct FindWalker<'a> {
+    context: &'a AppContext,
+    root: &'a Path,
+    query: Option<&'a str>,
     expected: Option<FindType>,
     auto: bool,
-    matches: &mut Vec<FindMatch>,
-    pending: &mut Vec<FindMatch>,
-    errors: &mut Vec<String>,
-    spinner: &indicatif::ProgressBar,
-) {
-    let entries = match fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) => { errors.push(format!("Could not read directory '{}': {error}", directory.display())); return; }
-    };
-    let mut entries = entries.filter_map(Result::ok).collect::<Vec<_>>();
-    entries.sort_by_key(|entry| entry.file_name());
+    matches: &'a mut Vec<FindMatch>,
+    pending: &'a mut Vec<FindMatch>,
+    errors: &'a mut Vec<String>,
+    spinner: &'a indicatif::ProgressBar,
+}
 
-    for entry in entries {
-        let path = entry.path();
-        if context.is_excluded(root, &path) { continue; }
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) => { errors.push(format!("Could not inspect '{}': {error}", path.display())); continue; }
-        };
-        let file_type = metadata.file_type();
-        if file_type.is_symlink() { continue; }
-
-        if file_type.is_dir() {
-            if expected != Some(FindType::File) && matches_query(entry.file_name().to_string_lossy().as_ref(), query, auto) {
-                let item = FindMatch { path: path.display().to_string(), resource_type: FindType::Directory, matched_by: MatchKind::Name };
-                matches.push(item.clone());
-                pending.push(item);
+impl FindWalker<'_> {
+    fn walk(&mut self, directory: &Path) {
+        let entries = match fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.errors.push(format!("Could not read directory '{}': {error}", directory.display()));
+                return;
             }
-            walk(context, root, &path, query, expected, auto, matches, pending, errors, spinner);
-        } else if file_type.is_file() && expected != Some(FindType::Directory) {
-            let matched_by = if matches_query(entry.file_name().to_string_lossy().as_ref(), query, auto) {
-                Some(MatchKind::Name)
-            } else {
-                match fs::read(&path) {
-                    Ok(bytes) if matches_query(&String::from_utf8_lossy(&bytes), query, auto) => Some(MatchKind::Content),
-                    Ok(_) => None,
-                    Err(error) => { errors.push(format!("Could not read '{}': {error}", path.display())); None }
+        };
+        let mut entries = entries.filter_map(Result::ok).collect::<Vec<_>>();
+        entries.sort_by_key(|entry| entry.file_name());
+
+        for entry in entries {
+            let path = entry.path();
+            if self.context.is_excluded(self.root, &path) { continue; }
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    self.errors.push(format!("Could not inspect '{}': {error}", path.display()));
+                    continue;
                 }
             };
-            if let Some(matched_by) = matched_by {
-                let item = FindMatch { path: path.display().to_string(), resource_type: FindType::File, matched_by };
-                matches.push(item.clone());
-                pending.push(item);
+            let file_type = metadata.file_type();
+            if file_type.is_symlink() { continue; }
+
+            if file_type.is_dir() {
+                if self.expected != Some(FindType::File)
+                    && matches_query(entry.file_name().to_string_lossy().as_ref(), self.query, self.auto)
+                {
+                    let item = FindMatch { path: path.display().to_string(), resource_type: FindType::Directory, matched_by: MatchKind::Name };
+                    self.matches.push(item.clone());
+                    self.pending.push(item);
+                }
+                self.walk(&path);
+            } else if file_type.is_file() && self.expected != Some(FindType::Directory) {
+                let matched_by = if matches_query(entry.file_name().to_string_lossy().as_ref(), self.query, self.auto) {
+                    Some(MatchKind::Name)
+                } else {
+                    match fs::read(&path) {
+                        Ok(bytes) if matches_query(&String::from_utf8_lossy(&bytes), self.query, self.auto) => Some(MatchKind::Content),
+                        Ok(_) => None,
+                        Err(error) => {
+                            self.errors.push(format!("Could not read '{}': {error}", path.display()));
+                            None
+                        }
+                    }
+                };
+                if let Some(matched_by) = matched_by {
+                    let item = FindMatch { path: path.display().to_string(), resource_type: FindType::File, matched_by };
+                    self.matches.push(item.clone());
+                    self.pending.push(item);
+                }
             }
-        }
-        if pending.len() >= 32 {
-            flush_matches(context, pending);
-            spinner.set_message(format!("Found {} matches", matches.len()));
+            if self.pending.len() >= 32 {
+                flush_matches(self.context, self.pending);
+                self.spinner.set_message(format!("Found {} matches", self.matches.len()));
+            }
         }
     }
 }

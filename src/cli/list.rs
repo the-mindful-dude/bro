@@ -63,7 +63,13 @@ impl ListManager {
 
         let mut errors = Vec::new();
         let mut batch = Vec::with_capacity(32);
-        walk(context, &root, &root, files_only, 0, &mut entries, &mut errors, &mut batch, &spinner)?;
+        {
+            let mut walker = ListWalker {
+                context, root: &root, files_only, output: &mut entries,
+                errors: &mut errors, batch: &mut batch, spinner: &spinner,
+            };
+            walker.walk(&root, 0)?;
+        }
         flush_batch(context, &mut batch);
         spinner.finish_and_clear();
 
@@ -88,65 +94,74 @@ impl ListManager {
     }
 }
 
-fn walk(
-    context: &AppContext, root: &Path, directory: &Path, files_only: bool, depth: usize,
-    output: &mut Vec<ListEntry>, errors: &mut Vec<String>, batch: &mut Vec<(String, bool)>,
-    spinner: &indicatif::ProgressBar,
-) -> anyhow::Result<()> {
-    let mut entries = match fs::read_dir(directory) {
-        Ok(entries) => entries.filter_map(Result::ok).collect::<Vec<_>>(),
-        Err(error) => {
-            errors.push(format!("Could not read directory '{}': {error}", directory.display()));
-            return Ok(());
-        }
-    };
-    entries.sort_by_key(|entry| entry.file_name());
-    for (index, entry) in entries.iter().enumerate() {
-        let path = entry.path();
-        if context.is_excluded(root, &path) { continue; }
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) => { errors.push(format!("Could not inspect '{}': {error}", path.display())); continue; }
-        };
-        let kind = metadata.file_type();
-        if kind.is_symlink() { continue; }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let is_dir = kind.is_dir();
-        let is_file = kind.is_file();
-        if !is_dir && !is_file { continue; }
+struct ListWalker<'a> {
+    context: &'a AppContext,
+    root: &'a Path,
+    files_only: bool,
+    output: &'a mut Vec<ListEntry>,
+    errors: &'a mut Vec<String>,
+    batch: &'a mut Vec<(String, bool)>,
+    spinner: &'a indicatif::ProgressBar,
+}
 
-        if is_dir {
-            let show = !files_only || context.recursive;
-            if show {
+impl ListWalker<'_> {
+    fn walk(&mut self, directory: &Path, depth: usize) -> anyhow::Result<()> {
+        let mut entries = match fs::read_dir(directory) {
+            Ok(entries) => entries.filter_map(Result::ok).collect::<Vec<_>>(),
+            Err(error) => {
+                self.errors.push(format!("Could not read directory '{}': {error}", directory.display()));
+                return Ok(());
+            }
+        };
+        entries.sort_by_key(|entry| entry.file_name());
+        for (index, entry) in entries.iter().enumerate() {
+            let path = entry.path();
+            if self.context.is_excluded(self.root, &path) { continue; }
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    self.errors.push(format!("Could not inspect '{}': {error}", path.display()));
+                    continue;
+                }
+            };
+            let kind = metadata.file_type();
+            if kind.is_symlink() { continue; }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_dir = kind.is_dir();
+            let is_file = kind.is_file();
+            if !is_dir && !is_file { continue; }
+
+            if is_dir {
+                let show = !self.files_only || self.context.recursive;
+                if show {
+                    let connector = if index + 1 == entries.len() { "└── " } else { "├── " };
+                    let prefix = format!("{}{}", "  ".repeat(depth), connector);
+                    let label = if self.context.verbose {
+                        let (files, dirs) = direct_counts(self.context, self.root, &path)?;
+                        let size = directory_size(self.context, self.root, &path);
+                        format!("{name}/  [{files} files, {dirs} dirs, {}]", human_size(size))
+                    } else { format!("{name}/") };
+                    self.batch.push((format!("{prefix}{label}"), false));
+                }
+                if self.context.recursive { self.walk(&path, depth + 1)?; }
+            } else if self.files_only {
+                let size = metadata.len();
                 let connector = if index + 1 == entries.len() { "└── " } else { "├── " };
                 let prefix = format!("{}{}", "  ".repeat(depth), connector);
-                let label = if context.verbose {
-                    let (files, dirs) = direct_counts(context, root, &path)?;
-                    let size = directory_size(context, root, &path);
-                    format!("{name}/  [{files} files, {dirs} dirs, {}]", human_size(size))
-                } else { format!("{name}/") };
-                batch.push((format!("{prefix}{label}"), false));
+                let label = if self.context.verbose { format!("{name}  [{}]", human_size(size)) } else { name };
+                self.batch.push((format!("{prefix}{label}"), true));
+                self.output.push(ListEntry { path: path.display().to_string(), resource_type: ResourceType::File, size_bytes: size });
             }
-            if context.recursive {
-                walk(context, root, &path, files_only, depth + 1, output, errors, batch, spinner)?;
+            if !self.files_only && is_dir {
+                self.output.push(ListEntry { path: path.display().to_string(), resource_type: ResourceType::Directory, size_bytes: directory_size(self.context, self.root, &path) });
             }
-        } else if files_only {
-            let size = metadata.len();
-            let connector = if index + 1 == entries.len() { "└── " } else { "├── " };
-            let prefix = format!("{}{}", "  ".repeat(depth), connector);
-            let label = if context.verbose { format!("{name}  [{}]", human_size(size)) } else { name };
-            batch.push((format!("{prefix}{label}"), true));
-            output.push(ListEntry { path: path.display().to_string(), resource_type: ResourceType::File, size_bytes: size });
+            if self.batch.len() >= 32 {
+                flush_batch(self.context, self.batch);
+                self.spinner.set_message(format!("Listed {} entries", self.output.len()));
+            }
         }
-        if !files_only && is_dir {
-            output.push(ListEntry { path: path.display().to_string(), resource_type: ResourceType::Directory, size_bytes: directory_size(context, root, &path) });
-        }
-        if batch.len() >= 32 {
-            flush_batch(context, batch);
-            spinner.set_message(format!("Listed {} entries", output.len()));
-        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn flush_batch(context: &AppContext, batch: &mut Vec<(String, bool)>) {
