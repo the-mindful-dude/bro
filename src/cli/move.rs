@@ -138,4 +138,20 @@ mod tests {
         let r = MoveManager.execute(&ctx(t.path().to_path_buf()), MoveArgs { action: None, paths: vec!["src/".into(), "src/child/".into()], to: None })?;
         assert_eq!(r.exit_code, 1); assert!(t.path().join("src").is_dir()); Ok(())
     }
+    #[test]
+    fn refuses_to_move_a_file_onto_itself_even_with_force() -> anyhow::Result<()> {
+        let t = tempdir()?;
+        fs::write(t.path().join("same"), "keep")?;
+        let mut context = ctx(t.path().to_path_buf());
+        context.force = true;
+        let r = MoveManager.execute(&context, MoveArgs {
+            action: None,
+            paths: vec!["same".into(), "same".into()],
+            to: None,
+        })?;
+        assert_eq!(r.exit_code, 1);
+        assert_eq!(fs::read_to_string(t.path().join("same"))?, "keep");
+        Ok(())
+    }
+
 }
