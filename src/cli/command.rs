@@ -1,6 +1,7 @@
 use super::copy::CopyArgs;
 use super::create::CreateArgs;
 use super::delete::DeleteArgs;
+use super::find::FindArgs;
 use super::r#move::MoveArgs;
 use crate::app::{application::Application, context::AppContext};
 use crate::output::{report::CommandReport, response::CommandResponse};
@@ -36,10 +37,12 @@ pub(crate) enum Commands {
     Copy(CopyArgs),
     /// Move files or directories.
     Move(MoveArgs),
+    /// Find files, directories, or matching file content.
+    Find(FindArgs),
 }
 impl Commands {
     fn name(&self) -> &'static str {
-        match self { Self::Create(_) => "create", Self::Delete(_) => "delete", Self::Copy(_) => "copy", Self::Move(_) => "move" }
+        match self { Self::Create(_) => "create", Self::Delete(_) => "delete", Self::Copy(_) => "copy", Self::Move(_) => "move", Self::Find(_) => "find" }
     }
 }
 
