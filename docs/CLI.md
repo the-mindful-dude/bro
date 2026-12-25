@@ -1,6 +1,6 @@
 # CLI Reference
 
-This document describes the command syntax and behavior for creating, copying, moving, and deleting filesystem resources.
+This document describes the command syntax and behavior for creating, copying, moving, deleting, and finding filesystem resources.
 
 ## Command structure
 
@@ -21,6 +21,9 @@ bro delete dir cache/ --recursive
 bro move src/ resource/
 bro move file main.ts README.md --to backup/
 bro move dir packages/ --to archive/
+bro find file README.md ./src/
+bro find dir packages ./
+bro find file rust --auto
 ```
 
 ## Global options
@@ -97,6 +100,20 @@ bro delete dir <PATH>...
 ```
 
 Shorthand mode inspects each existing path. Explicit forms enforce the requested type. Deleting a non-empty directory requires `--recursive`; empty directories can be deleted without it. Symbolic links are removed as links rather than followed.
+
+## Find
+
+Find searches recursively from the supplied directory. If no directory is supplied, it searches from the configured working directory.
+
+```text
+bro find <QUERY> [SEARCH_FROM]
+bro find file <QUERY> [SEARCH_FROM] [--auto]
+bro find dir <QUERY> [SEARCH_FROM] [--auto]
+```
+
+Without a resource type, find searches both files and directories. File searches match file names and file contents. Directory searches match directory names only. The explicit `file` and `dir` forms restrict results to that resource type.
+
+By default, matching is case-sensitive. Use `--auto` to match without regard to uppercase or lowercase letters. Symbolic links are not followed. Results include the matching path and whether the match came from the name or file content.
 
 ## Results and exit codes
 
