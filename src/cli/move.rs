@@ -1,0 +1,137 @@
+use crate::app::context::AppContext;
+use crate::output::report::CommandReport;
+use anyhow::{Context, bail};
+use clap::{Args, Subcommand};
+use serde::Serialize;
+use std::{fs, path::{Path, PathBuf}};
+
+#[derive(Debug, Args)]
+pub(crate) struct MoveArgs {
+    #[command(subcommand)] action: Option<MoveCommands>,
+    #[arg(value_name = "PATH", num_args = 1..)] paths: Vec<PathBuf>,
+    #[arg(short, long, value_name = "DESTINATION")] to: Option<PathBuf>,
+}
+#[derive(Debug, Subcommand)]
+enum MoveCommands {
+    File { #[arg(required = true, num_args = 1..)] sources: Vec<PathBuf>, #[arg(short, long, value_name = "DESTINATION")] to: PathBuf },
+    Dir { source: PathBuf, #[arg(short, long, value_name = "DESTINATION")] to: PathBuf },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind { File, Directory }
+impl Kind { fn label(self) -> &'static str { match self { Self::File => "file", Self::Directory => "directory" } } }
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Status { Moved, Planned, Failed }
+#[derive(Debug, Serialize)]
+struct Item { source: String, resource_type: Option<Kind>, destination: Option<String>, status: Status, error: Option<String> }
+#[derive(Debug, Serialize)]
+struct Data { resource_type: String, total: usize, succeeded: usize, failed: usize, items: Vec<Item> }
+
+pub(crate) struct MoveManager;
+impl MoveManager {
+    pub(crate) fn execute(&self, ctx: &AppContext, args: MoveArgs) -> anyhow::Result<CommandReport> {
+        match args.action {
+            Some(MoveCommands::File { sources, to }) => self.move_many(ctx, sources, to, Some(Kind::File)),
+            Some(MoveCommands::Dir { source, to }) => self.move_many(ctx, vec![source], to, Some(Kind::Directory)),
+            None => match args.to {
+                Some(to) => self.move_many(ctx, args.paths, to, None),
+                None if args.paths.len() == 2 => { let mut p = args.paths.into_iter(); self.move_many(ctx, vec![p.next().unwrap()], p.next().unwrap(), None) }
+                None => bail!("use 'bro move <SOURCE> <DESTINATION>' for one source, or provide --to/-t when moving multiple sources"),
+            }
+        }
+    }
+
+    fn move_many(&self, ctx: &AppContext, sources: Vec<PathBuf>, destination: PathBuf, expected: Option<Kind>) -> anyhow::Result<CommandReport> {
+        if sources.is_empty() { bail!("provide at least one source path"); }
+        let destination = ctx.resolve_path(destination);
+        let multiple = sources.len() > 1;
+        if multiple {
+            match fs::symlink_metadata(&destination) {
+                Ok(m) if !m.file_type().is_dir() => bail!("destination for multiple sources must be a directory: {}", destination.display()),
+                Ok(_) => {},
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let mut report = CommandReport::empty();
+        let mut items = Vec::new();
+        let (mut succeeded, mut failed) = (0usize, 0usize);
+        let mut kinds: Vec<&str> = Vec::new();
+        for input in sources {
+            let source = ctx.resolve_path(input);
+            match self.move_one(ctx, &source, &destination, multiple, expected) {
+                Ok((kind, target, status)) => {
+                    kinds.push(kind.label()); succeeded += 1;
+                    match status { Status::Moved => report.success(format!("Moved {} to {}", source.display(), target.display())), Status::Planned => report.info(format!("Would move {} to {}", source.display(), target.display())), Status::Failed => unreachable!() }
+                    items.push(Item { source: source.display().to_string(), resource_type: Some(kind), destination: Some(target.display().to_string()), status, error: None });
+                }
+                Err(e) => {
+                    failed += 1; let message = format!("{e:#}");
+                    report.error(format!("Could not move {}: {message}", source.display()));
+                    items.push(Item { source: source.display().to_string(), resource_type: expected, destination: None, status: Status::Failed, error: Some(message) });
+                }
+            }
+        }
+        kinds.sort_unstable(); kinds.dedup();
+        let resource_type = expected.map(Kind::label).map(str::to_string).unwrap_or_else(|| if kinds.len() == 1 { kinds[0].to_string() } else if kinds.is_empty() { "unknown".into() } else { "mixed".into() });
+        report.data = Some(serde_json::to_value(Data { resource_type, total: items.len(), succeeded, failed, items })?);
+        Ok(report)
+    }
+
+    fn move_one(&self, ctx: &AppContext, source: &Path, destination: &Path, multiple: bool, expected: Option<Kind>) -> anyhow::Result<(Kind, PathBuf, Status)> {
+        let meta = fs::symlink_metadata(source).with_context(|| format!("could not inspect source '{}'", source.display()))?;
+        let kind = if meta.file_type().is_file() { Kind::File } else if meta.file_type().is_dir() { Kind::Directory } else { bail!("source must be a regular file or directory: {}", source.display()) };
+        if let Some(expected) = expected { if expected != kind { bail!("expected a {} source, but '{}' is a {}", expected.label(), source.display(), kind.label()); } }
+        let name = source.file_name().context("source path has no name")?;
+        let target = if multiple || is_directory_destination(destination) { destination.join(name) } else { destination.to_path_buf() };
+        if kind == Kind::Directory {
+            let src = fs::canonicalize(source)?; let dst = canonicalize_candidate(&target)?;
+            if dst == src || dst.starts_with(&src) { bail!("cannot move a directory into itself or one of its descendants"); }
+        }
+        match fs::symlink_metadata(&target) {
+            Ok(m) if m.file_type().is_symlink() => bail!("destination is a symbolic link: {}", target.display()),
+            Ok(m) if (kind == Kind::File && !m.is_file()) || (kind == Kind::Directory && !m.is_dir()) => bail!("destination has an incompatible type: {}", target.display()),
+            Ok(m) if !ctx.force => bail!("destination already exists; use --force to replace it: {}", target.display()),
+            Ok(m) => { if ctx.dry_run { return Ok((kind, target, Status::Planned)); } if m.is_dir() { fs::remove_dir_all(&target)?; } else { fs::remove_file(&target)?; } }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e.into()),
+        }
+        if ctx.dry_run { return Ok((kind, target, Status::Planned)); }
+        if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
+        fs::rename(source, &target).with_context(|| format!("could not move '{}' to '{}'; cross-filesystem moves are not supported yet", source.display(), target.display()))?;
+        Ok((kind, target, Status::Moved))
+    }
+}
+fn is_directory_destination(path: &Path) -> bool { if path.is_dir() { return true; } let s = path.as_os_str().to_string_lossy(); s.ends_with('/') || s.ends_with('\\') }
+fn canonicalize_candidate(path: &Path) -> anyhow::Result<PathBuf> {
+    let mut candidate = path.to_path_buf(); let mut missing = Vec::new();
+    loop {
+        match fs::canonicalize(&candidate) {
+            Ok(mut resolved) => { for part in missing.iter().rev() { resolved.push(part); } return Ok(resolved); }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => { let name = candidate.file_name().context("destination path has no existing ancestor")?; missing.push(name.to_os_string()); if !candidate.pop() { bail!("could not resolve destination: {}", path.display()); } }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*; use crate::utils::ui::Ui; use tempfile::tempdir;
+    fn ctx(cwd: PathBuf) -> AppContext { AppContext { cwd, config_path: None, verbose: false, quiet: true, force: false, recursive: false, yes: true, json: false, dry_run: false, ui: Ui::new(true, false) } }
+    #[test] fn moves_file_to_exact_path() -> anyhow::Result<()> {
+        let t = tempdir()?; fs::write(t.path().join("a"), "value")?;
+        let r = MoveManager.execute(&ctx(t.path().to_path_buf()), MoveArgs { action: None, paths: vec!["a".into(), "b".into()], to: None })?;
+        assert_eq!(r.exit_code, 0); assert!(!t.path().join("a").exists()); assert_eq!(fs::read_to_string(t.path().join("b"))?, "value"); Ok(())
+    }
+    #[test] fn moves_multiple_sources_into_directory() -> anyhow::Result<()> {
+        let t = tempdir()?; fs::write(t.path().join("a"), "a")?; fs::write(t.path().join("b"), "b")?;
+        let r = MoveManager.execute(&ctx(t.path().to_path_buf()), MoveArgs { action: None, paths: vec!["a".into(), "b".into()], to: Some("dest/".into()) })?;
+        assert_eq!(r.exit_code, 0); assert!(t.path().join("dest/a").is_file()); assert!(t.path().join("dest/b").is_file()); Ok(())
+    }
+    #[test] fn rejects_move_directory_into_itself() -> anyhow::Result<()> {
+        let t = tempdir()?; fs::create_dir(t.path().join("src"))?;
+        let r = MoveManager.execute(&ctx(t.path().to_path_buf()), MoveArgs { action: None, paths: vec!["src/".into(), "src/child/".into()], to: None })?;
+        assert_eq!(r.exit_code, 1); assert!(t.path().join("src").is_dir()); Ok(())
+    }
+}
