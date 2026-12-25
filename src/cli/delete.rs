@@ -17,7 +17,7 @@ enum DeleteCommands {
     File { #[arg(required = true, num_args = 1..)] paths: Vec<PathBuf> },
     Dir { #[arg(required = true, num_args = 1..)] paths: Vec<PathBuf> },
 }
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum DeleteResourceType { File, Directory }
 #[derive(Debug, Serialize)]
