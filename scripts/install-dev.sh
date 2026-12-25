@@ -22,7 +22,7 @@ echo "==> Building bro from $ROOT"
 mkdir -p "$DEV_DIR"
 (
   cd "$ROOT"
-  cargo build --release --locked --bin bro
+  cargo build --release --bin bro
   install -m 755 target/release/bro "$BINARY"
 )
 
