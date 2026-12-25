@@ -22,7 +22,7 @@ pub(crate) struct FindArgs {
 enum FindCommands {
     /// Find files by name or file content.
     File {
-        query: String,
+        query: Option<String>,
         #[arg(value_name = "SEARCH_FROM")]
         search_from: Option<PathBuf>,
         #[arg(long, help = "Match without regard to uppercase or lowercase letters")]
@@ -55,7 +55,7 @@ struct FindMatch {
 
 #[derive(Debug, Serialize)]
 struct FindData {
-    query: String,
+    query: Option<String>,
     search_from: String,
     case_insensitive: bool,
     total: usize,
@@ -69,9 +69,9 @@ impl FindManager {
         let (query, search_from, expected, auto) = match args.action {
             Some(FindCommands::File { query, search_from, auto }) => (query, search_from, Some(FindType::File), auto),
             Some(FindCommands::Dir { query, search_from, auto }) => (query, search_from, Some(FindType::Directory), auto),
-            None => (args.query.context("provide a search query, or use 'bro find file <QUERY>' / 'bro find dir <QUERY>'")?, args.search_from, None, args.auto),
+            None => (Some(args.query.context("provide a search query, or use 'bro find file' / 'bro find dir' to list a resource type")?), args.search_from, None, args.auto),
         };
-        if query.is_empty() { bail!("search query cannot be empty"); }
+        if query.as_deref() == Some("") { bail!("search query cannot be empty"); }
         let root = context.resolve_path(search_from.unwrap_or_else(|| PathBuf::from(".")));
         let metadata = fs::metadata(&root).with_context(|| format!("could not inspect search directory '{}'", root.display()))?;
         if !metadata.is_dir() { bail!("search path is not a directory: {}", root.display()); }
@@ -79,7 +79,7 @@ impl FindManager {
         let mut report = CommandReport::empty();
         let mut matches = Vec::new();
         let mut errors = Vec::new();
-        walk(&root, &query, expected, auto, &mut matches, &mut errors);
+        walk(&root, query.as_deref(), expected, auto, &mut matches, &mut errors);
 
         for item in &matches {
             let kind = match item.resource_type { FindType::File => "file", FindType::Directory => "directory" };
@@ -90,7 +90,7 @@ impl FindManager {
             report.error(error);
         }
         if matches.is_empty() && report.exit_code == 0 {
-            report.info(format!("No matches found for '{query}' in {}", root.display()));
+            report.info(format!("No matches found{} in {}", query.as_ref().map(|value| format!(" for '{value}'")).unwrap_or_default(), root.display()));
         }
         report.data = Some(serde_json::to_value(FindData {
             query,
@@ -105,7 +105,7 @@ impl FindManager {
 
 fn walk(
     directory: &Path,
-    query: &str,
+    query: Option<&str>,
     expected: Option<FindType>,
     auto: bool,
     matches: &mut Vec<FindMatch>,
@@ -139,7 +139,7 @@ fn walk(
         if file_type.is_symlink() { continue; }
 
         if file_type.is_dir() {
-            if expected != Some(FindType::File) && contains(entry.file_name().to_string_lossy().as_ref(), query, auto) {
+            if expected != Some(FindType::File) && matches_query(entry.file_name().to_string_lossy().as_ref(), query, auto) {
                 matches.push(FindMatch { path: path.display().to_string(), resource_type: FindType::Directory, matched_by: MatchKind::Name });
             }
             walk(&path, query, expected, auto, matches, errors);
@@ -150,7 +150,7 @@ fn walk(
                 match fs::read(&path) {
                     Ok(bytes) => {
                         let content = String::from_utf8_lossy(&bytes);
-                        if contains(&content, query, auto) {
+                        if matches_query(&content, query, auto) {
                             matches.push(FindMatch { path: path.display().to_string(), resource_type: FindType::File, matched_by: MatchKind::Content });
                         }
                     }
@@ -161,7 +161,8 @@ fn walk(
     }
 }
 
-fn contains(value: &str, query: &str, auto: bool) -> bool {
+fn matches_query(value: &str, query: Option<&str>, auto: bool) -> bool {
+    let Some(query) = query else { return true; };
     if auto { value.to_lowercase().contains(&query.to_lowercase()) } else { value.contains(query) }
 }
 
@@ -181,7 +182,7 @@ mod tests {
         fs::create_dir(temp.path().join("nested"))?;
         fs::write(temp.path().join("nested/readme.txt"), "Hello FROM Rust")?;
         let report = FindManager.execute(&context(temp.path().to_path_buf()), FindArgs {
-            action: Some(FindCommands::File { query: "hello from".into(), search_from: Some("nested".into()), auto: true }),
+            action: Some(FindCommands::File { query: Some("hello from".into()), search_from: Some("nested".into()), auto: true }),
             query: None, search_from: None, auto: false,
         })?;
         assert_eq!(report.exit_code, 0);
@@ -196,7 +197,7 @@ mod tests {
         fs::create_dir(temp.path().join("packages"))?;
         fs::write(temp.path().join("packages.txt"), "packages")?;
         let report = FindManager.execute(&context(temp.path().to_path_buf()), FindArgs {
-            action: Some(FindCommands::Dir { query: "pack".into(), search_from: None, auto: false }),
+            action: Some(FindCommands::Dir { query: Some("pack".into()), search_from: None, auto: false }),
             query: None, search_from: None, auto: false,
         })?;
         assert_eq!(report.data.as_ref().unwrap()["total"], 1);
