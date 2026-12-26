@@ -25,7 +25,7 @@ use crate::{
 };
 use anyhow::{Context, bail};
 use serde_json::Value;
-use std::{path::PathBuf, sync::Mutex};
+use std::{path::{Component, Path, PathBuf}, sync::Mutex};
 
 pub(crate) struct FilesystemProvider {
     context: AppContext,
@@ -85,6 +85,48 @@ impl ResourceProvider for FilesystemProvider {
             OperationKind::Delete,
             OperationKind::Write,
         ])
+    }
+
+    fn validate(&self, operation: &PlannedOperation) -> anyhow::Result<()> {
+        anyhow::ensure!(operation.provider == self.id(),
+            "filesystem provider received operation for '{}'", operation.provider);
+        self.paths(&operation.request.inputs)?;
+        match operation.request.kind {
+            OperationKind::Copy | OperationKind::Move => {
+                let destination = Self::string_parameter(operation, "destination")?;
+                anyhow::ensure!(!destination.trim().is_empty(),
+                    "filesystem {} destination cannot be empty", operation.request.kind.as_str());
+            }
+            OperationKind::Delete => {
+                if let Some(kind) = operation.request.parameters.get("kind") {
+                    let kind = kind.as_str().context("filesystem delete kind must be a string")?;
+                    anyhow::ensure!(ResourceType::parse(kind).is_some(),
+                        "unsupported filesystem delete kind '{kind}'");
+                }
+            }
+            OperationKind::Create => {
+                let kind = Self::string_parameter(operation, "kind")?;
+                anyhow::ensure!(ResourceType::parse(kind).is_some(),
+                    "unsupported filesystem create kind '{kind}'");
+                let name = Self::string_parameter(operation, "name")?;
+                let path = Path::new(name);
+                anyhow::ensure!(
+                    !name.trim().is_empty()
+                        && !path.is_absolute()
+                        && path.components().count() == 1
+                        && matches!(path.components().next(), Some(Component::Normal(_))),
+                    "filesystem create name must be one child name, not a path: '{name}'"
+                );
+            }
+            OperationKind::Write => {
+                let _ = Self::string_parameter(operation, "content")?;
+            }
+            OperationKind::Discover | OperationKind::Read => {
+                bail!("filesystem provider does not support '{}' operations",
+                    operation.request.kind.as_str());
+            }
+        }
+        Ok(())
     }
 
     fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
