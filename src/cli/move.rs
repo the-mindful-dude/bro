@@ -308,4 +308,77 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn batch_conflict_is_detected_before_any_source_is_moved() -> anyhow::Result<()> {
+        let t = tempdir()?;
+        fs::create_dir_all(t.path().join("dest"))?;
+        fs::write(t.path().join("a.txt"), "first")?;
+        fs::write(t.path().join("b.txt"), "second")?;
+        fs::write(t.path().join("dest/b.txt"), "preserve")?;
+        let result = MoveManager.execute(
+            &ctx(t.path().to_path_buf()),
+            MoveArgs {
+                action: None,
+                paths: vec!["a.txt".into(), "b.txt".into()],
+                to: Some("dest/".into()),
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(t.path().join("a.txt"))?, "first");
+        assert_eq!(fs::read_to_string(t.path().join("b.txt"))?, "second");
+        assert_eq!(fs::read_to_string(t.path().join("dest/b.txt"))?, "preserve");
+        assert!(!t.path().join("dest/a.txt").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn force_move_replaces_destination_without_leaving_backup_artifacts() -> anyhow::Result<()> {
+        let t = tempdir()?;
+        fs::write(t.path().join("source.txt"), "new")?;
+        fs::write(t.path().join("destination.txt"), "old")?;
+        let mut context = ctx(t.path().to_path_buf());
+        context.force = true;
+        let report = MoveManager.execute(
+            &context,
+            MoveArgs {
+                action: None,
+                paths: vec!["source.txt".into(), "destination.txt".into()],
+                to: None,
+            },
+        )?;
+        assert_eq!(report.exit_code, 0);
+        assert!(!t.path().join("source.txt").exists());
+        assert_eq!(fs::read_to_string(t.path().join("destination.txt"))?, "new");
+        let leftovers = fs::read_dir(t.path())?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".bro-backup-"))
+            .count();
+        assert_eq!(leftovers, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn duplicate_batch_destinations_are_rejected_without_moving_sources() -> anyhow::Result<()> {
+        let t = tempdir()?;
+        fs::create_dir_all(t.path().join("one"))?;
+        fs::create_dir_all(t.path().join("two"))?;
+        fs::create_dir_all(t.path().join("dest"))?;
+        fs::write(t.path().join("one/shared.txt"), "one")?;
+        fs::write(t.path().join("two/shared.txt"), "two")?;
+        let result = MoveManager.execute(
+            &ctx(t.path().to_path_buf()),
+            MoveArgs {
+                action: None,
+                paths: vec!["one/shared.txt".into(), "two/shared.txt".into()],
+                to: Some("dest/".into()),
+            },
+        );
+        assert!(result.is_err());
+        assert!(t.path().join("one/shared.txt").is_file());
+        assert!(t.path().join("two/shared.txt").is_file());
+        assert!(!t.path().join("dest/shared.txt").exists());
+        Ok(())
+    }
+
 }
