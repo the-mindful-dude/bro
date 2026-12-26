@@ -8,3 +8,4 @@ pub(crate) mod find;
 pub(crate) mod list;
 pub(crate) mod write;
 pub(crate) mod restore;
+pub(crate) mod recover;
