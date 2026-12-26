@@ -133,7 +133,7 @@ impl MoveManager {
 
 
 fn move_with_destination_backup(source: &Path, target: &Path) -> anyhow::Result<()> {
-    move_with_destination_backup_using(source, target, fs::rename)
+    move_with_destination_backup_using(source, target, |from, to| fs::rename(from, to))
 }
 
 fn move_with_destination_backup_using(
