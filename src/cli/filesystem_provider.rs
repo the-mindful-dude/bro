@@ -145,6 +145,7 @@ impl ResourceProvider for FilesystemProvider {
 
 impl FilesystemProvider {
     fn execute_report(&self, operation: &PlannedOperation) -> anyhow::Result<CommandReport> {
+        self.validate(operation)?;
         anyhow::ensure!(operation.provider == self.id(),
             "filesystem provider received operation for '{}'", operation.provider);
         let paths = self.paths(&operation.request.inputs)?;
