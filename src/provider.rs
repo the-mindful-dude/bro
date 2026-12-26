@@ -143,6 +143,23 @@ impl ExecutionPlan {
     }
 }
 
+/// Side-effect-free, provider-resolved representation of an execution plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecutionPlanPreview {
+    pub version: u32,
+    pub steps: Vec<ExecutionPlanStepPreview>,
+}
+
+/// One validated step in a dry-run preview.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecutionPlanStepPreview {
+    pub step_index: usize,
+    pub provider: String,
+    pub operation: OperationKind,
+    pub inputs: Vec<ResourceDescriptor>,
+    pub parameters: Map<String, Value>,
+}
+
 /// Result of one provider operation in an executed plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionStepResult {
@@ -218,17 +235,33 @@ impl ProviderRegistry {
         self.providers.keys().map(String::as_str)
     }
 
+    /// Validate provider availability and capabilities without invoking a
+    /// provider. The returned preview is suitable for CLI dry-run output.
+    pub fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+        preflight_plan(plan, &self.providers)?;
+        Ok(ExecutionPlanPreview {
+            version: plan.version,
+            steps: plan.steps.iter().enumerate().map(|(step_index, step)| {
+                ExecutionPlanStepPreview {
+                    step_index,
+                    provider: step.provider.clone(),
+                    operation: step.request.kind,
+                    inputs: step.request.inputs.clone(),
+                    parameters: step.request.parameters.clone(),
+                }
+            }).collect(),
+        })
+    }
+
     pub fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
         execute_plan(plan, &self.providers)
     }
 }
 
-/// Execute a plan after validating every step. No provider is called if any
-/// provider is missing or any requested capability is unsupported.
-pub fn execute_plan(
+fn preflight_plan(
     plan: &ExecutionPlan,
     providers: &HashMap<String, Arc<dyn ResourceProvider>>,
-) -> anyhow::Result<Vec<ExecutionStepResult>> {
+) -> anyhow::Result<()> {
     plan.validate()?;
 
     // Complete preflight before the first side effect.
@@ -251,6 +284,16 @@ pub fn execute_plan(
             );
         }
     }
+    Ok(())
+}
+
+/// Execute a plan after validating every step. No provider is called if any
+/// provider is missing or any requested capability is unsupported.
+pub fn execute_plan(
+    plan: &ExecutionPlan,
+    providers: &HashMap<String, Arc<dyn ResourceProvider>>,
+) -> anyhow::Result<Vec<ExecutionStepResult>> {
+    preflight_plan(plan, providers)?;
 
     let mut results = Vec::with_capacity(plan.steps.len());
     for (index, step) in plan.steps.iter().enumerate() {
@@ -395,6 +438,62 @@ mod tests {
         assert_eq!(decoded, plan);
         assert_eq!(decoded.steps[0].request.inputs[0], resource);
         Ok(())
+    }
+
+    #[test]
+    fn registry_preview_resolves_every_step_without_executing() -> anyhow::Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let queue: Arc<dyn ResourceProvider> = Arc::new(provider(
+            "queue",
+            &[OperationKind::Read, OperationKind::Write],
+            calls.clone(),
+        ));
+        let resource = ResourceDescriptor::new("job/42", "job", Some("queue://42"))?
+            .with_provider("queue");
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation {
+            provider: "queue".to_owned(),
+            request: OperationRequest::new(OperationKind::Read)
+                .with_inputs([resource.clone()])
+                .with_parameter("consistency", "strong"),
+        });
+        plan.push(PlannedOperation {
+            provider: "queue".to_owned(),
+            request: OperationRequest::new(OperationKind::Write)
+                .with_inputs([resource.clone()]),
+        });
+        let mut registry = ProviderRegistry::new();
+        registry.register(queue)?;
+        let preview = registry.preview(&plan)?;
+        assert_eq!(preview.version, EXECUTION_PLAN_VERSION);
+        assert_eq!(preview.steps.len(), 2);
+        assert_eq!(preview.steps[0].step_index, 0);
+        assert_eq!(preview.steps[0].operation, OperationKind::Read);
+        assert_eq!(preview.steps[0].inputs, vec![resource]);
+        assert_eq!(preview.steps[0].parameters["consistency"], "strong");
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn registry_preview_preflights_all_steps_before_returning() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let queue: Arc<dyn ResourceProvider> = Arc::new(provider(
+            "queue", &[OperationKind::Read], calls.clone(),
+        ));
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation {
+            provider: "queue".to_owned(),
+            request: OperationRequest::new(OperationKind::Read),
+        });
+        plan.push(PlannedOperation {
+            provider: "queue".to_owned(),
+            request: OperationRequest::new(OperationKind::Delete),
+        });
+        let mut registry = ProviderRegistry::new();
+        registry.register(queue).unwrap();
+        assert!(registry.preview(&plan).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]
