@@ -20,12 +20,24 @@ bro recover purge --all --yes
 bro recover purge --all --yes --dry-run
 ```
 
-Purge requires an explicit age threshold or `--all`, and requires global `--yes` because it permanently destroys data. `--dry-run` reports what would be removed without deleting it. Age units are seconds (`s`), minutes (`m`), hours (`h`), days (`d`), and weeks (`w`). Only entries whose quarantine timestamp can be parsed are eligible for age-based purge; entries with legacy or malformed names are retained rather than treated as old. `--all` includes legacy entries.
+Purge requires an explicit age threshold or `--all`, and requires global `--yes` because it permanently destroys data. `--dry-run` reports what would be removed without deleting it. Age units are seconds (`s`), minutes (`m`), hours (`h`), days (`d`), and weeks (`w`). Entries with legacy or malformed names are not treated as expired by age-based cleanup; `--all` includes them.
+
+## Configured retention
+
+Set a retention period in the global config:
+
+```bash
+bro config set recovery.retention_days 30
+bro recover purge --retention --yes
+bro recover purge --retention --yes --dry-run
+```
+
+The retention value must be a positive integer number of days. `--retention` reads `recovery.retention_days` from the active config file and purges entries at least that old. It is an explicit operation, not an automatic background task. Changing the setting does not delete anything until purge is invoked.
 
 ## Safety
 
 - Purge scans recursively but does not follow symbolic links.
 - A quarantined directory is removed as one unit.
-- Listing reports approximate size; filesystem allocation and sparse-file usage may differ.
+- Listing reports approximate logical size; sparse-file allocation may differ.
 - Purge is permanent and cannot be undone. Review `bro recover list` first.
 - No automatic retention cleanup is performed.
