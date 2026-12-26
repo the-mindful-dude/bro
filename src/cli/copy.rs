@@ -828,4 +828,48 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn batch_conflict_is_detected_before_any_copy_starts() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir_all(temp.path().join("sources"))?;
+        fs::create_dir_all(temp.path().join("dest"))?;
+        fs::write(temp.path().join("sources/a.txt"), "first")?;
+        fs::write(temp.path().join("sources/b.txt"), "second")?;
+        fs::write(temp.path().join("dest/b.txt"), "preserve")?;
+        let result = CopyManager.execute(
+            &test_context(temp.path().to_path_buf()),
+            CopyArgs {
+                action: None,
+                paths: vec!["sources/a.txt".into(), "sources/b.txt".into()],
+                to: Some("dest/".into()),
+            },
+        );
+        assert!(result.is_err());
+        assert!(!temp.path().join("dest/a.txt").exists(), "first item must not be copied before later conflict is found");
+        assert_eq!(fs::read_to_string(temp.path().join("dest/b.txt"))?, "preserve");
+        Ok(())
+    }
+
+    #[test]
+    fn duplicate_batch_destinations_are_rejected_before_copying() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir_all(temp.path().join("one"))?;
+        fs::create_dir_all(temp.path().join("two"))?;
+        fs::create_dir_all(temp.path().join("dest"))?;
+        fs::write(temp.path().join("one/shared.txt"), "one")?;
+        fs::write(temp.path().join("two/shared.txt"), "two")?;
+        let result = CopyManager.execute(
+            &test_context(temp.path().to_path_buf()),
+            CopyArgs {
+                action: None,
+                paths: vec!["one/shared.txt".into(), "two/shared.txt".into()],
+                to: Some("dest/".into()),
+            },
+        );
+        assert!(result.is_err());
+        assert!(!temp.path().join("dest/shared.txt").exists());
+        Ok(())
+    }
+
 }
