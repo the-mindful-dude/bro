@@ -53,7 +53,7 @@ Pipeline stages currently support:
 
 A pipeline runs left to right. All stage syntax is validated before execution, and each stage validates its input types before it performs work. If a stage reports any failure, later stages are not run. Earlier successful items are not rolled back, so a failed multi-item stage can leave its successful changes in place. If a stage receives no resources, later stages are skipped without making changes. Global options may appear anywhere in the pipeline and apply to the entire pipeline. `and` is reserved as a stage separator; use an explicit path such as `./and` for a path with that name.
 
-Pipeline JSON output uses the standard response envelope. Its data.stages array contains each stage's status, command-specific data, and typed output. data.result contains the last executed stage's command-specific data.
+Pipeline JSON output uses the standard response envelope. Its `data.stages` array contains each stage's status, command-specific data, and typed output. `data.result` contains the last executed stage's command-specific data.
 
 ## Command output contract
 

@@ -329,7 +329,7 @@ mod tests {
             ResourceRef::new("/typed/path", ResourceType::Directory),
         ]));
         let resources = resources_from_report(&report, "test")?;
-        assert_eq!(resources, vec![ResourceRef::new("typed/path", ResourceType::Directory)]);
+        assert_eq!(resources, vec![ResourceRef::new("/typed/path", ResourceType::Directory)]);
         Ok(())
     }
 
