@@ -76,6 +76,16 @@ impl DeleteArgs {
 
 pub(crate) struct DeleteManager;
 impl DeleteManager {
+    #[cfg(test)]
+    pub(crate) fn execute(&self, context: &AppContext, args: DeleteArgs) -> anyhow::Result<CommandReport> {
+        let (paths, expected) = match args.action {
+            Some(DeleteCommands::File { paths }) => (paths, Some(DeleteResourceType::File)),
+            Some(DeleteCommands::Dir { paths }) => (paths, Some(DeleteResourceType::Directory)),
+            None => (args.paths, None),
+        };
+        self.delete_many(context, paths, expected, args.permanent)
+    }
+
     pub(crate) fn execute_provider(
         &self,
         context: &AppContext,
