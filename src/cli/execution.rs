@@ -11,7 +11,7 @@ use super::r#move::MoveManager;
 use super::write::WriteManager;
 use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, parse_typed_value};
-use crate::utils::diagnostics::{format_error, format_message};
+use crate::utils::diagnostics::format_error;
 use crate::language::{PipelineStage, SortDirection, SortField};
 use crate::output::{contract::ResourceDescriptor, filesystem::ResourceType, report::{CommandReport, MessageLevel}};
 use std::path::{Path, PathBuf};
