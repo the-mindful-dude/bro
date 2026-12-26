@@ -230,3 +230,19 @@ Exit code `0` means all requested items succeeded or were planned. Exit code `1`
 - `scripts/install-dev.sh` builds the current checkout and links it from `~/.local/bin`.
 - `scripts/uninstall-dev.sh` removes only the development link and binary owned by the current checkout.
 - `scripts/script.sh` runs compilation checks, Clippy, and tests locally.
+
+
+## Error messages and recovery guidance
+
+Errors include a short `help:` line when bro can identify a likely cause and a safe next step. The original failure remains visible; the guidance does not silently retry, change permissions, overwrite data, or remove resources.
+
+Common recovery patterns:
+
+- **Missing path:** verify the path relative to the active working directory, inspect its parent with `bro list <PARENT>`, or create the missing resource with `bro create file <PATH>` / `bro create dir <PATH>`. Use `--cwd <DIR>` when relative paths should resolve elsewhere.
+- **Permission denied:** check permissions on the source, destination, and parent directories. Prefer a destination you can write to rather than immediately running with elevated privileges.
+- **Destination conflict:** choose another destination, or use `--force` only when replacing the existing compatible resource is intentional. Use `--dry-run` to review the plan first.
+- **Multiple sources:** provide a directory destination with `--to` / `-t`, for example `bro copy a.txt b.txt --to backup/`.
+- **Cross-filesystem move:** use `bro copy SOURCE DESTINATION`, verify the copied result, then use `bro delete SOURCE`. bro does not automatically delete the source after a failed rename.
+- **Pipeline or `where` syntax:** check the stage order and predicate grammar. Parentheses must be quoted as standalone shell arguments.
+
+Guidance is best-effort and depends on the error category bro can identify. It is not a substitute for checking the exact paths and intended effects. Item-level copy, move, and list traversal errors include the same guidance in their error details and JSON data.
