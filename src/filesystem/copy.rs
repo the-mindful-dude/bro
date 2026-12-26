@@ -29,7 +29,9 @@ pub fn copy_file_with_progress(
         Ok(_) if !force => {
             anyhow::bail!("destination already exists; use --force to replace it: {}", destination.display());
         }
-        Ok(_) | Err(_) => {}
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
 
     let staged = unique_sibling(destination, "copy-stage")?;
