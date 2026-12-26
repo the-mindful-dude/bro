@@ -769,6 +769,21 @@ mod tests {
     use crate::output::contract::CommandOutput;
 
     #[test]
+    fn restore_accepts_an_inferred_or_explicit_destination() {
+        let inferred = Cli::try_parse_from(["bro", "restore", ".bro-trash-1-2-3-notes.txt"]).unwrap();
+        assert!(matches!(inferred.command, Commands::Restore(RestoreArgs { destination: None, .. })));
+        let explicit = Cli::try_parse_from(["bro", "restore", ".bro-trash-1-2-3-notes.txt", "restored.txt"]).unwrap();
+        assert!(matches!(explicit.command, Commands::Restore(RestoreArgs { destination: Some(_), .. })));
+    }
+
+    #[test]
+    fn recovery_purge_requires_one_unambiguous_retention_scope() {
+        assert!(Cli::try_parse_from(["bro", "recover", "purge", "--all", "--retention", "--yes"]).is_err());
+        assert!(Cli::try_parse_from(["bro", "recover", "purge", "--older-than", "30d", "--retention", "--yes"]).is_err());
+        assert!(Cli::try_parse_from(["bro", "recover", "purge", "--retention", "--yes"]).is_ok());
+    }
+
+    #[test]
     fn pipeline_consumes_typed_output_instead_of_json_shape() -> anyhow::Result<()> {
         let mut report = CommandReport::empty();
         report.data = Some(json!({"matches": [{"path": "wrong.json.path", "resource_type": "file"}]}));
