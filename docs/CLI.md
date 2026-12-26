@@ -1,6 +1,6 @@
 # CLI Reference
 
-This document describes the command syntax and behavior for creating, copying, moving, deleting, finding, and listing filesystem resources.
+This document describes the command syntax and behavior for creating, copying, moving, deleting, finding, listing, writing, and chaining filesystem operations.
 
 ## Command structure
 
@@ -30,7 +30,30 @@ bro list dir . -r
 bro list file ./src -r --verbose
 bro list dir . -r -e node_modules -e docs
 bro find file hello . --exclude-defaults
+bro find dir packages/ ~/Desktop/projects/ and copy to new-packages/
+bro find dir docs/ . and create file README.md and write file "Hello" --force
 ```
+
+
+## Command pipelines
+
+Use the reserved word `and` to connect commands. Each stage receives the previous stage's structured filesystem results, not its terminal text. The initial command must produce structured resources.
+
+```bash
+bro find dir packages/ ~/Desktop/projects/ and copy to new-packages/
+bro find dir docs/ . and create file README.md and write file "Hello" --force
+```
+
+Pipeline stages currently support:
+
+- `copy to DESTINATION` and `move to DESTINATION`: consume file or directory paths.
+- `delete`, `delete file`, or `delete dir`: consume paths, optionally enforcing a resource type.
+- `create file NAME` or `create dir NAME`: create a child with that name inside each input directory. NAME must be a single path component.
+- `write file CONTENT`: write UTF-8 content to each input file. Existing files require `--force`.
+
+A pipeline runs left to right. All stage syntax is validated before execution, and each stage validates its input types before it performs work. If a stage reports any failure, later stages are not run. Earlier successful items are not rolled back, so a failed multi-item stage can leave its successful changes in place. If a stage receives no resources, later stages are skipped without making changes. Global options may appear anywhere in the pipeline and apply to the entire pipeline. `and` is reserved as a stage separator; use an explicit path such as `./and` for a path with that name.
+
+Pipeline JSON output uses the standard response envelope. Its `data.stages` array contains each stage's status and structured result, and `data.result` contains the last executed stage result.
 
 ## Global options
 
@@ -112,6 +135,14 @@ Use `--verbose` to show the direct file and directory counts for the root and ev
 List and find share `-e, --exclude` and `--exclude-defaults`. Exclusion names are matched against entry names; values containing a path separator match a root-relative path. The default exclusion set skips common generated/dependency directories, including `node_modules`, `target`, `obj`, `bin`, `dist`, and cache folders.
 
 Traversal uses a live spinner and emits results incrementally in batches. `--json` suppresses the interactive display and emits the final structured response instead.
+
+## Write
+
+```text
+bro write <PATH>... --content <TEXT>
+```
+
+Write UTF-8 text to one or more files. New files are created, but parent directories must already exist. Existing files are never truncated unless `--force` is supplied. Symbolic links and non-regular filesystem entries are rejected. `--dry-run` reports the planned writes without changing files.
 
 ## Results and exit codes
 

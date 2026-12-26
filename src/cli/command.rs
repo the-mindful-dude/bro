@@ -165,10 +165,13 @@ fn split_pipeline(raw: &[OsString]) -> anyhow::Result<Vec<Vec<OsString>>> {
     let mut segments = vec![Vec::new()];
     for (index, token) in raw.iter().enumerate().skip(1) {
         if token == "and" && raw.get(index + 1).is_some_and(|next| next == "and") { bail!("empty pipeline stage between consecutive separators"); }
+        let is_option_value = index > 1 && raw.get(index - 1).is_some_and(|previous| {
+            matches!(previous.to_str(), Some("--cwd" | "--config" | "--exclude" | "-e"))
+        });
         let next_is_stage = raw.get(index + 1).is_some_and(|next| {
             matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write"))
         });
-        if token == "and" && next_is_stage {
+        if token == "and" && !is_option_value && next_is_stage {
             if segments.last().is_some_and(Vec::is_empty) { bail!("'and' must separate two commands"); }
             segments.push(Vec::new());
         } else {
