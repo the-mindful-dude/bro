@@ -304,7 +304,7 @@ mod tests {
         })?;
         assert_eq!(report.data.as_ref().unwrap()["resource_type"], "all");
         assert_eq!(report.data.as_ref().unwrap()["total"], 2);
-        assert_eq!(report.output.as_ref().unwrap().resources.len(), 2);
+        assert_eq!(report.output.as_ref().unwrap().items.len(), 2);
         Ok(())
     }
 }
