@@ -294,6 +294,7 @@ mod tests {
             vec![PathBuf::from("tree/nested/file.txt"), PathBuf::from("tree")],
             None,
             true,
+            false,
         ).is_err());
         assert!(temp.path().join("tree/nested/file.txt").exists());
         Ok(())
@@ -305,7 +306,7 @@ mod tests {
         fs::create_dir(temp.path().join("child"))?;
         let ctx = context(temp.path().join("child"));
         assert!(preflight_delete_batch(&ctx, vec![PathBuf::from(".")], None, true, false).is_err());
-        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from("..")], None, true).is_err());
+        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from("..")], None, true, false).is_err());
         Ok(())
     }
 
