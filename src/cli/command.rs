@@ -243,7 +243,7 @@ fn write_json(response: &CommandResponse) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::contract::{CommandOutput, ResourceRef};
+    use crate::output::contract::{CommandOutput, ResourceDescriptor, ResourceRef};
     use crate::language::{CompareOperator, MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, parse_age, parse_size};
     use crate::cli::execution::resources_from_report;
 
@@ -270,7 +270,24 @@ mod tests {
             ResourceRef::new("/typed/path", ResourceType::Directory),
         ]));
         let resources = resources_from_report(&report, "test")?;
-        assert_eq!(resources, vec![ResourceRef::new("/typed/path", ResourceType::Directory)]);
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].kind.as_str(), "directory");
+        assert_eq!(resources[0].location.as_deref(), Some("/typed/path"));
+        Ok(())
+    }
+
+    #[test]
+    fn pipeline_accepts_provider_neutral_output_without_filesystem_paths() -> anyhow::Result<()> {
+        let mut report = CommandReport::empty();
+        report.output = Some(CommandOutput::new([
+            ResourceDescriptor::new("users/42", "database_row", Some("db://users/42"))?
+                .with_attribute("table", "users"),
+        ]));
+        let resources = resources_from_report(&report, "database")?;
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].kind.as_str(), "database_row");
+        assert_eq!(resources[0].location.as_deref(), Some("db://users/42"));
+        assert!(!resources[0].attributes.contains_key("filesystem_path"));
         Ok(())
     }
 
@@ -293,10 +310,10 @@ mod tests {
     }
     #[test] fn parses_where_stage_and_narrows_known_resource_types() {
         let stage = PipelineStage::parse(&["where", "type", "=", "file"].map(OsString::from)).unwrap();
-        assert!(matches!(stage, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Kind("file".to_owned())))));
+        assert!(matches!(stage, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Kind(ref kind) if kind == "file"))));
         assert_eq!(stage.known_output_types(Some(vec!["file".to_owned(), "directory".to_owned()])), Some(vec!["file".to_owned()]));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
-        assert_eq!(stage.known_output_types(None), Some(vec![ResourceType::File]));
+        assert_eq!(stage.known_output_types(None), Some(vec!["file".to_owned()]));
     }
 
     #[test]
@@ -304,7 +321,7 @@ mod tests {
         let and = WhereExpr::parse(&["where", "type", "=", "file", "and", "extension", "=", "rs"].map(OsString::from))?;
         assert_eq!(and.known_types(), Some(vec![ResourceType::File]));
         let or = WhereExpr::parse(&["where", "type", "=", "file", "or", "type", "=", "dir"].map(OsString::from))?;
-        assert_eq!(or.known_types(), Some(vec![ResourceType::File, ResourceType::Directory]));
+        assert_eq!(or.known_types(), Some(vec!["file".to_owned(), "directory".to_owned()]));
         let mixed = WhereExpr::parse(&["where", "type", "=", "file", "or", "extension", "=", "rs"].map(OsString::from))?;
         assert_eq!(mixed.known_types(), None);
         Ok(())
