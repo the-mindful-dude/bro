@@ -30,8 +30,9 @@ pub fn quarantine(path: &Path) -> io::Result<PathBuf> {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
+        let original_name = path.file_name().and_then(|value| value.to_str()).unwrap_or("resource");
         let candidate = parent.join(format!(
-            ".bro-trash-{}-{nonce}-{sequence}",
+            ".bro-trash-{}-{nonce}-{sequence}-{original_name}",
             std::process::id()
         ));
         match fs::symlink_metadata(&candidate) {
