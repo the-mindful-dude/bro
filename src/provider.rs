@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn execution_preflights_all_steps_before_any_side_effect() -> anyhow::Result<()> {
         let calls = Arc::new(AtomicUsize::new(0));
-        let queue = Arc::new(provider("queue", &[OperationKind::Read], calls.clone()));
+        let queue: Arc<dyn ResourceProvider> = Arc::new(provider("queue", &[OperationKind::Read], calls.clone()));
         let mut plan = ExecutionPlan::new();
         plan.push(PlannedOperation {
             provider: "queue".to_owned(),
@@ -301,7 +301,7 @@ mod tests {
             provider: "queue".to_owned(),
             request: OperationRequest::new(OperationKind::Delete),
         });
-        let registry = HashMap::from([("queue".to_owned(), queue as Arc<dyn ResourceProvider>)]);
+        let registry = HashMap::from([("queue".to_owned(), queue)]);
         assert!(execute_plan(&plan, &registry).is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         Ok(())
@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn execution_preserves_order_and_returns_typed_outputs() -> anyhow::Result<()> {
         let calls = Arc::new(AtomicUsize::new(0));
-        let queue = Arc::new(provider(
+        let queue: Arc<dyn ResourceProvider> = Arc::new(provider(
             "queue",
             &[OperationKind::Read, OperationKind::Write],
             calls.clone(),
