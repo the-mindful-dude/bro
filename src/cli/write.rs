@@ -35,6 +35,12 @@ struct WriteData {
     items: Vec<WriteItem>,
 }
 
+impl WriteArgs {
+    pub(crate) fn known_output_types(&self) -> Option<Vec<ResourceType>> {
+        Some(vec![ResourceType::File])
+    }
+}
+
 pub(crate) struct WriteManager;
 
 impl WriteManager {

@@ -58,6 +58,16 @@ struct FindData {
     matches: Vec<FindMatch>,
 }
 
+impl FindArgs {
+    pub(crate) fn known_output_types(&self) -> Option<Vec<ResourceType>> {
+        match self.action.as_ref() {
+            Some(FindCommands::File { .. }) => Some(vec![ResourceType::File]),
+            Some(FindCommands::Dir { .. }) => Some(vec![ResourceType::Directory]),
+            None => None,
+        }
+    }
+}
+
 pub(crate) struct FindManager;
 
 impl FindManager {

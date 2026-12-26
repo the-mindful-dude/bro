@@ -28,6 +28,12 @@ struct DeleteItem { path: String, resource_type: DeleteResourceType, status: Del
 #[derive(Debug, Serialize)]
 struct DeleteData { total: usize, succeeded: usize, failed: usize, items: Vec<DeleteItem> }
 
+impl DeleteArgs {
+    pub(crate) fn known_output_types(&self) -> Option<Vec<OutputResourceType>> {
+        Some(Vec::new())
+    }
+}
+
 pub(crate) struct DeleteManager;
 impl DeleteManager {
     pub(crate) fn execute(&self, context: &AppContext, args: DeleteArgs) -> anyhow::Result<CommandReport> {

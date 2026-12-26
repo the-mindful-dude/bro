@@ -41,6 +41,16 @@ struct ListData {
     entries: Vec<ListEntry>,
 }
 
+impl ListArgs {
+    pub(crate) fn known_output_types(&self) -> Option<Vec<OutputResourceType>> {
+        match self.action.as_ref() {
+            Some(ListCommands::File { .. }) => Some(vec![OutputResourceType::File]),
+            Some(ListCommands::Dir { .. }) => Some(vec![OutputResourceType::Directory]),
+            None => Some(vec![OutputResourceType::File, OutputResourceType::Directory]),
+        }
+    }
+}
+
 pub(crate) struct ListManager;
 
 impl ListManager {

@@ -59,6 +59,17 @@ impl Commands {
             Self::Move(_) => "move", Self::Find(_) => "find", Self::List(_) => "list", Self::Write(_) => "write",
         }
     }
+
+    fn known_output_types(&self) -> Option<Vec<ResourceType>> {
+        match self {
+            Self::Create(args) => args.known_output_types(),
+            Self::Delete(args) => args.known_output_types(),
+            Self::Find(args) => args.known_output_types(),
+            Self::List(args) => args.known_output_types(),
+            Self::Write(args) => args.known_output_types(),
+            Self::Copy(_) | Self::Move(_) => None,
+        }
+    }
 }
 
 
@@ -104,6 +115,24 @@ impl PipelineStage {
 
     fn name(&self) -> &'static str {
         match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write" }
+    }
+
+    fn required_input(&self) -> Option<ResourceType> {
+        match self {
+            Self::Create(_, _) => Some(ResourceType::Directory),
+            Self::Write(_) => Some(ResourceType::File),
+            Self::Delete(Some(kind)) => Some(*kind),
+            Self::CopyTo(_) | Self::MoveTo(_) | Self::Delete(None) => None,
+        }
+    }
+
+    fn known_output_types(&self, input: Option<Vec<ResourceType>>) -> Option<Vec<ResourceType>> {
+        match self {
+            Self::CopyTo(_) | Self::MoveTo(_) => input,
+            Self::Delete(_) => Some(Vec::new()),
+            Self::Create(kind, _) => Some(vec![*kind]),
+            Self::Write(_) => Some(vec![ResourceType::File]),
+        }
     }
 }
 
@@ -194,7 +223,26 @@ fn hoist_global_options(mut segments: Vec<Vec<OsString>>) -> (Vec<Vec<OsString>>
     (segments, globals)
 }
 
+fn validate_pipeline_plan(first: &Commands, stages: &[PipelineStage]) -> anyhow::Result<()> {
+    let mut known_output = first.known_output_types();
+    for stage in stages {
+        if let (Some(resources), Some(expected)) = (&known_output, stage.required_input()) {
+            if let Some(actual) = resources.iter().find(|actual| **actual != expected) {
+                bail!(
+                    "pipeline cannot run: '{}' requires {} input, but the preceding command is statically known to produce {} resources",
+                    stage.name(),
+                    expected.label(),
+                    actual.label()
+                );
+            }
+        }
+        known_output = stage.known_output_types(known_output);
+    }
+    Ok(())
+}
+
 fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineStage>) -> anyhow::Result<CommandReport> {
+    validate_pipeline_plan(&first, &stages)?;
     let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
     let first_name = first.name().to_string();
     let current = Application::new(context.clone_for_pipeline()).execute(first)?;
@@ -396,6 +444,23 @@ mod tests {
         let report = execute_pipeline(&context, first, stages)?;
         assert_eq!(report.exit_code, 0);
         assert_eq!(std::fs::read_to_string(temp.path().join("backup/packages/nested/file.txt"))?, "payload");
+        Ok(())
+    }
+
+    #[test]
+    fn statically_invalid_pipeline_is_rejected_before_initial_command_mutates() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            force: false, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "create", "file", "first.txt"])?.command;
+        let stages = vec![PipelineStage::parse(&["create", "file", "child.txt"].map(OsString::from))?];
+        assert!(execute_pipeline(&context, first, stages).is_err());
+        assert!(!temp.path().join("first.txt").exists());
         Ok(())
     }
 

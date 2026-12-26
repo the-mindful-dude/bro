@@ -66,6 +66,16 @@ struct CreateData {
     items: Vec<CreateItem>,
 }
 
+impl CreateArgs {
+    pub(crate) fn known_output_types(&self) -> Option<Vec<OutputResourceType>> {
+        match self.action.as_ref() {
+            Some(CreateCommands::File { .. }) => Some(vec![OutputResourceType::File]),
+            Some(CreateCommands::Dir { .. }) => Some(vec![OutputResourceType::Directory]),
+            None => None,
+        }
+    }
+}
+
 pub(crate) struct CreateManager;
 
 impl CreateManager {
