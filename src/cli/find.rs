@@ -115,7 +115,7 @@ impl FindManager {
             report.info(format!("No matches found{} in {}", query.as_ref().map(|value| format!(" for '{value}'")).unwrap_or_default(), root.display()));
             context.ui.info(report.messages.last().map(|message| message.text.as_str()).unwrap_or("No matches found"));
         }
-        report.output = Some(CommandOutput::filesystem(matches.iter().map(|item| {
+        report.output = Some(crate::output::filesystem::output(matches.iter().map(|item| {
             ResourceRef::new(
                 PathBuf::from(&item.path),
                 match item.resource_type { FindType::File => ResourceType::File, FindType::Directory => ResourceType::Directory },
