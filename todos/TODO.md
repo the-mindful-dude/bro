@@ -57,7 +57,9 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Move filesystem path conversion and filesystem-only semantics into the CLI filesystem adapter; generic resource descriptors remain opaque.
 - [x] Add a duplicate-safe public provider registry for embedding consumers.
 - [x] Validate provider execution results for descriptor integrity, provider ownership, and duplicate identities.
-- [x] Adapt existing create/copy/move/delete/write managers behind the filesystem provider without duplicating or weakening their safety, rollback, dry-run, and recovery behavior. Provider discovery is implemented; provider-level read remains open.
+- [x] Adapt existing create/copy/move/delete/write managers behind the filesystem provider without duplicating or weakening their safety, rollback, dry-run, and recovery behavior.
+- [x] Implement provider-level filesystem reads with opaque byte payloads, resource identity association, media-type hints, bounded reads, and symlink/directory rejection.
+- [ ] Add a streaming/blob payload contract for large resources and transports that cannot efficiently carry in-memory byte arrays.
 - [ ] Preserve resource identity, provider, kind, opaque location, and attributes through pipeline transformations.
 - [ ] Define mixed-provider selection and operation semantics explicitly.
 - [x] Add fake-provider tests for capability checks, preflight, typed execution results, registry collisions, and provider-output integrity.
