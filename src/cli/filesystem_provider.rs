@@ -56,7 +56,15 @@ impl FilesystemProvider {
         report.exit_code = metadata.get("exit_code").and_then(Value::as_i64)
             .context("filesystem report metadata has no valid exit_code")? as i32;
         report.data = metadata.get("data").cloned().filter(|value| !value.is_null());
-        report.output = Some(bro::resource::CommandOutput::new(result.output.clone()));
+        report.output = Some(crate::output::contract::CommandOutput::new(result.output.iter().map(|resource| {
+            crate::output::contract::ResourceDescriptor {
+                id: resource.id.clone(),
+                kind: crate::output::contract::ResourceKind(resource.kind.0.clone()),
+                provider: resource.provider.clone(),
+                location: resource.location.clone(),
+                attributes: resource.attributes.clone(),
+            }
+        })));
         if metadata.get("streamed").and_then(Value::as_bool).unwrap_or(false) {
             report.mark_streamed();
         }
