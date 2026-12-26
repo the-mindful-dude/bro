@@ -65,7 +65,7 @@ impl AppContext {
 
 
 /// Match a path/name against a small, dependency-free glob syntax:
-/// * matches zero or more non-separator characters, ? matches one,
+/// Glob syntax: * matches zero or more non-separator characters, and ? matches one.
 /// Double-star matches across separators; a trailing slash can match zero directories.
 fn glob_matches(pattern: &str, value: &str) -> bool {
     fn visit(
