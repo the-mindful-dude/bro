@@ -195,26 +195,30 @@ impl FilesystemProvider {
             .unwrap_or(16 * 1024 * 1024);
         let paths = self.paths(&operation.request.inputs)?;
         let mut payloads = Vec::with_capacity(paths.len());
+        let mut total_bytes = 0_u64;
         for (resource, path) in operation.request.inputs.iter().zip(paths) {
+            let remaining_bytes = max_bytes.saturating_sub(total_bytes);
             let metadata = std::fs::symlink_metadata(&path)
                 .with_context(|| format!("could not inspect file resource '{}'", path.display()))?;
             anyhow::ensure!(!metadata.file_type().is_symlink() && metadata.is_file(),
                 "filesystem read refuses non-regular or symbolic-link resource '{}'",
                 path.display());
-            anyhow::ensure!(metadata.len() <= max_bytes,
-                "filesystem read limit exceeded for '{}': {} bytes is greater than max_bytes {}",
-                path.display(), metadata.len(), max_bytes);
+            anyhow::ensure!(metadata.len() <= remaining_bytes,
+                "filesystem read request limit exceeded at '{}': {} bytes remain out of max_bytes {}",
+                path.display(), remaining_bytes, max_bytes);
             let file = std::fs::File::open(&path)
                 .with_context(|| format!("could not read file resource '{}'", path.display()))?;
             anyhow::ensure!(file.metadata()?.is_file(),
                 "filesystem read refuses non-regular resource '{}'", path.display());
-            let mut limited = file.take(max_bytes.saturating_add(1));
+            let mut limited = file.take(remaining_bytes.saturating_add(1));
             let mut bytes = Vec::new();
             limited.read_to_end(&mut bytes)
                 .with_context(|| format!("could not read file resource '{}'", path.display()))?;
-            anyhow::ensure!(u64::try_from(bytes.len()).unwrap_or(u64::MAX) <= max_bytes,
-                "filesystem read limit exceeded while reading '{}': file grew beyond max_bytes {}",
+            let bytes_read = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+            anyhow::ensure!(bytes_read <= remaining_bytes,
+                "filesystem read request limit exceeded while reading '{}': batch content grew beyond max_bytes {}",
                 path.display(), max_bytes);
+            total_bytes = total_bytes.saturating_add(bytes_read);
             let final_metadata = std::fs::symlink_metadata(&path)?;
             anyhow::ensure!(!final_metadata.file_type().is_symlink() && final_metadata.is_file(),
                 "filesystem read refuses a resource that changed to a symbolic link: '{}'",
