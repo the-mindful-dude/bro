@@ -24,6 +24,7 @@ pub struct AppContext {
 }
 
 impl AppContext {
+    #[allow(dead_code)]
     pub fn env_value(&self, name: &str) -> Option<&Value> { self.env.get(name) }
 
     pub fn resolve_path(&self, path: impl AsRef<Path>) -> PathBuf {
