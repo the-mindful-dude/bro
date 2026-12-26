@@ -46,7 +46,7 @@ fn tokenize(line: &str) -> (Vec<String>, String, bool) {
 
 fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
     const COMMANDS: &[&str] = &["create", "copy", "move", "delete", "find", "list", "write", "config", "env"];
-    const FLAGS: &[&str] = &["--force", "-f", "--recursive", "-r", "--verbose", "-v", "--quiet", "-q", "--yes", "-y", "--json", "--dry-run", "--exclude", "-e", "--exclude-defaults", "--cwd", "--config", "--help", "-h", "--version", "-V"];
+    const FLAGS: &[&str] = &["--force", "-f", "--recursive", "-r", "--verbose", "-v", "--quiet", "-q", "--yes", "-y", "--json", "--dry-run", "--exclude", "-e", "--exclude-defaults", "--cwd", "--config", "--to", "-t", "--auto", "--content", "--help", "-h", "--version", "-V"];
     const FIELDS: &[&str] = &["type", "name", "path", "extension", "size", "modified"];
     const STAGES: &[&str] = &["where", "copy", "move", "delete", "create", "write", "take", "skip", "reverse", "sort"];
     if words.is_empty() { return COMMANDS.iter().map(|v| (*v).into()).collect(); }
@@ -67,7 +67,8 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         match expr.last().map(String::as_str) {
             None|Some("and")|Some("or")|Some("(") => { out.extend(FIELDS.iter().map(|v| (*v).into())); out.push("(".into()); out.extend(STAGES.iter().map(|v| (*v).into())); }
             Some("copy" | "move") => out.push("to".into()),
-            Some("create" | "write") => out.extend(["file".into(), "dir".into()]),
+            Some("create") => out.extend(["file".into(), "dir".into()]),
+            Some("write") => out.push("file".into()),
             Some("sort") => out.extend(["name".into(), "path".into()]),
             Some("take" | "skip") => out.extend(["1".into(), "5".into(), "10".into(), "20".into()]),
             Some("to") => out.extend(paths(current)),
@@ -83,13 +84,25 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         if expr.last().is_some_and(|v| v == "and") && trailing { out.extend(FIELDS.iter().map(|v| (*v).into())); }
         return out;
     }
+    if matches!(command, "create" | "copy" | "move" | "delete" | "find" | "list" | "write") {
+        if args.last().is_some_and(|value| value.starts_with('-')) {
+            if matches!(args.last().map(String::as_str), Some("--cwd" | "--config" | "--exclude" | "-e" | "--to" | "-t")) {
+                out.extend(paths(current));
+            }
+        } else if matches!(command, "copy" | "move" | "create" | "delete" | "find" | "list" | "write") {
+            out.extend(paths(current));
+        }
+    }
     match args.last().map(String::as_str) {
         Some("copy"|"move") => out.push("to".into()),
         Some("sort") => out.extend(["name".into(),"path".into()]),
         Some("config"|"env") => out.extend(["set".into(),"get".into(),"list".into(),"unset".into()]),
+        Some("set"|"get"|"unset") if command == "config" => out.extend(["force".into(),"recursive".into(),"quiet".into(),"verbose".into(),"yes".into(),"excludes".into(),"exclude_defaults".into()]),
+        Some("set"|"get"|"unset") if command == "env" => out.extend(["API_ENDPOINT".into(),"API_KEY".into(),"NODE_ENV".into()]),
         Some("write") => out.push("file".into()),
         Some("--cwd" | "--config" | "--exclude" | "-e" | "--to" | "-t") => out.extend(paths(current)),
-        Some("file"|"dir"|"directory"|"to") => out.extend(paths(current)),
+        Some("file"|"dir"|"directory"|"to"|"--cwd"|"--config"|"--exclude"|"-e"|"--to"|"-t") => out.extend(paths(current)),
+        Some("set") if command == "config" || command == "env" => out.extend(["true".into(),"false".into(),"null".into()]),
         Some("name"|"path") => out.extend(["=".into(),"contains".into(),"starts-with".into(),"ends-with".into()]),
         Some("type"|"extension") => out.push("=".into()),
         Some("size"|"modified") => out.extend(["=".into(),">".into(),">=".into(),"<".into(),"<=".into()]),
