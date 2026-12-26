@@ -128,6 +128,63 @@ mod tests {
     }
 
     #[test]
+    fn host_engine_is_shared_by_the_initial_command_and_pipeline_stages() -> anyhow::Result<()> {
+        use bro::provider::{ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult, OperationKind};
+        use std::sync::Mutex;
+        use std::ffi::OsString;
+
+        struct HostEngine(Arc<Mutex<Vec<OperationKind>>>);
+        impl ExecutionEngine for HostEngine {
+            fn id(&self) -> &str { "test.pipeline-engine" }
+
+            fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+                plan.validate()?;
+                Ok(ExecutionPlanPreview {
+                    version: plan.version,
+                    steps: plan.steps.iter().enumerate().map(|(index, step)| ExecutionPlanStepPreview {
+                        step_index: index,
+                        provider: step.provider.clone(),
+                        operation: step.request.kind,
+                        inputs: step.request.inputs.clone(),
+                        parameters: step.request.parameters.clone(),
+                    }).collect(),
+                })
+            }
+
+            fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+                let mut calls = self.0.lock().unwrap();
+                plan.steps.iter().enumerate().map(|(index, step)| {
+                    calls.push(step.request.kind);
+                    Ok(ExecutionStepResult {
+                        step_index: index,
+                        provider: step.provider.clone(),
+                        output: step.request.inputs.clone(),
+                        payloads: Vec::new(),
+                        metadata: None,
+                    })
+                }).collect()
+            }
+        }
+
+        let temp = tempdir()?;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let engine: Arc<dyn ExecutionEngine> = Arc::new(HostEngine(calls.clone()));
+        let app = Application::with_execution_engine(context(temp.path().to_path_buf(), false, false), engine);
+        let parsed = Cli::try_parse_from(["bro", "write", "virtual.txt", "--content", "host-owned"])?;
+        let Commands::Write(first) = parsed.command else { unreachable!() };
+        let stage = crate::language::PipelineStage::parse(&[
+            OsString::from("copy"), OsString::from("to"), OsString::from("destination.txt"),
+        ])?;
+
+        let report = app.execute_pipeline(Commands::Write(first), vec![stage])?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(*calls.lock().unwrap(), vec![OperationKind::Write, OperationKind::Copy]);
+        assert!(!temp.path().join("virtual.txt").exists());
+        assert!(!temp.path().join("destination.txt").exists());
+        Ok(())
+    }
+
+    #[test]
     fn application_accepts_a_host_engine_without_registering_filesystem_providers() -> anyhow::Result<()> {
         use bro::provider::{ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult};
         use std::sync::atomic::{AtomicUsize, Ordering};
