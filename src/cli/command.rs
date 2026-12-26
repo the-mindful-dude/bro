@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn pipeline_rejects_unknown_output_schema_versions() {
         let mut report = CommandReport::empty();
-        report.output = Some(CommandOutput { schema_version: 999, resources: Vec::new() });
+        report.output = Some(CommandOutput { schema_version: 999, items: Vec::new(), resources: Vec::new() });
         assert!(resources_from_report(&report, "future-command").is_err());
     }
 
