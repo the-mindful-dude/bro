@@ -83,6 +83,43 @@ mod tests {
     }
 
     #[test]
+    fn top_level_list_uses_provider_discovery_and_preserves_list_contract() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("src/nested"))?;
+        std::fs::create_dir_all(root.join("ignored"))?;
+        std::fs::write(root.join("README.md"), "readme")?;
+        std::fs::write(root.join("src/main.rs"), "main")?;
+        std::fs::write(root.join("src/nested/lib.rs"), "library")?;
+        std::fs::write(root.join("ignored/secret.txt"), "secret")?;
+
+        let mut app_context = context(root.to_path_buf(), false, false);
+        app_context.recursive = true;
+        app_context.excludes = vec!["ignored/**".into()];
+        let app = Application::new(app_context);
+
+        let files = Cli::try_parse_from(["bro", "list", "file"])?;
+        let Commands::List(files) = files.command else { unreachable!() };
+        let report = app.execute(Commands::List(files))?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.data.as_ref().unwrap()["resource_type"], "file");
+        assert_eq!(report.data.as_ref().unwrap()["total"], 3);
+        assert!(report.data.as_ref().unwrap()["entries"].as_array().unwrap().iter()
+            .all(|entry| entry["resource_type"] == "file"));
+        assert!(report.data.as_ref().unwrap()["entries"].as_array().unwrap().iter()
+            .all(|entry| !entry["path"].as_str().unwrap().contains("ignored")));
+
+        let directories = Cli::try_parse_from(["bro", "list", "dir"])?;
+        let Commands::List(directories) = directories.command else { unreachable!() };
+        let report = app.execute(Commands::List(directories))?;
+        assert_eq!(report.data.as_ref().unwrap()["resource_type"], "directory");
+        assert_eq!(report.data.as_ref().unwrap()["total"], 2);
+        assert!(report.data.as_ref().unwrap()["entries"].as_array().unwrap().iter()
+            .all(|entry| entry["resource_type"] == "directory"));
+        Ok(())
+    }
+
+    #[test]
     fn top_level_copy_move_and_write_execute_through_the_provider_registry() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let root = temp.path();
