@@ -1,21 +1,17 @@
 //! Pipeline command execution.
 //!
 //! This module consumes the syntax tree produced by `crate::language` and
-//! dispatches it to command managers. Parsing and tokenization do not live here.
+//! coordinates provider-backed pipeline execution and pure language transformations. Parsing and tokenization do not live here.
 
 use super::command::{Commands, ConfigCommand, EnvCommand};
-use super::copy::CopyManager;
-use super::create::CreateManager;
-use super::delete::DeleteManager;
-use super::r#move::MoveManager;
 use super::filesystem_provider::{FilesystemProvider, request_for_stage};
 use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, parse_typed_value};
 use crate::utils::diagnostics::format_error;
 use crate::language::{PipelineStage, SortDirection, SortField};
 use crate::provider::{ExecutionPlan, ProviderRegistry, ResourceProvider, plan_operation};
-use crate::output::{contract::ResourceDescriptor, filesystem::ResourceType, report::{CommandReport, MessageLevel}};
-use std::path::{Path, PathBuf};
+use crate::output::{contract::ResourceDescriptor, report::{CommandReport, MessageLevel}};
+use std::path::Path;
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 use std::sync::Arc;
