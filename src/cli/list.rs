@@ -43,6 +43,17 @@ struct ListData {
 }
 
 impl ListArgs {
+    pub(crate) fn into_provider_request(&self, context: &AppContext) -> anyhow::Result<bro::provider::OperationRequest> {
+        let path = match self.action.as_ref() {
+            Some(ListCommands::File { path }) | Some(ListCommands::Dir { path }) => path.clone(),
+            None => self.path.clone(),
+        }.unwrap_or_else(|| PathBuf::from("."));
+        let root = context.resolve_path(path);
+        Ok(bro::provider::OperationRequest::new(bro::provider::OperationKind::Discover)
+            .with_parameter("root", root.to_string_lossy().into_owned())
+            .with_parameter("recursive", context.recursive))
+    }
+
     pub(crate) fn known_output_types(&self) -> Option<Vec<OutputResourceType>> {
         match self.action.as_ref() {
             Some(ListCommands::File { .. }) => Some(vec![OutputResourceType::File]),
@@ -55,6 +66,105 @@ impl ListArgs {
 pub(crate) struct ListManager;
 
 impl ListManager {
+    /// Rebuild the stable list command response from provider discovery output.
+    /// Discovery itself is provider-owned; presentation and filesystem-specific
+    /// size formatting remain in the CLI adapter.
+    pub(crate) fn from_provider_report(
+        context: &AppContext,
+        args: ListArgs,
+        mut report: CommandReport,
+    ) -> anyhow::Result<CommandReport> {
+        let (path, listing_kind) = match args.action {
+            Some(ListCommands::File { path }) => (path, ListingKind::Files),
+            Some(ListCommands::Dir { path }) => (path, ListingKind::Directories),
+            None => (args.path, ListingKind::All),
+        };
+        let root = context.resolve_path(path.unwrap_or_else(|| PathBuf::from(".")));
+        let root_label = root.file_name().map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty()).unwrap_or_else(|| root.display().to_string());
+        if context.verbose {
+            let (files, dirs) = direct_counts(context, &root, &root)?;
+            let size = directory_size(context, &root, &root);
+            context.ui.tree_entry(&format!("{root_label}/  [{files} files, {dirs} dirs, {}]", human_size(size)), false);
+        } else {
+            context.ui.tree_entry(&format!("{root_label}/"), false);
+        }
+
+        let discovered = report.output.as_ref()
+            .context("filesystem discovery returned no typed resource output")?
+            .items.clone();
+        let mut entries = Vec::new();
+        let mut display = discovered.iter().filter_map(|resource| {
+            let location = resource.location.as_deref()?;
+            let path = PathBuf::from(location);
+            let is_directory = resource.kind.as_str() == "directory";
+            let is_file = resource.kind.as_str() == "file";
+            if !is_directory && !is_file { return None; }
+            if is_directory && listing_kind == ListingKind::Files && !context.recursive { return None; }
+            if is_file && listing_kind == ListingKind::Directories { return None; }
+            let metadata = fs::symlink_metadata(&path).ok()?;
+            let size = if is_file { metadata.len() } else { directory_size(context, &root, &path) };
+            Some((path, is_directory, size))
+        }).collect::<Vec<_>>();
+        display.sort_by(|left, right| left.0.cmp(&right.0));
+
+        for (index, (path, is_directory, size)) in display.iter().enumerate() {
+            let depth = path.strip_prefix(&root).map(|relative| relative.components().count().saturating_sub(1)).unwrap_or(0);
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            let connector = if index + 1 == display.len() { "└── " } else { "├── " };
+            let label = if *is_directory { format!("{name}/") } else { name };
+            let label = if context.verbose {
+                format!("{label}  [{}]", human_size(*size))
+            } else { label };
+            context.ui.tree_entry(&format!("{}{connector}{label}", "  ".repeat(depth)), !is_directory);
+
+            let include = match listing_kind {
+                ListingKind::Files => !is_directory,
+                ListingKind::Directories => *is_directory,
+                ListingKind::All => true,
+            };
+            if include {
+                entries.push(ListEntry {
+                    path: path.display().to_string(),
+                    resource_type: if *is_directory { ResourceType::Directory } else { ResourceType::File },
+                    size_bytes: *size,
+                });
+            }
+        }
+
+        report.messages.clear();
+        if entries.is_empty() {
+            report.info(format!(
+                "No {} found in {}",
+                match listing_kind { ListingKind::Files => "files", ListingKind::Directories => "directories", ListingKind::All => "entries" },
+                root.display()
+            ));
+        }
+        report.output = Some(crate::output::filesystem::output(entries.iter().map(|entry| {
+            ResourceRef::new(
+                PathBuf::from(&entry.path),
+                match entry.resource_type {
+                    ResourceType::File => OutputResourceType::File,
+                    ResourceType::Directory => OutputResourceType::Directory,
+                },
+            )
+        })));
+        report.data = Some(serde_json::to_value(ListData {
+            resource_type: match listing_kind {
+                ListingKind::Files => "file",
+                ListingKind::Directories => "directory",
+                ListingKind::All => "all",
+            }.into(),
+            path: root.display().to_string(),
+            recursive: context.recursive,
+            total: entries.len(),
+            entries,
+        })?);
+        report.mark_streamed();
+        Ok(report)
+    }
+
     pub(crate) fn execute(&self, context: &AppContext, args: ListArgs) -> anyhow::Result<CommandReport> {
         let (path, listing_kind) = match args.action {
             Some(ListCommands::File { path }) => (path, ListingKind::Files),
