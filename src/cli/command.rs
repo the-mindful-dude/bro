@@ -347,7 +347,8 @@ pub(crate) fn run_cli() -> ExitCode {
     let current_dir = std::env::current_dir();
     let process_cwd = current_dir.as_ref().map(Clone::clone).unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cli.cwd.as_ref().map_or_else(|| process_cwd.clone(), |path| if path.is_absolute() { path.clone() } else { process_cwd.join(path) });
-    let config_path = cli.config.as_ref().map_or_else(default_config_path, |path| if path.is_absolute() { path.clone() } else { cwd.join(path) });
+    let selected_config_path = cli.config.as_ref().cloned().unwrap_or_else(default_config_path);
+    let config_path = if selected_config_path.is_absolute() { selected_config_path } else { cwd.join(selected_config_path) };
     let mut ui = Ui::new(cli.quiet || cli.json, cli.verbose);
     let report = match current_dir {
         Err(error) => CommandReport::failure(format!("Could not determine the current working directory: {error}")),
