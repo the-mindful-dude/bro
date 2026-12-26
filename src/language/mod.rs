@@ -3,7 +3,7 @@
 //! This module turns shell tokens into a pipeline syntax tree. It does not
 //! dispatch command managers or perform command execution.
 
-use crate::output::contract::{ResourceRef, ResourceType};
+use crate::output::contract::ResourceDescriptor;
 use anyhow::{Context, bail};
 use std::ffi::OsString;
 use std::path::{Component, PathBuf};
@@ -92,27 +92,28 @@ impl CompareOperator {
  pub(crate) fn matches(self,a:u64,b:u64)->bool{match self{Self::Equal=>a==b,Self::Greater=>a>b,Self::GreaterEqual=>a>=b,Self::Less=>a<b,Self::LessEqual=>a<=b}}
 }
 #[derive(Debug)]
-pub(crate) enum WherePredicate { Type(ResourceType), Name(MatchOperator,String), Path(MatchOperator,String), Extension(String), Size(CompareOperator,u64), Modified(CompareOperator,std::time::Duration) }
+pub(crate) enum WherePredicate { Kind(String), Name(MatchOperator,String), Path(MatchOperator,String), Extension(String), Size(CompareOperator,u64), Modified(CompareOperator,std::time::Duration) }
 impl WherePredicate {
- pub(crate) fn matches(&self,r:&ResourceRef)->bool{match self{
-  Self::Type(k)=>r.resource_type==*k,
-  Self::Name(op,v)=>r.path.file_name().is_some_and(|n|op.matches(n.to_string_lossy().as_ref(),v)),
-  Self::Path(op,v)=>op.matches(r.path.to_string_lossy().as_ref(),v),
-  Self::Extension(v)=>r.resource_type==ResourceType::File && r.path.extension().is_some_and(|e|e.to_string_lossy()==v.trim_start_matches('.')),
-  Self::Size(op,v)=>std::fs::metadata(&r.path).ok().filter(|m|m.is_file()).is_some_and(|m|op.matches(m.len(),*v)),
-  Self::Modified(op,age)=>std::fs::metadata(&r.path).and_then(|m|m.modified()).ok().is_some_and(|modified| {
-   let cutoff=std::time::SystemTime::now().checked_sub(*age).unwrap_or(std::time::UNIX_EPOCH);
-   match op { CompareOperator::Equal=>modified.duration_since(cutoff).map(|d|d.as_secs()<=1).unwrap_or(false), CompareOperator::Greater=>modified>cutoff, CompareOperator::GreaterEqual=>modified>=cutoff, CompareOperator::Less=>modified<cutoff, CompareOperator::LessEqual=>modified<=cutoff }
+ pub(crate) fn matches(&self,r:&ResourceDescriptor)->bool{match self{
+  Self::Kind(kind)=>r.kind.as_str()==kind,
+  Self::Name(op,v)=>r.attributes.get("name").and_then(|value|value.as_str()).is_some_and(|actual|op.matches(actual,v)),
+  Self::Path(op,v)=>r.location.as_deref().is_some_and(|actual|op.matches(actual,v)),
+  Self::Extension(v)=>r.attributes.get("extension").and_then(|value|value.as_str()).is_some_and(|actual|actual==v.trim_start_matches('.')),
+  Self::Size(op,v)=>r.attributes.get("size_bytes").and_then(|value|value.as_u64()).is_some_and(|actual|op.matches(actual,*v)),
+  Self::Modified(op,age)=>r.attributes.get("modified_age_seconds").and_then(|value|value.as_u64()).is_some_and(|actual| {
+   let threshold=age.as_secs();
+   match op { CompareOperator::Equal=>actual.abs_diff(threshold)<=1, CompareOperator::Greater=>actual<threshold, CompareOperator::GreaterEqual=>actual<=threshold, CompareOperator::Less=>actual>threshold, CompareOperator::LessEqual=>actual>=threshold }
   }),
  }}
 }
+
 #[derive(Debug)]
 pub(crate) enum WhereExpr { Predicate(WherePredicate), And(Box<WhereExpr>,Box<WhereExpr>), Or(Box<WhereExpr>,Box<WhereExpr>) }
 impl WhereExpr {
- pub(crate) fn matches(&self,r:&ResourceRef)->bool{match self{Self::Predicate(p)=>p.matches(r),Self::And(a,b)=>a.matches(r)&&b.matches(r),Self::Or(a,b)=>a.matches(r)||b.matches(r)}}
- pub(crate) fn known_types(&self)->Option<Vec<ResourceType>> {
+ pub(crate) fn matches(&self,r:&ResourceDescriptor)->bool{match self{Self::Predicate(p)=>p.matches(r),Self::And(a,b)=>a.matches(r)&&b.matches(r),Self::Or(a,b)=>a.matches(r)||b.matches(r)}}
+ pub(crate) fn known_types(&self)->Option<Vec<String>> {
   match self {
-   Self::Predicate(WherePredicate::Type(kind))=>Some(vec![*kind]),
+   Self::Predicate(WherePredicate::Kind(kind))=>Some(vec![kind.clone()]),
    Self::Predicate(_)=>None,
    Self::And(left,right)=>match(left.known_types(),right.known_types()){
     (Some(a),Some(b))=>Some(a.into_iter().filter(|kind|b.contains(kind)).collect()),
@@ -172,7 +173,7 @@ impl WhereParser<'_>{
   if value.is_empty()||value=="("||value==")"{bail!("where predicate value cannot be empty or a parenthesis")}
   self.index+=3;
   let predicate=match field.as_str(){
-   "type" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Type(ResourceType::parse(&value).context("type must be file or dir")?),
+   "type" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Kind(value),
    "name"|"path"=>{let op=if matches!(operator.as_str(),"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(&operator).context("name/path operators: =, contains, starts-with, ends-with")?};if field=="name"{WherePredicate::Name(op,value)}else{WherePredicate::Path(op,value)}},
    "extension" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Extension(value.trim_start_matches('.').into()),
    "size"=>WherePredicate::Size(CompareOperator::parse(&operator).context("size operators: =, >, >=, <, <=")?,parse_size(&value)?),
@@ -209,8 +210,8 @@ pub(crate) fn parse_size(raw:&str)->anyhow::Result<u64>{
 pub(crate) enum PipelineStage {
     CopyTo(PathBuf),
     MoveTo(PathBuf),
-    Delete(Option<ResourceType>),
-    Create(ResourceType, PathBuf),
+    Delete(Option<String>),
+    Create(String, PathBuf),
     Write(String),
     Where(WhereExpr),
     Take(usize),
@@ -227,15 +228,13 @@ impl PipelineStage {
             ("move", 3) if tokens[1] == "to" => Ok(Self::MoveTo(PathBuf::from(tokens[2].clone()))),
             ("delete", 1) => Ok(Self::Delete(None)),
             ("delete", 2) => {
-                let kind = tokens[1].to_str().and_then(ResourceType::parse);
-                match kind {
-                    Some(kind) => Ok(Self::Delete(Some(kind))),
-                    None => bail!("delete pipeline stage accepts only 'file' or 'dir'"),
-                }
+                let kind = tokens[1].to_str().context("delete resource kind must be valid UTF-8")?;
+                if kind.trim().is_empty() { bail!("delete resource kind cannot be empty"); }
+                Ok(Self::Delete(Some(kind.to_owned())))
             }
             ("create", 3) => {
-                let kind = tokens[1].to_str().and_then(ResourceType::parse)
-                    .context("create pipeline stage expects 'file' or 'dir'")?;
+                let kind = tokens[1].to_str().context("create resource kind must be valid UTF-8")?.to_owned();
+                if kind.trim().is_empty() { bail!("create resource kind cannot be empty"); }
                 let name = PathBuf::from(tokens[2].clone());
                 if name.is_absolute() || name.components().count() != 1 || !matches!(name.components().next(), Some(Component::Normal(_))) {
                     bail!("pipeline create expects a single child name, not a path: {}", name.display());
@@ -277,21 +276,21 @@ impl PipelineStage {
         match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Where(_) => "where", Self::Take(_) => "take", Self::Skip(_) => "skip", Self::Reverse => "reverse", Self::Sort(_, _) => "sort" }
     }
 
-    pub(crate) fn required_input(&self) -> Option<ResourceType> {
+    pub(crate) fn required_input(&self) -> Option<String> {
         match self {
-            Self::Create(_, _) => Some(ResourceType::Directory),
-            Self::Write(_) => Some(ResourceType::File),
-            Self::Delete(Some(kind)) => Some(*kind),
+            Self::Create(_, _) => Some("directory".to_owned()),
+            Self::Write(_) => Some("file".to_owned()),
+            Self::Delete(Some(kind)) => Some(kind.clone()),
             Self::CopyTo(_) | Self::MoveTo(_) | Self::Delete(None) | Self::Where(_)
             | Self::Take(_) | Self::Skip(_) | Self::Reverse | Self::Sort(_, _) => None,
         }
     }
 
-    pub(crate) fn known_output_types(&self, input: Option<Vec<ResourceType>>) -> Option<Vec<ResourceType>> {
+    pub(crate) fn known_output_types(&self, input: Option<Vec<String>>) -> Option<Vec<String>> {
         match self {
             Self::CopyTo(_) | Self::MoveTo(_) => input,
             Self::Delete(_) => Some(Vec::new()),
-            Self::Create(kind, _) => Some(vec![*kind]),
+            Self::Create(kind, _) => Some(vec![kind.clone()]),
             Self::Write(_) => Some(vec![ResourceType::File]),
             Self::Where(expression) => match (input, expression.known_types()) {
                 (Some(types), Some(selected)) => Some(types.into_iter().filter(|kind| selected.contains(kind)).collect()),
