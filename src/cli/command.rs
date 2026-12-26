@@ -53,6 +53,8 @@ pub(crate) enum Commands {
     Copy(CopyArgs),
     /// Move files or directories.
     Move(MoveArgs),
+    /// Restore a resource from a bro delete recovery path.
+    Restore(RestoreArgs),
     /// Find files, directories, or matching file content.
     Find(FindArgs),
     /// List files or directories as a tree.
