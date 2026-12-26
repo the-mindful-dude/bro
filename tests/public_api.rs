@@ -217,3 +217,37 @@ fn public_memory_provider_runs_resource_operations_through_the_registry() -> any
     assert_eq!(discovered[0].output[0].id, "tasks/42");
     Ok(())
 }
+
+#[test]
+fn public_language_service_exposes_semantic_diagnostics_and_provider_completions() {
+    use bro::language::{CompletionContext, LanguageService};
+
+    let service = LanguageService;
+    let invalid = service.analyze("find file . where colour = blue");
+    assert!(invalid.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == "SEM_UNKNOWN_WHERE_FIELD"
+    }));
+
+    let context = CompletionContext {
+        resource_kinds: vec!["database_row".to_owned()],
+        attribute_names: vec!["status".to_owned()],
+        attribute_values: std::collections::BTreeMap::from([
+            ("status".to_owned(), vec!["running".to_owned()]),
+        ]),
+    };
+    let source = "find resource . where attribute.status = run";
+    let completions = service.complete_with_context(source, source.len(), &context);
+    assert!(completions.iter().any(|item| item.label == "running"));
+
+    let source = "find resource . where type = data";
+    let completions = service.complete_with_context(source, source.len(), &context);
+    assert!(completions.iter().any(|item| item.label == "database_row"));
+}
+
+#[test]
+fn public_language_service_converts_utf8_source_positions_safely() {
+    let source = "first\\nrépertoire\\nlast";
+    let offset = source.find("last").unwrap() + 2;
+    let (line, column) = bro::language::line_column(source, offset);
+    assert_eq!(bro::language::offset_at_line_column(source, line, column), offset);
+}
