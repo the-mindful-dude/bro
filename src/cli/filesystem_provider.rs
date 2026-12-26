@@ -297,6 +297,7 @@ impl FilesystemProvider {
         Ok(ProviderExecutionOutput {
             resources: operation.request.inputs.clone(),
             payloads,
+            metadata: None,
         })
     }
 
