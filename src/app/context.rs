@@ -41,8 +41,11 @@ impl AppContext {
         if self.excludes.iter().any(|raw| {
             let pattern = raw.replace('\\', "/");
             if pattern.contains('/') {
-                glob_matches(&pattern, &relative)
-                    || relative.match_indices('/').any(|(index, _)| glob_matches(&pattern, &relative[index + 1..]))
+                let matches_path = glob_matches(&pattern, &relative)
+                    || relative.match_indices('/').any(|(index, _)| glob_matches(&pattern, &relative[index + 1..]));
+                let matches_directory_root = pattern.strip_suffix("/**")
+                    .is_some_and(|directory| glob_matches(directory, &relative));
+                matches_path || matches_directory_root
             } else {
                 name.as_deref().is_some_and(|value| glob_matches(&pattern, value))
             }
@@ -179,6 +182,7 @@ mod exclusion_tests {
         assert!(ctx.is_excluded(root, &root.join("src/app.generated.ts")));
         assert!(ctx.is_excluded(root, &root.join("src/features/app.generated.ts")));
         assert!(ctx.is_excluded(root, &root.join("nested/cache/item.bin")));
+        assert!(ctx.is_excluded(root, &root.join("nested/cache")));
         assert!(!ctx.is_excluded(root, &root.join("src/app.ts")));
         assert!(!ctx.is_excluded(root, &root.join("tests/app.generated.ts")));
     }
