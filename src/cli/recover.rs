@@ -180,7 +180,6 @@ mod tests {
     use crate::{config::ConfigFile, utils::ui::Ui};
     use serde_json::Value;
     use tempfile::tempdir;
-    use std::collections::BTreeMap;
 
     fn context(cwd: PathBuf) -> AppContext {
         AppContext { cwd, config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
