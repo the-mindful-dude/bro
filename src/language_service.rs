@@ -488,6 +488,78 @@ fn is_word(token: &Token, expected: &str) -> bool {
     token.kind == TokenKind::Word && token.value == expected
 }
 
+fn validate_where_semantics(expression: &WhereExpression, diagnostics: &mut Vec<Diagnostic>) {
+    match expression {
+        WhereExpression::Predicate(predicate) => {
+            let field = predicate.field.as_str();
+            let known = matches!(
+                field,
+                "type" | "name" | "location" | "path" | "extension" | "size" | "modified"
+            ) || (field.starts_with("attribute.") && field.len() > "attribute.".len());
+            if !known {
+                diagnostics.push(Diagnostic::error(
+                    "SEM_UNKNOWN_WHERE_FIELD",
+                    format!("unknown where field '{field}'"),
+                    predicate.range,
+                    Some("Use type, name, location, attribute.KEY, extension, size, or modified."),
+                ));
+                return;
+            }
+            if field == "attribute." {
+                diagnostics.push(Diagnostic::error(
+                    "SEM_EMPTY_ATTRIBUTE_KEY",
+                    "provider attribute predicate is missing its key",
+                    predicate.range,
+                    Some("Name the provider-defined attribute, for example attribute.status = running."),
+                ));
+                return;
+            }
+            let numeric = matches!(field, "size" | "modified");
+            let numeric_operator = matches!(predicate.operator.as_str(), "=" | "!=" | ">" | ">=" | "<" | "<=");
+            let text_operator = matches!(
+                predicate.operator.as_str(),
+                "=" | "!=" | "contains" | "starts-with" | "ends-with"
+            );
+            if (numeric && !numeric_operator) || (!numeric && !text_operator) {
+                diagnostics.push(Diagnostic::error(
+                    "SEM_INVALID_WHERE_OPERATOR",
+                    format!("operator '{}' is not valid for the '{field}' field", predicate.operator),
+                    predicate.range,
+                    Some(if numeric {
+                        "Use =, !=, >, >=, <, or <= for numeric metadata."
+                    } else {
+                        "Use =, !=, contains, starts-with, or ends-with for text metadata."
+                    }),
+                ));
+                return;
+            }
+            if field == "size" && parse_size_bytes(&predicate.value).is_none() {
+                diagnostics.push(Diagnostic::error(
+                    "SEM_INVALID_SIZE_VALUE",
+                    format!("'{}' is not a valid size value", predicate.value),
+                    predicate.range,
+                    Some("Use a non-negative size such as 512B, 10KB, or 2MiB."),
+                ));
+            } else if field == "modified" && parse_age_seconds(&predicate.value).is_none() {
+                diagnostics.push(Diagnostic::error(
+                    "SEM_INVALID_AGE_VALUE",
+                    format!("'{}' is not a valid age value", predicate.value),
+                    predicate.range,
+                    Some("Use an age such as 30s, 15m, 2h, 7d, or 1w."),
+                ));
+            }
+        }
+        WhereExpression::And { left, right, .. }
+        | WhereExpression::Or { left, right, .. } => {
+            validate_where_semantics(left, diagnostics);
+            validate_where_semantics(right, diagnostics);
+        }
+        WhereExpression::Group { expression, .. } => {
+            validate_where_semantics(expression, diagnostics);
+        }
+    }
+}
+
 /// Parse a Bro source buffer into span-aware pipeline stages.
 ///
 /// Bro's existing shorthand syntax is retained. A `where` clause starts a
@@ -632,8 +704,36 @@ pub struct HoverInfo {
 pub struct LanguageService;
 
 impl LanguageService {
-    /// Analyze a complete or incomplete source buffer.
-    pub fn analyze(&self, source: &str) -> Document { parse(source) }
+    /// Analyze a complete or incomplete source buffer, including command and
+    /// predicate semantics. Incomplete constructs remain recoverable and are
+    /// diagnosed only when enough syntax exists to identify the mistake.
+    pub fn analyze(&self, source: &str) -> Document {
+        let mut document = parse(source);
+        const COMMANDS: &[&str] = &[
+            "create", "copy", "move", "delete", "find", "list", "write",
+            "restore", "recover", "config", "env", "completions",
+            "where", "take", "skip", "reverse", "sort",
+        ];
+        for stage in &document.stages {
+            if !COMMANDS.contains(&stage.command.as_str()) {
+                let token = stage.tokens.first().expect("parsed stages are non-empty");
+                document.diagnostics.push(Diagnostic::error(
+                    "SEM_UNKNOWN_COMMAND",
+                    format!("unknown Bro command '{}'", stage.command),
+                    token.range,
+                    Some("Use a supported command such as find, list, create, copy, move, delete, or write."),
+                ));
+                continue;
+            }
+            if let Some(expression) = &stage.expression {
+                validate_where_semantics(expression, &mut document.diagnostics);
+            }
+        }
+        document.diagnostics.sort_by_key(|diagnostic| {
+            (diagnostic.range.start, diagnostic.range.end, diagnostic.code.clone())
+        });
+        document
+    }
 
     /// Return deterministic, context-sensitive completions at a byte offset.
     pub fn complete(&self, source: &str, offset: usize) -> Vec<CompletionItem> {
@@ -808,6 +908,56 @@ impl LanguageService {
             _ => return None,
         };
         Some(HoverInfo { range: token.range, contents: contents.to_owned() })
+    }
+}
+
+#[cfg(test)]
+mod semantic_analysis_tests {
+    use super::*;
+
+    #[test]
+    fn analyze_reports_unknown_commands_with_source_ranges() {
+        let source = "flind file src/";
+        let document = LanguageService.analyze(source);
+        let diagnostic = document.diagnostics.iter()
+            .find(|diagnostic| diagnostic.code == "SEM_UNKNOWN_COMMAND")
+            .unwrap();
+        assert_eq!(&source[diagnostic.range.start..diagnostic.range.end], "flind");
+        assert!(diagnostic.help.as_deref().unwrap().contains("find"));
+    }
+
+    #[test]
+    fn analyze_validates_where_fields_operators_and_numeric_values() {
+        let service = LanguageService;
+        for (source, code) in [
+            ("find file . where colour = blue", "SEM_UNKNOWN_WHERE_FIELD"),
+            ("find file . where size contains large", "SEM_INVALID_WHERE_OPERATOR"),
+            ("find file . where size > huge", "SEM_INVALID_SIZE_VALUE"),
+            ("find file . where modified > tomorrow", "SEM_INVALID_AGE_VALUE"),
+        ] {
+            let document = service.analyze(source);
+            assert!(document.diagnostics.iter().any(|diagnostic| diagnostic.code == code),
+                "expected {code} for {source}: {:?}", document.diagnostics);
+        }
+    }
+
+    #[test]
+    fn analyze_accepts_provider_attributes_and_valid_numeric_units() {
+        let document = LanguageService.analyze(
+            "find job . where attribute.status = running and size >= 2MiB and modified > 7d",
+        );
+        assert!(document.diagnostics.is_empty(), "{:?}", document.diagnostics);
+    }
+
+    #[test]
+    fn analyze_keeps_incomplete_editor_input_recoverable() {
+        let document = LanguageService.analyze("find file . where size >");
+        assert!(document.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "PARSE_WHERE_EXPECTED_VALUE"
+        }));
+        assert!(!document.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code.starts_with("SEM_")
+        }));
     }
 }
 
