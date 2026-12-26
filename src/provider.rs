@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+pub mod memory;
+
 /// Version of the serialized execution-plan contract.
 pub const EXECUTION_PLAN_VERSION: u32 = 1;
 
