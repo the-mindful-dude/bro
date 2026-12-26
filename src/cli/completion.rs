@@ -74,6 +74,10 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         _ => {}
     }
     if args.is_empty() {
+        if matches!(command, "--cwd" | "--config" | "--to" | "-t" | "--exclude" | "-e") {
+            out.extend(paths(current));
+            return out;
+        }
         if command == "completions" {
             out.extend(["bash".into(), "zsh".into(), "fish".into(), "powershell".into()]);
         }
@@ -88,7 +92,7 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         match expr.last().map(String::as_str) {
             None|Some("and")|Some("or")|Some("(") => { out.extend(FIELDS.iter().map(|v| (*v).into())); out.push("(".into()); out.extend(STAGES.iter().map(|v| (*v).into())); }
             Some("copy" | "move") => out.push("to".into()),
-            Some("create") => out.extend(["file".into(), "dir".into()]),
+            Some("create" | "delete") => out.extend(["file".into(), "dir".into()]),
             Some("write") => out.push("file".into()),
             Some("sort") => out.extend(["name".into(), "path".into()]),
             Some("take" | "skip") => out.extend(["1".into(), "5".into(), "10".into(), "20".into()]),
