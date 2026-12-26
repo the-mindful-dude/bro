@@ -3,10 +3,10 @@ name = "bro"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
-description = "A plain-language filesystem management CLI."
+description = "A plain-language, resource-oriented command-line interface."
 readme = "README.md"
 repository = "https://github.com/the-mindful-dude/bro"
-keywords = ["cli", "filesystem", "file-management"]
+keywords = ["cli", "resource-management", "automation"]
 categories = ["command-line-utilities"]
 
 [dependencies]
