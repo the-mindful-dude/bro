@@ -244,6 +244,7 @@ impl ResourceProvider for MemoryProvider {
                 Ok(self.snapshot()?)
             }
             OperationKind::Read => self.read(operation),
+            OperationKind::Search => bail!("memory provider does not support search operations"),
             OperationKind::Create => self.create(operation),
             OperationKind::Copy => self.copy(operation),
             OperationKind::Move => self.move_resource(operation),
