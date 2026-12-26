@@ -2,7 +2,8 @@ use crate::{
     app::context::AppContext,
     filesystem::delete::{original_path, restore_quarantined},
     output::{
-        contract::{CommandOutput, ResourceRef, ResourceType},
+        contract::CommandOutput,
+        filesystem::{ResourceRef, ResourceType},
         report::CommandReport,
     },
     utils::diagnostics::format_error,
