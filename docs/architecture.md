@@ -35,7 +35,7 @@ Editor and embedded clients should pass source text directly to `bro::language`;
 - `lex(source)` returns tokens with half-open UTF-8 byte ranges and lexical diagnostics.
 - `parse(source)` returns pipeline stages with source ranges and recoverable parse diagnostics.
 - `LanguageService::analyze(source)` returns the parsed document plus semantic diagnostics for unknown commands, invalid `where` fields/operators, and malformed size/age values. `parse(source)` remains the syntax-only entry point.
-- `LanguageService::complete(source, byte_offset)` returns contextual completion candidates and replacement ranges.
+- `LanguageService::complete(source, byte_offset)` returns built-in contextual completion candidates and replacement ranges; `complete_with_context` augments them with provider-supplied resource kinds, attribute names, and attribute values.
 - `LanguageService::hover(source, byte_offset)` returns documentation for a recognized token.
 
 All offsets and ranges use UTF-8 byte positions. `line_column` and `offset_at_line_column` provide clamped, UTF-8-boundary-safe conversion. Consumers must not interpret these positions as UTF-16 code units; convert offsets at the UI bridge boundary when an editor uses a different indexing convention.
@@ -77,3 +77,6 @@ accepts optional `attributes` and `location`.
 ## Semantic diagnostics and editor positions
 
 `LanguageService::analyze` layers semantic checks over the recoverable source parser. It reports unknown command names, unknown `where` fields, field/operator category mismatches, and invalid size or age literals using stable diagnostic codes, primary byte ranges, and actionable help. It intentionally leaves incomplete expressions to parser diagnostics rather than reporting cascading semantic errors. `parse` remains available when a caller needs syntax-only parsing. Source position conversion helpers clamp out-of-range coordinates and never return offsets inside UTF-8 code points.
+
+
+`CompletionContext` is an optional, provider-neutral input to editor completion. A provider or host application can supply known resource kinds, attribute names, and values for selected attributes. These are suggestions only: they do not register provider schemas, validate execution requests, or change the language grammar. The default completion method remains useful without any provider connection.
