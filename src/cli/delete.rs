@@ -134,7 +134,7 @@ impl DeleteManager {
                 }
             }
         }
-        report.output = Some(CommandOutput::filesystem(std::iter::empty()));
+        report.output = Some(crate::output::filesystem::output(std::iter::empty()));
         report.data = Some(serde_json::to_value(DeleteData { total: items.len(), succeeded, failed, items })?);
         Ok(report)
     }
