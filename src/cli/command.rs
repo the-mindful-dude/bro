@@ -180,6 +180,21 @@ impl WherePredicate {
 enum WhereExpr { Predicate(WherePredicate), And(Box<WhereExpr>,Box<WhereExpr>), Or(Box<WhereExpr>,Box<WhereExpr>) }
 impl WhereExpr {
  fn matches(&self,r:&ResourceRef)->bool{match self{Self::Predicate(p)=>p.matches(r),Self::And(a,b)=>a.matches(r)&&b.matches(r),Self::Or(a,b)=>a.matches(r)||b.matches(r)}}
+ fn known_types(&self)->Option<Vec<ResourceType>> {
+  match self {
+   Self::Predicate(WherePredicate::Type(kind))=>Some(vec![*kind]),
+   Self::Predicate(_)=>None,
+   Self::And(left,right)=>match(left.known_types(),right.known_types()){
+    (Some(a),Some(b))=>Some(a.into_iter().filter(|kind|b.contains(kind)).collect()),
+    (Some(a),None)|(None,Some(a))=>Some(a),
+    (None,None)=>None,
+   },
+   Self::Or(left,right)=>match(left.known_types(),right.known_types()){
+    (Some(a),Some(b))=>{let mut values=a;for kind in b{if !values.contains(&kind){values.push(kind)}}Some(values)},
+    _=>None,
+   },
+  }
+ }
  fn parse(t:&[OsString])->anyhow::Result<Self>{
   if t.first().and_then(|x|x.to_str())!=Some("where"){bail!("expected where clause")}
   let(mut i,mut ors,mut ands)=(1usize,Vec::new(),None);
@@ -302,12 +317,13 @@ impl PipelineStage {
             Self::Delete(_) => Some(Vec::new()),
             Self::Create(kind, _) => Some(vec![*kind]),
             Self::Write(_) => Some(vec![ResourceType::File]),
-            Self::Where(WhereExpr::Predicate(WherePredicate::Type(kind))) => Some(match input {
-                Some(types) => types.into_iter().filter(|actual| actual == kind).collect(),
-                None => vec![*kind],
-            }),
-            Self::Where(_)
-            | Self::Take(_) | Self::Skip(_) | Self::Reverse | Self::Sort(_, _) => input,
+            Self::Where(expression) => match (input, expression.known_types()) {
+                (Some(types), Some(selected)) => Some(types.into_iter().filter(|kind| selected.contains(kind)).collect()),
+                (Some(types), None) => Some(types),
+                (None, Some(selected)) => Some(selected),
+                (None, None) => None,
+            },
+            Self::Take(_) | Self::Skip(_) | Self::Reverse | Self::Sort(_, _) => input,
         }
     }
 }
@@ -671,6 +687,17 @@ mod tests {
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::File, ResourceType::Directory])), Some(vec![ResourceType::File]));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
         assert_eq!(stage.known_output_types(None), Some(vec![ResourceType::File]));
+    }
+
+    #[test]
+    fn where_type_inference_respects_and_or_precedence() -> anyhow::Result<()> {
+        let and = WhereExpr::parse(&["where", "type", "=", "file", "and", "extension", "=", "rs"].map(OsString::from))?;
+        assert_eq!(and.known_types(), Some(vec![ResourceType::File]));
+        let or = WhereExpr::parse(&["where", "type", "=", "file", "or", "type", "=", "dir"].map(OsString::from))?;
+        assert_eq!(or.known_types(), Some(vec![ResourceType::File, ResourceType::Directory]));
+        let mixed = WhereExpr::parse(&["where", "type", "=", "file", "or", "extension", "=", "rs"].map(OsString::from))?;
+        assert_eq!(mixed.known_types(), None);
+        Ok(())
     }
 
     #[test]
