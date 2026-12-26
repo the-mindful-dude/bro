@@ -50,6 +50,12 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("cross-device") || lower.contains("cross filesystem") || lower.contains("cross-filesystem") || lower.contains("exdev") => Some(
             "The source and destination are on different filesystems. Use 'bro copy SOURCE DESTINATION' first, verify the copy, then remove the original with 'bro delete SOURCE'. For a non-empty directory, add --recursive. This keeps the original intact if copying fails."
         ),
+        _ if lower.contains("could not restore the previous destination") => Some(
+            "The move and automatic rollback both failed. Do not delete the hidden .bro-backup-* path named in the error; inspect it and the destination, then restore the backup manually when safe."
+        ),
+        _ if lower.contains("move succeeded") && lower.contains("backup") => Some(
+            "The new destination is already in place. Verify it, then inspect the hidden .bro-backup-* path named in the error and remove that backup when its contents are no longer needed."
+        ),
         _ if lower.contains("destination already exists") => Some(
             "Choose another destination, or add --force to replace the existing compatible resource. Use 'bro --dry-run ...' first if you want to review the planned changes."
         ),
