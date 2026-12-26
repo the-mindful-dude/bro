@@ -46,6 +46,7 @@ impl Application {
     /// Execute a top-level filesystem mutation through the same provider
     /// registry used by pipeline stages and embedded library consumers.
     fn execute_provider(&self, request: OperationRequest) -> anyhow::Result<CommandReport> {
+        let uses_default_engine = self.engine.is_none();
         let engine: Arc<dyn ExecutionEngine> = if let Some(engine) = &self.engine {
             engine.clone()
         } else {
@@ -66,13 +67,13 @@ impl Application {
         anyhow::ensure!(results.len() == 1,
             "execution engine '{}' returned {} results for a one-step plan",
             engine.id(), results.len());
-        if results[0].metadata.is_some() {
-            FilesystemProvider::report_from_execution(&results[0])
-        } else {
-            let mut report = CommandReport::empty();
-            report.output = Some(crate::output::contract::CommandOutput::new(results[0].output.clone()));
-            Ok(report)
+        if uses_default_engine && results[0].metadata.is_some() {
+            return FilesystemProvider::report_from_execution(&results[0]);
         }
+        let mut report = CommandReport::empty();
+        report.output = Some(crate::output::contract::CommandOutput::new(results[0].output.clone()));
+        report.data = results[0].metadata.clone();
+        Ok(report)
     }
 }
 
