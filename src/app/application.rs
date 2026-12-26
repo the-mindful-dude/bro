@@ -151,6 +151,53 @@ mod tests {
     }
 
     #[test]
+    fn top_level_find_executes_through_provider_search_and_preserves_match_data() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("src/nested"))?;
+        std::fs::create_dir_all(root.join("ignored"))?;
+        std::fs::write(root.join("src/main.rs"), "needle in source")?;
+        std::fs::write(root.join("src/nested/other.rs"), "ordinary text")?;
+        std::fs::write(root.join("ignored/secret.txt"), "needle hidden")?;
+
+        let mut app_context = context(root.to_path_buf(), false, false);
+        app_context.excludes = vec!["ignored/**".into()];
+        let app = Application::new(app_context);
+        let args = Cli::try_parse_from(["bro", "find", "file", "needle", ".", "--auto"])?;
+        let Commands::Find(args) = args.command else { unreachable!() };
+        let report = app.execute(Commands::Find(args))?;
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        assert_eq!(report.data.as_ref().unwrap()["matches"][0]["matched_by"], "content");
+        assert!(report.data.as_ref().unwrap()["matches"][0]["path"]
+            .as_str().unwrap().ends_with("src/main.rs"));
+        assert_eq!(report.output.as_ref().unwrap().items.len(), 1);
+        assert_eq!(report.output.as_ref().unwrap().items[0].provider.as_deref(), Some("filesystem"));
+        Ok(())
+    }
+
+    #[test]
+    fn top_level_directory_find_uses_search_kind_filter() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("packages/core"))?;
+        std::fs::create_dir_all(root.join("packages/ui"))?;
+        std::fs::write(root.join("packages/README.md"), "packages")?;
+        let app = Application::new(context(root.to_path_buf(), false, false));
+        let args = Cli::try_parse_from(["bro", "find", "dir", "pack", ".", "--auto"])?;
+        let Commands::Find(args) = args.command else { unreachable!() };
+        let report = app.execute(Commands::Find(args))?;
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        assert_eq!(report.data.as_ref().unwrap()["matches"][0]["matched_by"], "name");
+        assert!(report.data.as_ref().unwrap()["matches"][0]["path"]
+            .as_str().unwrap().ends_with("packages"));
+        Ok(())
+    }
+
+    #[test]
     fn top_level_copy_move_and_write_execute_through_the_provider_registry() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let root = temp.path();
