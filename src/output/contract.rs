@@ -158,7 +158,7 @@ impl CommandOutput {
             let path = item.attributes.get("filesystem_path")?.as_str()?;
             let resource_type = ResourceType::parse(item.kind.as_str())?;
             let path = PathBuf::from(path);
-            path.is_absolute().then_some(ResourceRef::new(path, resource_type))
+            Some(ResourceRef::new(path, resource_type))
         }).collect();
         Self {
             schema_version: COMMAND_OUTPUT_SCHEMA_VERSION,
