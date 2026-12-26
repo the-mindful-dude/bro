@@ -27,12 +27,6 @@ impl ResourceType {
         }
     }
 
-    pub fn cli_name(self) -> &'static str {
-        match self {
-            Self::File => "file",
-            Self::Directory => "dir",
-        }
-    }
 }
 
 /// A filesystem resource produced by a command.
