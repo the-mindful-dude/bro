@@ -109,9 +109,6 @@ impl WherePredicate {
   CoreWherePredicate { field, operator, value, range: CoreTextRange::default() }
  }
 
- pub(crate) fn matches(&self, resource: &ResourceDescriptor) -> bool {
-  CoreWhereExpression::Predicate(self.to_core()).matches(resource)
- }
 }
 
 #[derive(Debug)]
