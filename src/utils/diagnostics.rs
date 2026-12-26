@@ -47,7 +47,7 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("already exists") => Some(
             "Choose a different destination, or use --force only when replacing the existing compatible resource is intended."
         ),
-        _ if lower.contains("cross-device") || lower.contains("cross filesystem") || lower.contains("cross-filesystem") || lower.contains("exdev") => Some(
+        _ if (lower.contains("cross-device") || lower.contains("cross filesystem") || lower.contains("cross-filesystem") || lower.contains("exdev")) && !lower.contains("could not restore") => Some(
             "The source and destination are on different filesystems. Use 'bro copy SOURCE DESTINATION' first, verify the copy, then remove the original with 'bro delete SOURCE'. For a non-empty directory, add --recursive. This keeps the original intact if copying fails."
         ),
         _ if lower.contains("could not install staged copy") && lower.contains("could not restore") => Some(
