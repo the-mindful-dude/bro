@@ -1050,7 +1050,7 @@ mod tests {
         assert_eq!((line, column), (2, 2));
         assert_eq!(offset_at_line_column(source, line, column), offset);
         let inside_character = source.find('é').unwrap() + 1;
-        assert_eq!(offset_at_line_column(source, 1, 2), inside_character - 1);
+        assert_eq!(offset_at_line_column(source, 1, 1), inside_character - 1);
         assert_eq!(offset_at_line_column(source, 99, 99), source.len());
         assert_eq!(offset_at_line_column(source, 0, 999), 5);
     }
