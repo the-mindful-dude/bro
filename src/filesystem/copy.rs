@@ -388,7 +388,7 @@ mod tests {
         let source = temp.path().join("source");
         let destination = temp.path().join("destination");
         fs::create_dir_all(source.join("nested"))?;
-        fs::create_dir_all(&destination)?;
+        fs::create_dir_all(destination.join("nested"))?;
         fs::write(source.join("nested/new.txt"), "new")?;
         fs::write(destination.join("nested/new.txt"), "old")?;
         fs::write(destination.join("untouched.txt"), "keep")?;
