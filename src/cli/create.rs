@@ -1,7 +1,7 @@
 use crate::app::context::AppContext;
 use crate::utils::diagnostics::format_error;
 use crate::filesystem::create::{create_new_dir, create_new_file};
-use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType as OutputResourceType}, report::CommandReport};
+use crate::output::{contract::CommandOutput, filesystem::{ResourceRef, ResourceType as OutputResourceType}, report::CommandReport};
 
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
