@@ -81,7 +81,7 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         if command == "completions" {
             out.extend(["bash".into(), "zsh".into(), "fish".into(), "powershell".into()]);
         }
-        out.extend(match command { "create"|"copy"|"move"|"delete"|"restore"|"find"|"list" => vec!["file".into(), "dir".into()], "config"|"env" => vec!["set".into(), "get".into(), "list".into(), "unset".into()], _ => Vec::new() });
+        out.extend(match command { "create"|"copy"|"move"|"delete"|"find"|"list" => vec!["file".into(), "dir".into()], "config"|"env" => vec!["set".into(), "get".into(), "list".into(), "unset".into()], _ => Vec::new() });
         if matches!(command, "create" | "copy" | "move" | "delete" | "restore" | "find" | "list" | "write") {
             out.extend(paths(current));
         }
