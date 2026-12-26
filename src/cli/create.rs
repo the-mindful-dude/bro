@@ -357,8 +357,8 @@ mod tests {
         assert_eq!(data["total"], 2);
         assert_eq!(data["succeeded"], 1);
         assert_eq!(data["failed"], 1);
-        assert_eq!(report.output.as_ref().unwrap().resources.len(), 1);
-        assert_eq!(report.output.as_ref().unwrap().resources[0].resource_type, OutputResourceType::File);
+        assert_eq!(report.output.as_ref().unwrap().items.len(), 1);
+        assert_eq!(report.output.as_ref().unwrap().items[0].kind.as_str(), "file");
         Ok(())
     }
 
