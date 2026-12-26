@@ -18,10 +18,8 @@ use crate::{
         filesystem::{ResourceRef, ResourceType},
         report::CommandReport,
     },
-    provider::{
-        OperationKind, PlannedOperation, ProviderCapabilities, ResourceProvider,
-    },
 };
+use bro::provider::{OperationKind, PlannedOperation, ProviderCapabilities, ResourceProvider};
 use anyhow::{Context, bail};
 use bro::resource::ResourceDescriptor;
 use serde_json::{Value, json};
