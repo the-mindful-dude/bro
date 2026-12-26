@@ -704,7 +704,7 @@ mod tests {
             "module"
         );
         assert_eq!(report.data.as_ref().expect("copy data")[ "resource_type" ], "mixed");
-        assert_eq!(report.output.as_ref().unwrap().resources.len(), 2);
+        assert_eq!(report.output.as_ref().unwrap().items.len(), 2);
         Ok(())
     }
 
