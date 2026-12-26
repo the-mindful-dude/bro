@@ -42,6 +42,10 @@ impl MoveManager {
         }
     }
 
+    pub(crate) fn execute_pipeline(&self, ctx: &AppContext, sources: Vec<PathBuf>, destination: PathBuf) -> anyhow::Result<CommandReport> {
+        self.move_many(ctx, sources, destination, None)
+    }
+
     fn move_many(&self, ctx: &AppContext, sources: Vec<PathBuf>, destination: PathBuf, expected: Option<Kind>) -> anyhow::Result<CommandReport> {
         if sources.is_empty() { bail!("provide at least one source path"); }
         let destination = ctx.resolve_path(destination);

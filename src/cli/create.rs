@@ -85,6 +85,19 @@ impl CreateManager {
         }
     }
 
+    pub(crate) fn execute_pipeline(
+        &self,
+        context: &AppContext,
+        paths: Vec<PathBuf>,
+        resource_type: OutputResourceType,
+    ) -> anyhow::Result<CommandReport> {
+        let resource_type = match resource_type {
+            OutputResourceType::File => ResourceType::File,
+            OutputResourceType::Directory => ResourceType::Directory,
+        };
+        self.create_many(context, paths, Some(resource_type))
+    }
+
     fn create_many(
         &self,
         context: &AppContext,

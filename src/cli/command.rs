@@ -1,10 +1,10 @@
-use super::copy::CopyArgs;
-use super::create::CreateArgs;
-use super::delete::DeleteArgs;
+use super::copy::{CopyArgs, CopyManager};
+use super::create::{CreateArgs, CreateManager};
+use super::delete::{DeleteArgs, DeleteManager};
 use super::find::FindArgs;
 use super::list::ListArgs;
-use super::r#move::MoveArgs;
-use super::write::WriteArgs;
+use super::r#move::{MoveArgs, MoveManager};
+use super::write::{WriteArgs, WriteManager};
 use crate::app::{application::Application, context::AppContext};
 use crate::output::{contract::{ResourceRef, ResourceType}, report::{CommandReport, MessageLevel}, response::CommandResponse};
 use crate::utils::{time::unix_timestamp_ms, ui::Ui};
@@ -211,8 +211,7 @@ fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineS
             continue;
         }
         validate_stage_input(&stage, &resources)?;
-        let command = command_for_stage(&stage, &resources)?;
-        let report = Application::new(context.clone_for_pipeline()).execute(command)?;
+        let report = execute_pipeline_stage(context, &stage, &resources)?;
         let stage_name = stage.name().to_string();
         resources = resources_from_report(&report, &stage_name)?;
         final_output = report.output.clone();
@@ -258,40 +257,38 @@ fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceRef]) -> any
     Ok(())
 }
 
-fn command_for_stage(stage: &PipelineStage, resources: &[ResourceRef]) -> anyhow::Result<Commands> {
-    let mut args = vec![OsString::from("bro")];
+fn execute_pipeline_stage(
+    context: &AppContext,
+    stage: &PipelineStage,
+    resources: &[ResourceRef],
+) -> anyhow::Result<CommandReport> {
     match stage {
-        PipelineStage::CopyTo(destination) => {
-            args.push("copy".into());
-            for resource in resources { args.push(resource.path.as_os_str().to_os_string()); }
-            args.push("--to".into());
-            args.push(destination.as_os_str().to_os_string());
-        }
-        PipelineStage::MoveTo(destination) => {
-            args.push("move".into());
-            for resource in resources { args.push(resource.path.as_os_str().to_os_string()); }
-            args.push("--to".into());
-            args.push(destination.as_os_str().to_os_string());
-        }
-        PipelineStage::Delete(kind) => {
-            args.push("delete".into());
-            if let Some(kind) = kind { args.push(kind.cli_name().into()); }
-            for resource in resources { args.push(resource.path.as_os_str().to_os_string()); }
-        }
-        PipelineStage::Create(kind, name) => {
-            args.push("create".into());
-            args.push(kind.cli_name().into());
-            for resource in resources { args.push(resource.path.join(name).into_os_string()); }
-        }
-        PipelineStage::Write(content) => {
-            args.push("write".into());
-            for resource in resources { args.push(resource.path.as_os_str().to_os_string()); }
-            args.push("--content".into());
-            args.push(content.into());
-        }
+        PipelineStage::CopyTo(destination) => CopyManager.execute_pipeline(
+            context,
+            resources.iter().map(|resource| resource.path.clone()).collect(),
+            destination.clone(),
+        ),
+        PipelineStage::MoveTo(destination) => MoveManager.execute_pipeline(
+            context,
+            resources.iter().map(|resource| resource.path.clone()).collect(),
+            destination.clone(),
+        ),
+        PipelineStage::Delete(kind) => DeleteManager.execute_pipeline(
+            context,
+            resources.iter().map(|resource| resource.path.clone()).collect(),
+            *kind,
+        ),
+        PipelineStage::Create(kind, name) => CreateManager.execute_pipeline(
+            context,
+            resources.iter().map(|resource| resource.path.join(name)).collect(),
+            *kind,
+        ),
+        PipelineStage::Write(content) => WriteManager.execute_pipeline(
+            context,
+            resources.iter().map(|resource| resource.path.clone()).collect(),
+            content.clone(),
+        ),
     }
-    let parsed = Cli::try_parse_from(args).context("could not construct a valid command from pipeline input")?;
-    Ok(parsed.command)
 }
 
 fn resources_from_report(report: &CommandReport, command: &str) -> anyhow::Result<Vec<ResourceRef>> {
@@ -428,12 +425,11 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_directory_stages_use_cli_dir_keyword() -> anyhow::Result<()> {
-        let input = vec![ResourceRef::new("parent", ResourceType::Directory)];
-        let create = command_for_stage(&PipelineStage::Create(ResourceType::Directory, PathBuf::from("child")), &input)?;
-        assert!(matches!(create, Commands::Create(_)));
-        let delete = command_for_stage(&PipelineStage::Delete(Some(ResourceType::Directory)), &input)?;
-        assert!(matches!(delete, Commands::Delete(_)));
+    fn pipeline_stage_parser_accepts_resource_type_aliases() -> anyhow::Result<()> {
+        let create = PipelineStage::parse(&["create", "dir", "child"].map(OsString::from))?;
+        assert!(matches!(create, PipelineStage::Create(ResourceType::Directory, _)));
+        let delete = PipelineStage::parse(&["delete", "directory"].map(OsString::from))?;
+        assert!(matches!(delete, PipelineStage::Delete(Some(ResourceType::Directory))));
         Ok(())
     }
 

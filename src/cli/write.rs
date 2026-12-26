@@ -38,6 +38,15 @@ struct WriteData {
 pub(crate) struct WriteManager;
 
 impl WriteManager {
+    pub(crate) fn execute_pipeline(
+        &self,
+        context: &AppContext,
+        paths: Vec<PathBuf>,
+        content: String,
+    ) -> anyhow::Result<CommandReport> {
+        self.execute(context, WriteArgs { paths, content })
+    }
+
     pub(crate) fn execute(&self, context: &AppContext, args: WriteArgs) -> anyhow::Result<CommandReport> {
         if args.paths.is_empty() { bail!("provide at least one file path to write"); }
         let mut report = CommandReport::empty();

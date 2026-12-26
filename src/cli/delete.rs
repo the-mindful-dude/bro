@@ -1,6 +1,6 @@
 use crate::app::context::AppContext;
 use crate::filesystem::delete::{delete_dir, delete_file};
-use crate::output::{contract::CommandOutput, report::CommandReport};
+use crate::output::{contract::{CommandOutput, ResourceType as OutputResourceType}, report::CommandReport};
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -36,6 +36,28 @@ impl DeleteManager {
             Some(DeleteCommands::Dir { paths }) => (paths, Some(DeleteResourceType::Directory)),
             None => (args.paths, None),
         };
+        self.delete_many(context, paths, expected)
+    }
+
+    pub(crate) fn execute_pipeline(
+        &self,
+        context: &AppContext,
+        paths: Vec<PathBuf>,
+        expected: Option<OutputResourceType>,
+    ) -> anyhow::Result<CommandReport> {
+        let expected = expected.map(|kind| match kind {
+            OutputResourceType::File => DeleteResourceType::File,
+            OutputResourceType::Directory => DeleteResourceType::Directory,
+        });
+        self.delete_many(context, paths, expected)
+    }
+
+    fn delete_many(
+        &self,
+        context: &AppContext,
+        paths: Vec<PathBuf>,
+        expected: Option<DeleteResourceType>,
+    ) -> anyhow::Result<CommandReport> {
         if paths.is_empty() { bail!("provide at least one path to delete"); }
         let mut report = CommandReport::empty();
         let mut items = Vec::with_capacity(paths.len());

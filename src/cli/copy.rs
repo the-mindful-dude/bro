@@ -124,6 +124,15 @@ impl CopyManager {
         }
     }
 
+    pub(crate) fn execute_pipeline(
+        &self,
+        context: &AppContext,
+        sources: Vec<PathBuf>,
+        destination: PathBuf,
+    ) -> anyhow::Result<CommandReport> {
+        self.copy_many(context, sources, destination, None)
+    }
+
     fn copy_many(
         &self,
         context: &AppContext,
