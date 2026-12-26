@@ -210,6 +210,12 @@ mod tests {
     }
 
     #[test]
+    fn restore_errors_explain_marker_and_no_overwrite_rules() {
+        assert!(format_message("restore source is not a bro recovery path").contains("exact recovery_path"));
+        assert!(format_message("restore destination already exists").contains("never overwrites"));
+    }
+
+    #[test]
     fn already_actionable_messages_are_not_decorated_twice() {
         let message = "failure
 help: already fixed";
