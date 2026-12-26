@@ -425,6 +425,17 @@ impl LanguageService {
             candidates.extend(COMMANDS.iter()
                 .filter(|(label, _)| PIPELINE_COMMANDS.contains(label))
                 .map(|(label, detail)| (*label, *detail, CompletionKind::Command)));
+        } else if stage_command != "where"
+            && !previous.iter().any(|token| is_word(token, "where"))
+            && stage_tokens.len() >= 2
+        {
+            candidates.push(("where", "Add a provider-neutral resource filter.", CompletionKind::Keyword));
+            candidates.extend([
+                ("--force", "Replace a compatible existing destination.", CompletionKind::Flag),
+                ("--recursive", "Include directory contents recursively.", CompletionKind::Flag),
+                ("--dry-run", "Show the planned operation without applying mutations.", CompletionKind::Flag),
+                ("--json", "Emit machine-readable JSON.", CompletionKind::Flag),
+            ]);
         } else if stage_command == "create" && stage_tokens.len() == 1 {
             candidates.extend([
                 ("file", "Create a file.", CompletionKind::Value),
