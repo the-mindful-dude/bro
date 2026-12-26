@@ -28,7 +28,7 @@ bro list . -r where type = file and extension = rs
 - Typed forms list only files or only directories.
 - Without recursion, only direct children are traversed.
 - `--verbose` shows direct-child counts and human-readable sizes.
-- Supports `-e/--exclude` and `--exclude-defaults`.
+- Supports `-e/--exclude` glob patterns and `--exclude-defaults`.
 - Publishes typed resources for filtering and pipelines.
 
 ## Where it does not apply
