@@ -20,7 +20,8 @@ pub(crate) fn handle_internal(args: &[OsString]) -> bool {
 }
 
 pub(crate) fn complete(line: &str, cursor: usize) -> Vec<String> {
-    let cursor = cursor.min(line.len());
+    let mut cursor = cursor.min(line.len());
+    while !line.is_char_boundary(cursor) { cursor -= 1; }
     let (mut words, current, trailing) = tokenize(&line[..cursor]);
     if words.first().is_some_and(|word| word == "bro") { words.remove(0); }
     let mut candidates = candidates(&words, &current, trailing);
@@ -120,10 +121,33 @@ fn distance(a: &str, b: &str) -> usize {
 fn script(shell: &str) -> Option<&'static str> {
     match shell { "bash" => Some(BASH), "zsh" => Some(ZSH), "fish" => Some(FISH), "powershell"|"pwsh" => Some(POWERSHELL), _ => None }
 }
-const BASH: &str = "_bro_complete() {\n  local item; COMPREPLY=();\n  while IFS= read -r item; do [[ -n \\\"$item\\\" ]] && COMPREPLY+=(\\\"$item\\\"); done < <(bro __complete \\\"$COMP_LINE\\\" \\\"$COMP_POINT\\\");\n}\ncomplete -o filenames -F _bro_complete bro\n";
-const ZSH: &str = "_bro_complete() { local -a items; items=(\\\"${(@f)$(bro __complete \\\"$BUFFER\\\" \\\"$CURSOR\\\")}\\\"); _describe 'bro suggestions' items; }\ncompdef _bro_complete bro\n";
-const FISH: &str = "function __bro_complete\n  set -l line (commandline -cp)\n  bro __complete \\\"$line\\\" (string length -- \\\"$line\\\")\nend\ncomplete -c bro -f -a '(__bro_complete)'\n";
-const POWERSHELL: &str = "Register-ArgumentCompleter -Native -CommandName bro -ScriptBlock { param($wordToComplete,$commandAst,$cursorPosition); $line=$commandAst.ToString(); bro __complete $line $cursorPosition | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_,$_,'ParameterValue',$_) } }\n";
+const BASH: &str = r#"_bro_complete() {
+  local item; COMPREPLY=()
+  while IFS= read -r item; do [[ -n "$item" ]] && COMPREPLY+=("$item"); done < <(bro __complete "$COMP_LINE" "$COMP_POINT")
+}
+complete -o filenames -F _bro_complete bro
+"#;
+const ZSH: &str = r#"_bro_complete() {
+  local -a items
+  items=("${(@f)$(bro __complete "$BUFFER" "$CURSOR")}")
+  _describe 'bro suggestions' items
+}
+compdef _bro_complete bro
+"#;
+const FISH: &str = r#"function __bro_complete
+  set -l line (commandline -cp)
+  bro __complete "$line" (string length -- "$line")
+end
+complete -c bro -f -a '(__bro_complete)'
+"#;
+const POWERSHELL: &str = r#"Register-ArgumentCompleter -Native -CommandName bro -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $line = $commandAst.ToString()
+    bro __complete $line $cursorPosition | ForEach-Object {
+        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+    }
+}
+"#;
 
 #[cfg(test)]
 mod tests {
