@@ -1,5 +1,6 @@
 use crate::cli::{command::Commands, find::FindManager, list::ListManager, restore::RestoreManager, recover::RecoverManager};
 use crate::output::report::CommandReport;
+use crate::utils::diagnostics::format_message;
 use crate::cli::filesystem_provider::FilesystemProvider;
 use bro::provider::{ExecutionPlan, OperationRequest, ProviderRegistry, plan_operation};
 use std::sync::Arc;
@@ -35,11 +36,19 @@ impl Application {
         let filesystem = Arc::new(FilesystemProvider::new(clone_context(&self.context)));
         let mut providers = ProviderRegistry::new();
         providers.register(filesystem.clone())?;
-        let planned = plan_operation(filesystem.as_ref(), request)?;
+        let planned = match plan_operation(filesystem.as_ref(), request) {
+            Ok(planned) => planned,
+            Err(error) => return Ok(CommandReport::failure(format_message(&error))),
+        };
         let mut plan = ExecutionPlan::new();
         plan.push(planned);
-        providers.preview(&plan)?;
-        let results = providers.execute(&plan)?;
+        if let Err(error) = providers.preview(&plan) {
+            return Ok(CommandReport::failure(format_message(&error)));
+        }
+        let results = match providers.execute(&plan) {
+            Ok(results) => results,
+            Err(error) => return Ok(CommandReport::failure(format_message(&error))),
+        };
         anyhow::ensure!(results.len() == 1, "filesystem provider returned an unexpected number of execution results");
         FilesystemProvider::report_from_execution(&results[0])
     }
@@ -140,11 +149,11 @@ mod tests {
         assert!(!root.join("copies/source.txt").exists());
         assert_eq!(std::fs::read_to_string(root.join("moved.txt"))?, "provider source");
 
-        let write_args = Cli::try_parse_from(["bro", "write", "moved.txt", "--content", "updated"])?;
+        let write_args = Cli::try_parse_from(["bro", "write", "written.txt", "--content", "updated"])?;
         let Commands::Write(write_args) = write_args.command else { unreachable!() };
         let written = app.execute(Commands::Write(write_args))?;
         assert_eq!(written.exit_code, 0);
-        assert_eq!(std::fs::read_to_string(root.join("moved.txt"))?, "updated");
+        assert_eq!(std::fs::read_to_string(root.join("written.txt"))?, "updated");
         Ok(())
     }
 
