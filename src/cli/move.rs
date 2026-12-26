@@ -60,7 +60,8 @@ impl MoveManager {
             }
         }
         // Validate every source and destination before moving the first resource.
-        preflight_move_batch(ctx, &sources, &destination, multiple, expected)\n            .map_err(|error| anyhow::anyhow!(format_error(&error)))?;
+        preflight_move_batch(ctx, &sources, &destination, multiple, expected)
+            .map_err(|error| anyhow::anyhow!(format_error(&error)))?;
 
         let mut report = CommandReport::empty();
         let mut items = Vec::new();
@@ -266,8 +267,10 @@ mod tests {
     }
     #[test] fn rejects_move_directory_into_itself() -> anyhow::Result<()> {
         let t = tempdir()?; fs::create_dir(t.path().join("src"))?;
-        let r = MoveManager.execute(&ctx(t.path().to_path_buf()), MoveArgs { action: None, paths: vec!["src/".into(), "src/child/".into()], to: None })?;
-        assert_eq!(r.exit_code, 1); assert!(t.path().join("src").is_dir()); Ok(())
+        let error = MoveManager.execute(&ctx(t.path().to_path_buf()), MoveArgs { action: None, paths: vec!["src/".into(), "src/child/".into()], to: None })
+            .expect_err("moving a directory into itself must be rejected");
+        assert!(error.to_string().contains("descendants"));
+        assert!(t.path().join("src").is_dir()); Ok(())
     }
     #[test]
     fn refuses_to_move_a_file_onto_itself_even_with_force() -> anyhow::Result<()> {
