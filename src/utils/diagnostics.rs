@@ -50,6 +50,15 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("cross-device") || lower.contains("cross filesystem") || lower.contains("cross-filesystem") || lower.contains("exdev") => Some(
             "The source and destination are on different filesystems. Use 'bro copy SOURCE DESTINATION' first, verify the copy, then remove the original with 'bro delete SOURCE'. For a non-empty directory, add --recursive. This keeps the original intact if copying fails."
         ),
+        _ if lower.contains("could not install staged copy") && lower.contains("could not restore") => Some(
+            "The staged copy could not be installed and the previous destination could not be restored automatically. Do not delete the .bro-copy-backup-* path named in the error. Inspect both paths and restore the backup manually when safe."
+        ),
+        _ if lower.contains("copy succeeded") && lower.contains("backup") => Some(
+            "The new copy is already in place. Verify it, then inspect the hidden .bro-copy-backup-* path named in the error and remove that backup when its contents are no longer needed."
+        ),
+        _ if lower.contains("could not install staged copy") => Some(
+            "The staged copy was not installed. The original destination should remain in place; inspect the staging path if the error names one, resolve the filesystem issue, and retry the copy."
+        ),
         _ if lower.contains("could not restore the previous destination") => Some(
             "The move and automatic rollback both failed. Do not delete the hidden .bro-backup-* path named in the error; inspect it and the destination, then restore the backup manually when safe."
         ),
