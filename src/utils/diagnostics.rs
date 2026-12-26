@@ -162,6 +162,21 @@ mod tests {
     }
 
     #[test]
+    fn staged_copy_failures_explain_what_was_preserved_and_what_to_inspect() {
+        let staging = format_message("could not copy directory from source to destination");
+        assert!(staging.contains("existing destination was not committed over"));
+        assert!(staging.contains("free space"));
+
+        let rollback = format_message("could not install staged copy at destination; could not restore previous destination");
+        assert!(rollback.contains(".bro-copy-backup-*"));
+        assert!(rollback.contains("restore the backup manually"));
+
+        let cleanup = format_message("copy succeeded but backup could not be removed");
+        assert!(cleanup.contains("new copy is already in place"));
+        assert!(cleanup.contains(".bro-copy-backup-*"));
+    }
+
+    #[test]
     fn already_actionable_messages_are_not_decorated_twice() {
         let message = "failure
 help: already fixed";
