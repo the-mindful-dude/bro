@@ -55,3 +55,20 @@ The current provider interface is an initial stable contract. The filesystem com
 ## Desktop IDE direction
 
 A future Tauri application should call these library APIs through a narrow Rust command/IPC bridge. The TypeScript editor should render diagnostics, completion candidates, hover content, and source ranges returned by Rust. It should not duplicate Bro's parser or provider semantics. No desktop UI or Tauri dependency belongs in this core crate.
+
+
+## In-memory provider reference implementation
+
+`bro::provider::memory::MemoryProvider` is a concrete, process-local backend for
+examples, tests, and embedded applications. It implements discover, read,
+create, copy, move, delete, and write using provider-neutral descriptors.
+State is held in a synchronized ordered map and is lost when the provider is
+dropped or the process exits.
+
+Each individual batch operation validates its complete input set before
+committing changes. A failed multi-resource delete or write therefore does not
+partially apply. The provider is deliberately not presented as persistent
+storage and does not replace the filesystem adapter. Provider-specific
+parameters are documented by the implementation: create accepts a serialized
+`resource`, copy/move accept `new_id` and optional `new_location`, and write
+accepts optional `attributes` and `location`.
