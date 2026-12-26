@@ -52,10 +52,15 @@ Pipeline stages currently support:
 - `keep file` and `keep dir`: filter mixed results to one resource type.
 - `keep name OPERATOR VALUE`: filter by the final path component. Operators are `contains`, `equals`, `starts-with`, and `ends-with`.
 - `keep path OPERATOR VALUE`: filter by the resolved absolute path, using the same operators. Matching is case-sensitive; quote values containing spaces.
+- `take COUNT`: keep only the first COUNT resources in the current result order. Zero selects no resources.
+- `skip COUNT`: discard the first COUNT resources and pass the remainder onward. Counts must be non-negative integers.
+- `reverse`: reverse the current resource order. This affects later stages such as multi-source copy and move.
 - `copy to DESTINATION` and `move to DESTINATION`: consume file or directory paths.
 - `delete`, `delete file`, or `delete dir`: consume paths, optionally enforcing a resource type.
 - `create file NAME` or `create dir NAME`: create a child with that name inside each input directory. NAME must be a single path component.
 - `write file CONTENT`: write UTF-8 content to each input file. Existing files require `--force`.
+
+Selection stages preserve resource types and operate on the ordered typed result sequence. `take`, `skip`, and `reverse` do not inspect or mutate the filesystem; they only change which resources, and in what order, are passed to the next stage.
 
 A pipeline runs left to right. All stage syntax is validated before execution. Where the initial command and preceding stages expose statically known resource types, bro validates the complete type chain before the first command runs. Any remaining dynamic type compatibility is checked before the affected stage performs work. If a stage reports any failure, later stages are not run. Earlier successful items are not rolled back, so a failed multi-item stage can leave its successful changes in place. If a stage receives no resources, later stages are skipped without making changes. In `--dry-run` mode, planned resources are passed through the same typed contract, allowing later stages to be validated and previewed without creating intermediate files or directories. Global options may appear anywhere in the pipeline and apply to the entire pipeline. `and` is reserved as a stage separator; use an explicit path such as `./and` for a path with that name.
 
