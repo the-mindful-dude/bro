@@ -106,3 +106,22 @@ The current read implementation buffers each requested file in memory. A future 
 
 
 Filesystem discovery requests require an absolute `root` parameter and accept optional `recursive` (boolean) and `kind` (`file` or `directory`) parameters. If `recursive` is omitted, the provider uses the CLI context's recursive setting. Configured exclusions are applied relative to the discovery root; symbolic links and non-file/non-directory entries are skipped rather than followed.
+
+
+## Product boundary: programming-language platform, not mandatory runtime
+
+Bro's primary responsibility is language engineering: language definitions, source parsing, syntax trees, semantic analysis, diagnostics, composition, intermediate representations, compiler interfaces, and editor services. The CLI and filesystem adapter are one application of those capabilities, not the definition of the language platform.
+
+The `bro::execution::ExecutionEngine` API is an optional host-integration contract retained for applications that want Bro plans executed through a host-selected engine. It is not a required stage of language compilation and does not make Bro responsible for process supervision, scheduling, deployment, workers, runtime lifecycle, or durable execution. A consuming application may replace it entirely or never use it. Providers are likewise optional resource adapters and are not compiler backends.
+
+## Language composition IR and compiler backends
+
+`bro::language::ir` defines a serializable, target-neutral composition model. A `CompilationUnit` contains components, each with an opaque language identifier, source text/provenance, declared typed inputs and outputs, explicit build dependencies, and backend-owned options. Bindings connect declared output ports to input ports and must state how values cross a language boundary: a direct boundary, a named serialization format, or a backend-defined foreign-function ABI.
+
+The boundary type system intentionally starts small and conservative. It supports common scalar types, bytes, JSON, lists, optionals, and opaque named types. Integer values may flow into number inputs; incompatible types are rejected. The IR validator checks duplicate identities, missing components and ports, invalid boundary declarations, and dependency cycles. Diagnostics retain source origins where supplied.
+
+A `CompilerBackend` is independently replaceable. It declares language/target support and consumes a validated compilation unit plus options. It returns opaque `CompilationArtifact` values and diagnostics. Bro does not interpret artifact bytes, invoke them, or require that a backend use a particular toolchain. A backend can wrap Rust, Go, C, another compiler, a transpiler, or a host-specific code generator. The compiler API does not require `ExecutionEngine`, `ProviderRegistry`, or any runtime.
+
+This is an initial composition contract, not a claim that arbitrary languages can safely call one another without an ABI. Direct calls require a backend/host guarantee; serialized boundaries require an explicit format; foreign-function boundaries require an explicit ABI. Memory ownership, error translation, async behavior, calling conventions, and schema evolution need further contracts before broad interoperability is promised.
+
+No downstream runtime is privileged by this model. A runtime project may consume generated artifacts or define an adapter/backend of its own, but the language core must not import that runtime's manifest, scheduler, executor, or lifecycle types.
