@@ -47,8 +47,6 @@ impl ResourceRef {
     pub fn descriptor(&self) -> ResourceDescriptor {
         let location = self.path.to_string_lossy().into_owned();
         let mut attributes = Map::new();
-        attributes.insert("path".to_owned(), Value::String(location.clone()));
-        attributes.insert("filesystem_path".to_owned(), Value::String(location.clone()));
         if let Some(name) = self.path.file_name() {
             attributes.insert("name".to_owned(), Value::String(name.to_string_lossy().into_owned()));
         }
@@ -75,6 +73,21 @@ impl ResourceRef {
             descriptor = descriptor.with_attribute(key, value);
         }
         descriptor
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filesystem_adapter_uses_provider_and_location_not_reserved_path_attributes() {
+        let resource = ResourceRef::new("workspace/src/main.rs", ResourceType::File).descriptor();
+        assert_eq!(resource.provider.as_deref(), Some("filesystem"));
+        assert_eq!(resource.location.as_deref(), Some("workspace/src/main.rs"));
+        assert!(!resource.attributes.contains_key("filesystem_path"));
+        assert!(!resource.attributes.contains_key("path"));
+        assert_eq!(resource.attributes.get("name").and_then(Value::as_str), Some("main.rs"));
     }
 }
 
