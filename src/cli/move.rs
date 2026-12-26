@@ -283,7 +283,7 @@ mod tests {
     #[test] fn moves_multiple_sources_into_directory() -> anyhow::Result<()> {
         let t = tempdir()?; fs::write(t.path().join("a"), "a")?; fs::write(t.path().join("b"), "b")?;
         let r = MoveManager.execute(&ctx(t.path().to_path_buf()), MoveArgs { action: None, paths: vec!["a".into(), "b".into()], to: Some("dest/".into()) })?;
-        assert_eq!(r.exit_code, 0); assert!(t.path().join("dest/a").is_file()); assert!(t.path().join("dest/b").is_file()); assert_eq!(r.output.as_ref().unwrap().resources.len(), 2); Ok(())
+        assert_eq!(r.exit_code, 0); assert!(t.path().join("dest/a").is_file()); assert!(t.path().join("dest/b").is_file()); assert_eq!(r.output.as_ref().unwrap().items.len(), 2); Ok(())
     }
     #[test] fn rejects_move_directory_into_itself() -> anyhow::Result<()> {
         let t = tempdir()?; fs::create_dir(t.path().join("src"))?;
