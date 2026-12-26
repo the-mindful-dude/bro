@@ -78,7 +78,7 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Route provider-backed CLI pipeline stages through the engine interface.
 - [x] Add external-consumer tests for custom engines and the built-in provider engine.
 - [ ] Make language plan construction and compilation demonstrably independent from engine selection.
-- [ ] Thread one host-injected engine through both top-level and pipeline command execution.
+- [x] Thread one host-injected engine through the initial command and every provider-backed pipeline stage.
 - [ ] Add typed execution context, cancellation, progress/events, and engine capability/version negotiation.
 - [ ] Document engine API stability and external-host integration.
 
