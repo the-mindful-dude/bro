@@ -20,7 +20,7 @@ fn validate_pipeline_plan(first: &Commands, stages: &[PipelineStage]) -> anyhow:
     let mut known_output = first.known_output_types();
     for stage in stages {
         if let (Some(resources), Some(expected)) = (&known_output, stage.required_input()) {
-            if let Some(actual) = resources.iter().find(|actual| **actual != expected) {
+            if let Some(actual) = resources.iter().find(|actual| actual.as_str() != expected.as_str()) {
                 bail!(
                     "pipeline cannot run: '{}' requires {} input, but the preceding command is statically known to produce {} resources",
                     stage.name(),
