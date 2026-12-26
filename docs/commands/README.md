@@ -1,6 +1,6 @@
 # Command reference
 
-This directory contains the reference for every top-level command and every nested command exposed by `bro`.
+This directory contains dedicated documentation for every top-level command, nested command and pipeline stage.
 
 ## Top-level commands
 
@@ -10,29 +10,40 @@ This directory contains the reference for every top-level command and every nest
 | `copy` | Copy files and directories | [copy.md](copy.md) |
 | `move` | Move files and directories | [move.md](move.md) |
 | `delete` | Delete files and directories | [delete.md](delete.md) |
-| `find` | Search for files, directories, and file content | [find.md](find.md) |
+| `find` | Search names and file content | [find.md](find.md) |
 | `list` | List directory contents | [list.md](list.md) |
-| `write` | Write UTF-8 content to files | [write.md](write.md) |
-| `config` | Manage persistent global settings | [config.md](config.md) |
-| `env` | Manage persistent bro-managed named values | [env.md](env.md) |
+| `write` | Write UTF-8 content | [write.md](write.md) |
+| `config` | Manage global settings | [config.md](config.md) |
+| `env` | Manage bro-managed named values | [env.md](env.md) |
 
 ## Nested commands
 
 - [create file](create-file.md), [create dir](create-dir.md)
 - [copy file](copy-file.md), [copy dir](copy-dir.md)
 - [delete file](delete-file.md), [delete dir](delete-dir.md)
+- [find file](find-file.md), [find dir](find-dir.md)
 - [list file](list-file.md), [list dir](list-dir.md)
 - [config set](config-set.md), [config get](config-get.md), [config list](config-list.md), [config unset](config-unset.md)
 - [env set](env-set.md), [env get](env-get.md), [env list](env-list.md), [env unset](env-unset.md)
 
+## Pipeline stages
+
+- [Pipeline overview](pipeline.md)
+- [where](where.md): filter typed resources.
+- [copy to](copy-to.md), [move to](move-to.md): copy or move selected resources.
+- [delete](delete-stage.md), [create](create-stage.md), [write file](write-stage.md): mutate selected resources.
+- [take](take.md), [skip](skip.md), [reverse](reverse.md), [sort](sort.md): transform the ordered result sequence.
+
 ## Shared syntax
 
-The global options and pipeline grammar are documented in the [CLI overview](../CLI.md). The overview also defines the typed output contract, pipeline execution and error behavior.
+The [CLI overview](../CLI.md) documents global flags, output contracts, pipeline execution, errors and all supported predicates.
 
-A pipeline is written with `and` between stages. A `where` clause filters resources from the immediately preceding resource-producing command or stage. Inside a `where` expression, `and` and `or` are boolean operators; `and` binds more tightly than `or`. Parentheses group conditions. Since parentheses have special meaning to common shells, quote them as separate arguments, for example:
+A `where` clause filters resources from the immediately preceding resource-producing command or stage. It does not search the filesystem independently. Inside `where`, `and` and `or` are SQL-like boolean operators; `and` binds more tightly than `or`. Parentheses group and may nest. Quote parentheses as separate arguments so the shell passes them literally:
 
 ```bash
+bro list . where type = file and extension = rs or name contains README
 bro list . where '(' type = file or name contains README ')' and extension = rs
+bro list . where type = file and extension = rs and copy to backup/
 ```
 
-Use `and copy to backup/` after a filter to begin a pipeline action stage. A filter does not independently search the filesystem.
+In the final example, the first `and` combines predicates; `and copy` starts the next pipeline action stage.
