@@ -16,7 +16,7 @@ use crate::{
     language::PipelineStage,
     output::{
         contract::ResourceDescriptor,
-        filesystem::ResourceType,
+        filesystem::{ResourceRef, ResourceType},
         report::CommandReport,
     },
     provider::{
@@ -24,7 +24,7 @@ use crate::{
     },
 };
 use anyhow::{Context, bail};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{path::{Component, Path, PathBuf}, sync::Mutex};
 
 pub(crate) struct FilesystemProvider {
@@ -84,6 +84,7 @@ impl ResourceProvider for FilesystemProvider {
             OperationKind::Move,
             OperationKind::Delete,
             OperationKind::Write,
+            OperationKind::Discover,
         ])
     }
 
@@ -121,9 +122,23 @@ impl ResourceProvider for FilesystemProvider {
             OperationKind::Write => {
                 let _ = Self::string_parameter(operation, "content")?;
             }
-            OperationKind::Discover | OperationKind::Read => {
-                bail!("filesystem provider does not support '{}' operations",
-                    operation.request.kind.as_str());
+            OperationKind::Discover => {
+                let root = Self::string_parameter(operation, "root")?;
+                let root = Path::new(root);
+                anyhow::ensure!(root.is_absolute(),
+                    "filesystem discover root must be an absolute path: {}", root.display());
+                if let Some(kind) = operation.request.parameters.get("kind") {
+                    let kind = kind.as_str().context("filesystem discover kind must be a string")?;
+                    anyhow::ensure!(ResourceType::parse(kind).is_some(),
+                        "unsupported filesystem discover kind '{kind}'");
+                }
+                if let Some(recursive) = operation.request.parameters.get("recursive") {
+                    anyhow::ensure!(recursive.is_boolean(),
+                        "filesystem discover recursive parameter must be a boolean");
+                }
+            }
+            OperationKind::Read => {
+                bail!("filesystem provider does not support 'read' operations");
             }
         }
         Ok(())
@@ -144,6 +159,70 @@ impl ResourceProvider for FilesystemProvider {
 }
 
 impl FilesystemProvider {
+    fn discover_report(&self, operation: &PlannedOperation) -> anyhow::Result<CommandReport> {
+        let root = PathBuf::from(Self::string_parameter(operation, "root")?);
+        let metadata = std::fs::symlink_metadata(&root)
+            .with_context(|| format!("could not inspect filesystem discovery root '{}'", root.display()))?;
+        anyhow::ensure!(metadata.is_dir() && !metadata.file_type().is_symlink(),
+            "filesystem discovery root must be a real directory: {}", root.display());
+
+        let recursive = operation.request.parameters.get("recursive")
+            .and_then(Value::as_bool).unwrap_or(self.context.recursive);
+        let expected = operation.request.parameters.get("kind")
+            .and_then(Value::as_str)
+            .map(|kind| ResourceType::parse(kind)
+                .with_context(|| format!("unsupported filesystem discover kind '{kind}'")))
+            .transpose()?;
+
+        let mut pending = vec![root.clone()];
+        let mut discovered = Vec::new();
+        while let Some(directory) = pending.pop() {
+            let mut entries = std::fs::read_dir(&directory)
+                .with_context(|| format!("could not read directory '{}'", directory.display()))?
+                .collect::<std::io::Result<Vec<_>>>()?;
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                let path = entry.path();
+                if self.context.is_excluded(&root, &path) { continue; }
+                let metadata = std::fs::symlink_metadata(&path)?;
+                let file_type = metadata.file_type();
+                if file_type.is_symlink() { continue; }
+                let resource_type = if file_type.is_file() {
+                    Some(ResourceType::File)
+                } else if file_type.is_dir() {
+                    Some(ResourceType::Directory)
+                } else {
+                    None
+                };
+                let Some(resource_type) = resource_type else { continue; };
+                if expected.is_none_or(|kind| kind == resource_type) {
+                    discovered.push(ResourceRef::new(&path, resource_type));
+                }
+                if recursive && resource_type == ResourceType::Directory {
+                    pending.push(path);
+                }
+            }
+        }
+
+        discovered.sort_by(|left, right| left.path.cmp(&right.path));
+        let output = crate::output::filesystem::output(discovered.iter().cloned());
+        let mut report = CommandReport::empty();
+        report.info(format!("Discovered {} filesystem resource(s)", output.items.len()));
+        report.data = Some(json!({
+            "root": root,
+            "recursive": recursive,
+            "total": output.items.len(),
+            "items": output.items.iter().map(|resource| json!({
+                "id": resource.id,
+                "kind": resource.kind.as_str(),
+                "location": resource.location,
+                "attributes": resource.attributes,
+            })).collect::<Vec<_>>(),
+        }));
+        report.output = Some(output);
+        Ok(report)
+    }
+
     fn execute_report(&self, operation: &PlannedOperation) -> anyhow::Result<CommandReport> {
         self.validate(operation)?;
         anyhow::ensure!(operation.provider == self.id(),
@@ -178,10 +257,8 @@ impl FilesystemProvider {
                 let content = Self::string_parameter(operation, "content")?.to_owned();
                 WriteManager.execute_pipeline(&self.context, paths, content)?
             }
-            OperationKind::Discover | OperationKind::Read => {
-                bail!("filesystem provider does not yet expose '{}' through the resource provider API",
-                    operation.request.kind.as_str())
-            }
+            OperationKind::Discover => self.discover_report(operation)?,
+            OperationKind::Read => bail!("filesystem provider does not support 'read' operations"),
         };
         Ok(report)
     }
