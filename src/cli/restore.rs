@@ -94,7 +94,7 @@ impl RestoreManager {
         } else {
             format!("Restored {} to: {}", resource_type.label(), destination.display())
         });
-        report.output = Some(CommandOutput::filesystem([
+        report.output = Some(crate::output::filesystem::output([
             ResourceRef::new(destination.clone(), resource_type),
         ]));
         report.data = Some(serde_json::to_value(RestoreData {
