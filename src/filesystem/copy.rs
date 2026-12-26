@@ -87,6 +87,10 @@ pub fn copy_dir_with_progress(
         }
 
         total_copied += copy_directory_contents(source, &staged, force, &mut on_progress)?;
+        if destination.is_dir() {
+            apply_directory_permissions(destination, &staged)?;
+        }
+        apply_directory_permissions(source, &staged)?;
         commit_staged(&staged, destination)?;
         Ok(total_copied)
     })();
@@ -143,7 +147,6 @@ fn copy_directory_contents(
                 on_progress,
             )?;
         }
-        fs::set_permissions(destination, metadata.permissions())?;
         return Ok(total_copied);
     }
 
@@ -166,6 +169,27 @@ fn copy_directory_contents(
         on_progress(progress.copied_bytes, progress.total_bytes);
     })?;
     Ok(total_copied)
+}
+
+fn apply_directory_permissions(source: &Path, destination: &Path) -> anyhow::Result<()> {
+    let source_metadata = fs::symlink_metadata(source)?;
+    if !source_metadata.is_dir() {
+        return Ok(());
+    }
+    match fs::symlink_metadata(destination) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let source_child = entry.path();
+        let destination_child = destination.join(entry.file_name());
+        apply_directory_permissions(&source_child, &destination_child)?;
+    }
+    fs::set_permissions(destination, source_metadata.permissions())?;
+    Ok(())
 }
 
 #[cfg(unix)]
