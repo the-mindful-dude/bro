@@ -38,8 +38,11 @@ pub mod resource {
     };
 }
 
-/// Provider capability, planning, and execution contracts.
+/// Provider capability, planning, and resource-operation contracts.
 pub mod provider;
+
+/// Replaceable execution-engine interface and built-in provider-backed engine.
+pub mod execution;
 
 /// Actionable diagnostic formatting shared by CLI and embedded consumers.
 pub mod diagnostics {
