@@ -97,7 +97,7 @@ mod tests {
     use crate::output::contract::{CommandOutput, ResourceDescriptor};
     use crate::output::filesystem::{ResourceRef, ResourceType};
     use serde_json::{Value, json};
-    use crate::language::{MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, parse_age, parse_size};
+    use crate::language::{MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, hoist_global_options, parse_age, parse_size, split_pipeline};
     use crate::cli::execution::{execute_config_command, execute_env_command, resources_from_report, selection_report};
 
     #[test]
