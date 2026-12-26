@@ -141,10 +141,10 @@ fn move_with_destination_backup_using(
     target: &Path,
     rename_source: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> anyhow::Result<()> {
-    let backup = if fs::symlink_metadata(target).is_ok() {
-        Some(backup_destination(target)?)
-    } else {
-        None
+    let backup = match fs::symlink_metadata(target) {
+        Ok(_) => Some(backup_destination(target)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("could not inspect existing destination '{}'", target.display())),
     };
     if let Some(backup_path) = backup.as_ref() {
         fs::rename(target, backup_path)
@@ -165,12 +165,17 @@ fn move_with_destination_backup_using(
         ));
     }
     if let Some(backup_path) = backup {
-        let backup_metadata = fs::symlink_metadata(&backup_path)?;
-        if backup_metadata.is_dir() {
-            fs::remove_dir_all(&backup_path)?;
+        let backup_metadata = fs::symlink_metadata(&backup_path)
+            .with_context(|| format!("move succeeded, but could not inspect the previous destination backup '{}'; the new destination is in place", backup_path.display()))?;
+        let cleanup = if backup_metadata.is_dir() {
+            fs::remove_dir_all(&backup_path)
         } else {
-            fs::remove_file(&backup_path)?;
-        }
+            fs::remove_file(&backup_path)
+        };
+        cleanup.with_context(|| format!(
+            "move succeeded and the new destination is in place, but could not remove the previous destination backup '{}'; inspect or remove that backup after verifying its contents",
+            backup_path.display()
+        ))?;
     }
     Ok(())
 }
