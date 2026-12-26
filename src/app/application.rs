@@ -10,7 +10,7 @@ impl Application {
     pub fn new(context: AppContext) -> Self { Self { context } }
     pub fn execute(&self, command: Commands) -> anyhow::Result<CommandReport> {
         match command {
-            Commands::Create(args) => self.execute_provider(args.provider_request(&self.context)?),
+            Commands::Create(args) => self.execute_provider(args.into_provider_request(&self.context)?),
             Commands::Copy(args) => self.execute_provider(args.into_provider_request(&self.context)?),
 
             Commands::Delete(args) => self.execute_provider(args.into_provider_request(&self.context)?),
@@ -19,7 +19,7 @@ impl Application {
             Commands::Move(args) => self.execute_provider(args.into_provider_request(&self.context)?),
             Commands::Find(args) => FindManager.execute(&self.context, args),
             Commands::List(args) => {
-                let request = args.into_provider_request(&self.context)?;
+                let request = args.provider_request(&self.context)?;
                 let report = self.execute_provider(request)?;
                 ListManager::from_provider_report(&self.context, args, report)
             },
