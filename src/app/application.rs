@@ -1,4 +1,4 @@
-use crate::cli::{command::Commands, copy::CopyManager, create::CreateManager, delete::DeleteManager, find::FindManager, list::ListManager, r#move::MoveManager, restore::RestoreManager, recover::RecoverManager, write::WriteManager};
+use crate::cli::{command::Commands, create::CreateManager, delete::DeleteManager, find::FindManager, list::ListManager, restore::RestoreManager, recover::RecoverManager};
 use crate::output::report::CommandReport;
 use crate::cli::filesystem_provider::FilesystemProvider;
 use bro::provider::{ExecutionPlan, OperationRequest, ProviderRegistry, plan_operation};
