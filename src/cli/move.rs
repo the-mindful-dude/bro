@@ -406,10 +406,7 @@ mod tests {
         fs::write(&source, "source remains")?;
         fs::write(&target, "old destination")?;
         let result = move_with_destination_backup_using(&source, &target, |_, _| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "simulated cross-device rename failure",
-            ))
+            Err(std::io::Error::other("simulated cross-device rename failure"))
         });
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("cross-filesystem"));
