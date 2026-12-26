@@ -27,7 +27,7 @@ bro list . -r where name ends-with .tmp and delete
 
 A normal delete renames each resource to a unique hidden sibling path named `.bro-trash-*`. This is a same-filesystem rename, so the complete file, directory tree, or symbolic link is retained without copying its contents. The command report and JSON data include the exact `recovery_path`.
 
-Restore a resource with the existing move command, using the reported path:
+Restore a resource with the restore command, using the reported path:
 
 ```bash
 bro restore "$RECOVERY_PATH" old-notes.txt
