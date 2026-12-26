@@ -60,7 +60,7 @@ mod tests {
         let mut report = CommandReport::empty();
         report.success("created file");
         report.error("one path failed");
-        report.output = Some(CommandOutput::filesystem([super::super::contract::ResourceRef::new("/workspace/a.txt", super::super::contract::ResourceType::File)]));
+        report.output = Some(CommandOutput::filesystem([super::super::filesystem::ResourceRef::new("/workspace/a.txt", super::super::filesystem::ResourceType::File)]));
 
         let response = CommandResponse::from_report(
             "create",
