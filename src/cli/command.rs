@@ -310,16 +310,27 @@ mod tests {
     }
     #[test] fn parses_where_stage_and_narrows_known_resource_types() {
         let stage = PipelineStage::parse(&["where", "type", "=", "file"].map(OsString::from)).unwrap();
-        assert!(matches!(stage, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Kind(ref kind) if kind == "file"))));
+        assert!(matches!(stage, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Kind(ref kind))) if kind == "file"));
         assert_eq!(stage.known_output_types(Some(vec!["file".to_owned(), "directory".to_owned()])), Some(vec!["file".to_owned()]));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
         assert_eq!(stage.known_output_types(None), Some(vec!["file".to_owned()]));
     }
 
     #[test]
+    fn where_language_accepts_provider_defined_resource_kinds() -> anyhow::Result<()> {
+        let expression = WhereExpr::parse(&["where", "type", "=", "database_row"].map(OsString::from))?;
+        let row = ResourceDescriptor::new("users/42", "database_row", Some("db://users/42"))?;
+        let other = ResourceDescriptor::new("job-7", "background_job", None::<String>)?;
+        assert!(expression.matches(&row));
+        assert!(!expression.matches(&other));
+        assert_eq!(expression.known_types(), Some(vec!["database_row".to_owned()]));
+        Ok(())
+    }
+
+    #[test]
     fn where_type_inference_respects_and_or_precedence() -> anyhow::Result<()> {
         let and = WhereExpr::parse(&["where", "type", "=", "file", "and", "extension", "=", "rs"].map(OsString::from))?;
-        assert_eq!(and.known_types(), Some(vec![ResourceType::File]));
+        assert_eq!(and.known_types(), Some(vec!["file".to_owned()]));
         let or = WhereExpr::parse(&["where", "type", "=", "file", "or", "type", "=", "dir"].map(OsString::from))?;
         assert_eq!(or.known_types(), Some(vec!["file".to_owned(), "directory".to_owned()]));
         let mixed = WhereExpr::parse(&["where", "type", "=", "file", "or", "extension", "=", "rs"].map(OsString::from))?;
