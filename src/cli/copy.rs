@@ -730,4 +730,41 @@ mod tests {
         assert_eq!(fs::read_to_string(temp.path().join("same.txt"))?, "keep this content");
         Ok(())
     }
+
+    #[test]
+    fn copy_conflicts_include_safe_recovery_guidance_and_preserve_existing_data() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::write(temp.path().join("source.txt"), "new")?;
+        fs::write(temp.path().join("destination.txt"), "keep")?;
+        let report = CopyManager.execute(
+            &test_context(temp.path().to_path_buf()),
+            CopyArgs {
+                action: None,
+                paths: vec!["source.txt".into(), "destination.txt".into()],
+                to: None,
+            },
+        )?;
+        assert_eq!(report.exit_code, 1);
+        assert!(report.stderr().join("\\n").contains("help:"));
+        assert!(report.stderr().join("\\n").contains("--force"));
+        assert_eq!(fs::read_to_string(temp.path().join("destination.txt"))?, "keep");
+        Ok(())
+    }
+
+    #[test]
+    fn missing_copy_sources_explain_how_to_inspect_the_parent() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let report = CopyManager.execute(
+            &test_context(temp.path().to_path_buf()),
+            CopyArgs {
+                action: None,
+                paths: vec!["missing.txt".into(), "destination.txt".into()],
+                to: None,
+            },
+        )?;
+        assert_eq!(report.exit_code, 1);
+        assert!(report.stderr().join("\\n").contains("bro list <PARENT>"));
+        Ok(())
+    }
+
 }
