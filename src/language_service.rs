@@ -8,6 +8,7 @@
 use crate::resource::ResourceDescriptor;
 
 /// Target-neutral composition IR and replaceable code-generation contracts.
+#[path = "language/ir.rs"]
 pub mod ir;
 use serde::{Deserialize, Serialize};
 
