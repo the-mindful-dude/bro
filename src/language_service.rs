@@ -559,4 +559,51 @@ mod tests {
         assert_eq!(document.stages[1].command, "take");
         assert_eq!(document.diagnostics[0].code, "PARSE_EXPECTED_COMMAND");
     }
+
+    #[test]
+    fn language_service_completes_where_fields_operators_and_values() {
+        let service = LanguageService;
+        let fields = service.complete("where ", 6);
+        assert!(fields.iter().any(|item| item.label == "type" && item.kind == CompletionKind::Field));
+
+        let operators = service.complete("where type ", 11);
+        assert!(operators.iter().any(|item| item.label == "=" && item.kind == CompletionKind::Operator));
+
+        let source = "where type = fi";
+        let values = service.complete(source, source.len());
+        let file = values.iter().find(|item| item.label == "file").unwrap();
+        assert_eq!(file.replace_range, TextRange::new(13, 15));
+    }
+
+    #[test]
+    fn language_service_completes_pipeline_stages_and_create_kinds() {
+        let service = LanguageService;
+        let pipeline = "find file src/ and ta";
+        let items = service.complete(pipeline, pipeline.len());
+        assert!(items.iter().any(|item| item.label == "take"));
+
+        let create = "create ";
+        let items = service.complete(create, create.len());
+        assert!(items.iter().any(|item| item.label == "file"));
+        assert!(items.iter().any(|item| item.label == "dir"));
+    }
+
+    #[test]
+    fn language_service_hover_returns_documentation_and_source_range() {
+        let service = LanguageService;
+        let source = "find file src/";
+        let hover = service.hover(source, 2).unwrap();
+        assert_eq!(&source[hover.range.start..hover.range.end], "find");
+        assert!(hover.contents.contains("Find resources"));
+        assert!(service.hover(source, source.len()).is_none());
+    }
+
+    #[test]
+    fn language_service_clamps_offsets_to_utf8_boundaries() {
+        let service = LanguageService;
+        let source = "where name contains résumé";
+        let items = service.complete(source, 23);
+        assert!(items.iter().all(|item| source.is_char_boundary(item.replace_range.start)));
+        assert!(items.iter().all(|item| source.is_char_boundary(item.replace_range.end)));
+    }
 }
