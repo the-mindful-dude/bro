@@ -174,6 +174,28 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn restores_symbolic_link_without_following_its_target() -> anyhow::Result<()> {
+        use std::os::unix::fs::symlink;
+        let temp = tempdir()?;
+        let target = temp.path().join("target.txt");
+        let original_link = temp.path().join("link.txt");
+        fs::write(&target, "target data")?;
+        symlink(&target, &original_link)?;
+        let recovery = crate::filesystem::delete::quarantine(&original_link)?;
+        RestoreManager.execute(
+            &context(temp.path().to_path_buf()),
+            RestoreArgs {
+                recovery_path: recovery.file_name().unwrap().into(),
+                destination: PathBuf::from("link.txt"),
+            },
+        )?;
+        assert!(fs::symlink_metadata(&original_link)?.file_type().is_symlink());
+        assert_eq!(fs::read_to_string(target)?, "target data");
+        Ok(())
+    }
+
     #[test]
     fn dry_run_does_not_move_recovery_resource() -> anyhow::Result<()> {
         let temp = tempdir()?;
