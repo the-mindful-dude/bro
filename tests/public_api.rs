@@ -199,6 +199,7 @@ fn public_provider_api_exposes_opaque_resource_payloads() -> anyhow::Result<()> 
                     ResourcePayload::new("objects/1", vec![0, 255, 10])?
                         .with_media_type("application/octet-stream")?,
                 ],
+                metadata: None,
             })
         }
     }
