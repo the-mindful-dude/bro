@@ -113,7 +113,7 @@ mod tests {
     use super::*;
     use crate::utils::ui::Ui;
     use tempfile::tempdir;
-    fn context(cwd: PathBuf) -> AppContext { AppContext { cwd, config_path: None, verbose: false, quiet: true, force: false, recursive: false, yes: true, json: false, dry_run: false, excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false) } }
+    fn context(cwd: PathBuf) -> AppContext { AppContext { cwd, config_path: None, config: crate::config::ConfigFile::default(), env: Default::default(), verbose: false, quiet: true, force: false, recursive: false, yes: true, json: false, dry_run: false, excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false) } }
 
     #[test]
     fn deletes_multiple_files_and_continues_after_failure() -> anyhow::Result<()> {
