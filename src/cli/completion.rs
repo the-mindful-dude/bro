@@ -132,7 +132,7 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         Some("set"|"get"|"unset") if command == "env" => out.extend(["API_ENDPOINT".into(),"API_KEY".into(),"NODE_ENV".into()]),
         Some("write") => out.push("file".into()),
         Some("--cwd" | "--config" | "--exclude" | "-e" | "--to" | "-t") => out.extend(paths(current)),
-        Some("file"|"dir"|"directory"|"to"|"--cwd"|"--config"|"--exclude"|"-e"|"--to"|"-t") => out.extend(paths(current)),
+        Some("file"|"dir"|"directory"|"to") => out.extend(paths(current)),
         Some("set") if command == "config" || command == "env" => out.extend(["true".into(),"false".into(),"null".into()]),
         Some("name"|"path") => out.extend(["=".into(),"contains".into(),"starts-with".into(),"ends-with".into()]),
         Some("type"|"extension") => out.push("=".into()),
