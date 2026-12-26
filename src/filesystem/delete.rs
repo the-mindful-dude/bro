@@ -20,7 +20,7 @@ pub fn delete_dir(path: &Path, recursive: bool) -> io::Result<()> {
 }
 
 /// Move a resource to a uniquely named sibling path instead of destroying it.
-/// The rename stays on the same filesystem and can be reversed with `bro move`.
+/// The rename stays on the same filesystem and can be reversed with `bro restore`.
 pub fn quarantine(path: &Path) -> io::Result<PathBuf> {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
