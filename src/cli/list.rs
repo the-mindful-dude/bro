@@ -43,7 +43,7 @@ struct ListData {
 }
 
 impl ListArgs {
-    pub(crate) fn into_provider_request(&self, context: &AppContext) -> anyhow::Result<bro::provider::OperationRequest> {
+    pub(crate) fn provider_request(&self, context: &AppContext) -> anyhow::Result<bro::provider::OperationRequest> {
         let path = match self.action.as_ref() {
             Some(ListCommands::File { path }) | Some(ListCommands::Dir { path }) => path.clone(),
             None => self.path.clone(),
@@ -165,6 +165,7 @@ impl ListManager {
         Ok(report)
     }
 
+    #[cfg(test)]
     pub(crate) fn execute(&self, context: &AppContext, args: ListArgs) -> anyhow::Result<CommandReport> {
         let (path, listing_kind) = match args.action {
             Some(ListCommands::File { path }) => (path, ListingKind::Files),
@@ -228,6 +229,7 @@ impl ListManager {
     }
 }
 
+#[cfg(test)]
 struct ListWalker<'a> {
     context: &'a AppContext,
     root: &'a Path,
@@ -238,6 +240,7 @@ struct ListWalker<'a> {
     spinner: &'a indicatif::ProgressBar,
 }
 
+#[cfg(test)]
 impl ListWalker<'_> {
     fn walk(&mut self, directory: &Path, depth: usize) -> anyhow::Result<()> {
         let mut entries = match fs::read_dir(directory) {
@@ -298,6 +301,7 @@ impl ListWalker<'_> {
     }
 }
 
+#[cfg(test)]
 fn flush_batch(context: &AppContext, batch: &mut Vec<(String, bool)>) {
     for (line, is_file) in batch.drain(..) { context.ui.tree_entry(&line, is_file); }
 }
