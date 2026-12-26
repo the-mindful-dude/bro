@@ -1,6 +1,6 @@
-# Bro Core, Language Service, and Provider Architecture Roadmap
+# Bro Programming-Language Platform Roadmap
 
-This roadmap tracks the work required to make Bro a reusable language/runtime with a provider-neutral resource model and an editor-ready language service. Work is developed on `dev`; `main` is not modified.
+This roadmap tracks Bro as a reusable programming-language platform: language definitions, parsing, semantics, composition, intermediate representation, compiler backends, and editor tooling. Bro must not become a mandatory execution runtime. Runtime and execution facilities are optional host integrations, replaceable by consuming applications. Work is developed on `dev`; `main` is not modified.
 
 ## Phase 1 — Reusable Rust library boundary
 
@@ -67,9 +67,11 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Add public API integration coverage for registry-driven in-memory resource lifecycle.
 - [ ] Add mixed-provider pipeline semantics and persistent provider state where required; the current filesystem adapter is live and filesystem-backed but intentionally has no separate persistence layer.
 
-## Phase 4A — Replaceable execution engines
+## Phase 4A — Optional host execution integration
 
 **Tracking issue:** [#7 — Decouple language plans from replaceable execution engines](https://github.com/the-mindful-dude/bro/issues/7)
+
+This is an optional host-integration seam, not a mandate for Bro to own a runtime. Bro's primary product direction remains language engineering. A host may supply its own runtime or omit execution entirely.
 
 - [x] Define a public `ExecutionEngine` trait over serializable execution plans and typed results.
 - [x] Provide `ProviderExecutionEngine` as an optional default adapter over `ProviderRegistry`.
@@ -110,3 +112,23 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - Update this file as work lands, and close issue checklist items only when their acceptance criteria are met.
 - Run the full relevant test and CI suite after substantive changes.
 - Preserve existing CLI behavior unless a separately reviewed compatibility change is explicitly approved.
+
+## Phase 4B — Language composition and compiler backends
+
+**Tracking issue:** [#8 — Build a language composition IR and replaceable compiler backend contracts](https://github.com/the-mindful-dude/bro/issues/8)
+
+- [x] Define a serializable, target-neutral composition unit for components implemented in independently selected languages.
+- [x] Model typed component input/output ports and explicit cross-language boundary contracts.
+- [x] Preserve source provenance on interface declarations and bindings for diagnostics and editor navigation.
+- [x] Validate component identity, port identity, references, type compatibility, backend language support, and dependency cycles before code generation.
+- [x] Define a replaceable compiler backend interface that produces opaque artifacts and diagnostics without executing them.
+- [x] Add public API integration tests composing Rust, Go, and C components through a fake backend.
+- [ ] Define generic module/package imports, version constraints, and symbol visibility.
+- [ ] Add explicit ABI/layout and serialization schema evolution contracts.
+- [ ] Add incremental compilation inputs, dependency fingerprints, and artifact caching contracts.
+- [ ] Define compiler diagnostics with related source locations and generated-to-source mapping.
+- [ ] Add language definition packages and grammar/semantic extension registries.
+- [ ] Connect command-specific AST and semantic analysis to compilation-unit construction.
+- [ ] Add real optional language toolchain adapters outside the language-core crate.
+
+**Boundary rule:** compiler backends transform validated language IR into artifacts. They do not execute artifacts, schedule components, own runtime lifecycle, or require Bro's provider registry or execution engine. No Xiron-specific contracts belong in this layer.
