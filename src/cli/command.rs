@@ -135,7 +135,7 @@ mod tests {
     fn pipeline_consumes_typed_output_instead_of_json_shape() -> anyhow::Result<()> {
         let mut report = CommandReport::empty();
         report.data = Some(json!({"matches": [{"path": "wrong.json.path", "resource_type": "file"}]}));
-        report.output = Some(CommandOutput::filesystem([
+        report.output = Some(crate::output::filesystem::output([
             ResourceRef::new("/typed/path", ResourceType::Directory),
         ]));
         let resources = resources_from_report(&report, "test")?;
