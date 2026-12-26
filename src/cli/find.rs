@@ -1,4 +1,5 @@
 use crate::app::context::AppContext;
+use crate::utils::diagnostics::format_message;
 use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::CommandReport};
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
@@ -106,6 +107,7 @@ impl FindManager {
             report.success(format!("Found {kind} by {by}: {}", item.path));
         }
         for error in errors {
+            let error = format_message(&error);
             context.ui.error(&error);
             report.error(error);
         }
