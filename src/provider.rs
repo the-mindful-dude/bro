@@ -1,0 +1,336 @@
+//! Provider-neutral operation planning and execution contracts.
+//!
+//! Providers own resource locators and operation semantics. The core validates
+//! capability and provider compatibility before invoking any side effects.
+
+use crate::resource::ResourceDescriptor;
+use anyhow::{Context, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+/// Version of the serialized execution-plan contract.
+pub const EXECUTION_PLAN_VERSION: u32 = 1;
+
+/// An operation a resource provider may implement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationKind {
+    Discover,
+    Read,
+    Create,
+    Copy,
+    Move,
+    Delete,
+    Write,
+}
+
+impl OperationKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Discover => "discover",
+            Self::Read => "read",
+            Self::Create => "create",
+            Self::Copy => "copy",
+            Self::Move => "move",
+            Self::Delete => "delete",
+            Self::Write => "write",
+        }
+    }
+}
+
+/// Immutable set of operations advertised by a provider.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCapabilities {
+    operations: BTreeSet<OperationKind>,
+}
+
+impl ProviderCapabilities {
+    pub fn new(operations: impl IntoIterator<Item = OperationKind>) -> Self {
+        Self { operations: operations.into_iter().collect() }
+    }
+
+    pub fn supports(&self, operation: OperationKind) -> bool {
+        self.operations.contains(&operation)
+    }
+
+    pub fn operations(&self) -> impl Iterator<Item = OperationKind> + '_ {
+        self.operations.iter().copied()
+    }
+}
+
+/// Provider-neutral operation request. Parameters are interpreted only by the
+/// selected provider; the core never treats them as paths or shell arguments.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OperationRequest {
+    pub kind: OperationKind,
+    #[serde(default)]
+    pub inputs: Vec<ResourceDescriptor>,
+    #[serde(default)]
+    pub parameters: Map<String, Value>,
+}
+
+impl OperationRequest {
+    pub fn new(kind: OperationKind) -> Self {
+        Self { kind, inputs: Vec::new(), parameters: Map::new() }
+    }
+
+    pub fn with_inputs(mut self, inputs: impl IntoIterator<Item = ResourceDescriptor>) -> Self {
+        self.inputs = inputs.into_iter().collect();
+        self
+    }
+
+    pub fn with_parameter(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.parameters.insert(key.into(), value.into());
+        self
+    }
+}
+
+/// A validated operation assigned to one provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlannedOperation {
+    pub provider: String,
+    pub request: OperationRequest,
+}
+
+/// Ordered, serializable execution plan. Creating a plan never performs I/O.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecutionPlan {
+    pub version: u32,
+    pub steps: Vec<PlannedOperation>,
+}
+
+impl Default for ExecutionPlan {
+    fn default() -> Self { Self::new() }
+}
+
+impl ExecutionPlan {
+    pub fn new() -> Self {
+        Self { version: EXECUTION_PLAN_VERSION, steps: Vec::new() }
+    }
+
+    pub fn push(&mut self, step: PlannedOperation) {
+        self.steps.push(step);
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.version == EXECUTION_PLAN_VERSION,
+            "unsupported execution plan version {}",
+            self.version
+        );
+        for (index, step) in self.steps.iter().enumerate() {
+            anyhow::ensure!(
+                !step.provider.trim().is_empty(),
+                "execution plan step {} has an empty provider identifier",
+                index + 1
+            );
+            for resource in &step.request.inputs {
+                anyhow::ensure!(
+                    resource.provider.as_deref() == Some(step.provider.as_str()),
+                    "execution plan step {} targets provider '{}' but input resource '{}' belongs to {:?}",
+                    index + 1,
+                    step.provider,
+                    resource.id,
+                    resource.provider
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Result of one provider operation in an executed plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecutionStepResult {
+    pub step_index: usize,
+    pub provider: String,
+    pub output: Vec<ResourceDescriptor>,
+}
+
+/// Contract implemented by each resource backend.
+///
+/// Implementations must validate provider-specific parameters and enforce
+/// their own transactional/safety guarantees. The core performs a complete
+/// provider/capability preflight before calling the first `execute`.
+pub trait ResourceProvider: Send + Sync {
+    fn id(&self) -> &str;
+    fn capabilities(&self) -> ProviderCapabilities;
+    fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>>;
+}
+
+/// Build a plan step only when the provider advertises the requested operation
+/// and every input resource is owned by that provider.
+pub fn plan_operation(
+    provider: &dyn ResourceProvider,
+    request: OperationRequest,
+) -> anyhow::Result<PlannedOperation> {
+    let provider_id = provider.id();
+    anyhow::ensure!(!provider_id.trim().is_empty(), "provider identifier cannot be empty");
+    anyhow::ensure!(
+        provider.capabilities().supports(request.kind),
+        "provider '{}' does not support '{}' operations",
+        provider_id,
+        request.kind.as_str()
+    );
+    for resource in &request.inputs {
+        anyhow::ensure!(
+            resource.provider.as_deref() == Some(provider_id),
+            "resource '{}' belongs to provider {:?}, not '{}'",
+            resource.id,
+            resource.provider,
+            provider_id
+        );
+    }
+    Ok(PlannedOperation { provider: provider_id.to_owned(), request })
+}
+
+/// Execute a plan after validating every step. No provider is called if any
+/// provider is missing or any requested capability is unsupported.
+pub fn execute_plan(
+    plan: &ExecutionPlan,
+    providers: &HashMap<String, Arc<dyn ResourceProvider>>,
+) -> anyhow::Result<Vec<ExecutionStepResult>> {
+    plan.validate()?;
+
+    // Complete preflight before the first side effect.
+    for (index, step) in plan.steps.iter().enumerate() {
+        let provider = providers.get(&step.provider).with_context(|| {
+            format!("execution plan step {} requires unavailable provider '{}'", index + 1, step.provider)
+        })?;
+        anyhow::ensure!(
+            provider.id() == step.provider,
+            "provider registry key '{}' does not match provider identity '{}'",
+            step.provider,
+            provider.id()
+        );
+        if !provider.capabilities().supports(step.request.kind) {
+            bail!(
+                "provider '{}' does not support '{}' required by execution plan step {}",
+                step.provider,
+                step.request.kind.as_str(),
+                index + 1
+            );
+        }
+    }
+
+    let mut results = Vec::with_capacity(plan.steps.len());
+    for (index, step) in plan.steps.iter().enumerate() {
+        let provider = providers.get(&step.provider).expect("provider preflight completed");
+        let output = provider.execute(step)
+            .with_context(|| format!("provider '{}' failed execution plan step {}", step.provider, index + 1))?;
+        results.push(ExecutionStepResult {
+            step_index: index,
+            provider: step.provider.clone(),
+            output,
+        });
+    }
+    Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct FakeProvider {
+        id: &'static str,
+        capabilities: ProviderCapabilities,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl ResourceProvider for FakeProvider {
+        fn id(&self) -> &str { self.id }
+        fn capabilities(&self) -> ProviderCapabilities { self.capabilities.clone() }
+        fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(operation.request.inputs.clone())
+        }
+    }
+
+    fn provider(id: &'static str, operations: &[OperationKind], calls: Arc<AtomicUsize>) -> FakeProvider {
+        FakeProvider { id, capabilities: ProviderCapabilities::new(operations.iter().copied()), calls }
+    }
+
+    #[test]
+    fn planning_rejects_unsupported_operations_and_foreign_resources() -> anyhow::Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let backend = provider("queue", &[OperationKind::Read], calls);
+        assert!(plan_operation(&backend, OperationRequest::new(OperationKind::Delete)).is_err());
+
+        let foreign = ResourceDescriptor::new("users/1", "row", Some("db://users/1"))?
+            .with_provider("postgres");
+        let request = OperationRequest::new(OperationKind::Read).with_inputs([foreign]);
+        assert!(plan_operation(&backend, request).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn plan_serializes_and_preserves_provider_neutral_inputs() -> anyhow::Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let backend = provider("queue", &[OperationKind::Read], calls);
+        let resource = ResourceDescriptor::new("job/42", "job", Some("queue://42"))?
+            .with_provider("queue")
+            .with_attribute("status", "ready");
+        let step = plan_operation(
+            &backend,
+            OperationRequest::new(OperationKind::Read).with_inputs([resource.clone()]),
+        )?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(step);
+        plan.validate()?;
+
+        let encoded = serde_json::to_string(&plan)?;
+        let decoded: ExecutionPlan = serde_json::from_str(&encoded)?;
+        assert_eq!(decoded, plan);
+        assert_eq!(decoded.steps[0].request.inputs[0], resource);
+        Ok(())
+    }
+
+    #[test]
+    fn execution_preflights_all_steps_before_any_side_effect() -> anyhow::Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let queue = Arc::new(provider("queue", &[OperationKind::Read], calls.clone()));
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation {
+            provider: "queue".to_owned(),
+            request: OperationRequest::new(OperationKind::Read),
+        });
+        plan.push(PlannedOperation {
+            provider: "queue".to_owned(),
+            request: OperationRequest::new(OperationKind::Delete),
+        });
+        let registry = HashMap::from([("queue".to_owned(), queue as Arc<dyn ResourceProvider>)]);
+        assert!(execute_plan(&plan, &registry).is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn execution_preserves_order_and_returns_typed_outputs() -> anyhow::Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let queue = Arc::new(provider(
+            "queue",
+            &[OperationKind::Read, OperationKind::Write],
+            calls.clone(),
+        ));
+        let resource = ResourceDescriptor::new("job/42", "job", Some("queue://42"))?
+            .with_provider("queue");
+        let mut plan = ExecutionPlan::new();
+        for kind in [OperationKind::Read, OperationKind::Write] {
+            plan.push(plan_operation(
+                queue.as_ref(),
+                OperationRequest::new(kind).with_inputs([resource.clone()]),
+            )?);
+        }
+        let registry = HashMap::from([("queue".to_owned(), queue as Arc<dyn ResourceProvider>)]);
+        let results = execute_plan(&plan, &registry)?;
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].step_index, 0);
+        assert_eq!(results[1].step_index, 1);
+        assert_eq!(results[1].output, vec![resource]);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        Ok(())
+    }
+}
