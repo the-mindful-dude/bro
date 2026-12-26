@@ -79,7 +79,7 @@ mod tests {
         assert_eq!(value["metadata"]["command"], "create");
         assert_eq!(value["metadata"]["cwd"], "/workspace");
         assert_eq!(value["output"]["schema_version"], 2);
-        assert_eq!(value["output"]["resources"][0]["resource_type"], "file");
+        assert_eq!(value["output"]["items"][0]["kind"], "file");
         assert!(value["metadata"]["finished_at_unix_ms"].is_number());
         let legacy = serde_json::json!({
             "schema_version": 1, "exit_code": 0, "stdout": [], "stderr": [], "data": null,
