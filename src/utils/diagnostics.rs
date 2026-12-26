@@ -32,6 +32,21 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         Some(io::ErrorKind::IsADirectory) => Some(
             "The path refers to a directory, but this operation expects a file. Use the matching 'dir' command or choose a file path."
         ),
+        _ if lower.contains("permission denied") => Some(
+            "Check read/write/execute permissions on the source and every parent directory. Choose a destination you can write to; avoid elevated privileges unless the operation is trusted and requires them."
+        ),
+        _ if lower.contains("no such file") || lower.contains("cannot find the path") => Some(
+            "Check the path spelling and its parent directory. Relative paths use bro's working directory; use --cwd to change it. Run 'bro list <PARENT>' to inspect the location, or create the missing resource with 'bro create file <PATH>' / 'bro create dir <PATH>'."
+        ),
+        _ if lower.contains("not a directory") => Some(
+            "A path component is a file where a directory is required. Inspect the parent with 'bro list <PARENT>' and correct the destination path."
+        ),
+        _ if lower.contains("is a directory") => Some(
+            "This operation expects a file but found a directory. Use the matching 'dir' command or select a file path."
+        ),
+        _ if lower.contains("already exists") => Some(
+            "Choose a different destination, or use --force only when replacing the existing compatible resource is intended."
+        ),
         _ if lower.contains("cross-device") || lower.contains("cross filesystem") || lower.contains("cross-filesystem") || lower.contains("exdev") => Some(
             "The source and destination are on different filesystems. Use 'bro copy SOURCE DESTINATION' first, verify the copy, then remove the original with 'bro delete SOURCE'. For a non-empty directory, add --recursive. This keeps the original intact if copying fails."
         ),
@@ -118,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn already_actionable_messages_are_not_decorated_twice() {
+    fn text_only_traversal_errors_receive_recovery_guidance() {\n        assert!(format_message("Could not read directory: Permission denied").contains("permissions"));\n        assert!(format_message("Could not inspect path: No such file or directory").contains("bro list <PARENT>"));\n    }\n\n    #[test]\n    fn already_actionable_messages_are_not_decorated_twice() {
         let message = "failure\nhelp: already fixed";
         assert_eq!(format_message(message), message);
     }
