@@ -1,7 +1,7 @@
 use super::{Cli, Commands};
 use super::super::completion;
 use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
-use crate::cli::execution::{execute_config_command, execute_env_command, execute_pipeline};
+use crate::cli::execution::{execute_config_command, execute_env_command};
 use clap::Parser;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -59,7 +59,7 @@ pub(crate) fn run_cli() -> ExitCode {
                     if is_pipeline {
                         let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
                         match stages {
-                            Ok(stages) => execute_pipeline(&context, command, stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
+                            Ok(stages) => Application::new(context).execute_pipeline(command, stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
                             Err(error) => CommandReport::failure(format_error(&error)),
                         }
                     } else {
