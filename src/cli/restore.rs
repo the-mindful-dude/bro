@@ -38,6 +38,10 @@ impl RestoreManager {
     ) -> anyhow::Result<CommandReport> {
         let recovery = context.resolve_path(args.recovery_path);
         let destination = context.resolve_path(args.destination);
+        let recovery_name = recovery.file_name().and_then(|value| value.to_str()).unwrap_or_default();
+        if !recovery_name.starts_with(".bro-trash-") {
+            anyhow::bail!("restore source is not a bro recovery path: {}", recovery.display());
+        }
         let metadata = fs::symlink_metadata(&recovery)
             .with_context(|| format!("could not inspect recovery path '{}'", recovery.display()))?;
         let resource_type = if metadata.file_type().is_dir() {
@@ -49,14 +53,19 @@ impl RestoreManager {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."));
-        fs::metadata(destination_parent).with_context(|| {
+        let parent_metadata = fs::metadata(destination_parent).with_context(|| {
             format!("restore destination parent does not exist: '{}'", destination_parent.display())
         })?;
-        if fs::symlink_metadata(&destination).is_ok() {
-            anyhow::bail!(
+        if !parent_metadata.is_dir() {
+            anyhow::bail!("restore destination parent is not a directory: {}", destination_parent.display());
+        }
+        match fs::symlink_metadata(&destination) {
+            Ok(_) => anyhow::bail!(
                 "restore destination already exists: {}; choose a different destination or move the existing resource first",
                 destination.display()
-            );
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
         }
 
         let status = if context.dry_run {
