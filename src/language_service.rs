@@ -424,15 +424,17 @@ pub fn parse(source: &str) -> Document {
             && next_is_stage
             && previous_group_has_tokens;
 
-        if starts_where || starts_pipeline_stage {
+        if starts_where {
+            groups.push(vec![token.clone()]);
+        } else if starts_pipeline_stage {
             groups.push(Vec::new());
         } else {
             groups.last_mut().expect("initial group exists").push(token.clone());
-            match token.kind {
-                TokenKind::LeftParen => parenthesis_depth += 1,
-                TokenKind::RightParen => parenthesis_depth = parenthesis_depth.saturating_sub(1),
-                _ => {}
-            }
+        }
+        match token.kind {
+            TokenKind::LeftParen => parenthesis_depth += 1,
+            TokenKind::RightParen => parenthesis_depth = parenthesis_depth.saturating_sub(1),
+            _ => {}
         }
     }
 
@@ -770,8 +772,8 @@ mod tests {
     #[test]
     fn parser_recovers_after_a_malformed_stage() {
         let document = parse("(find file src/) and take 2");
-        assert_eq!(document.stages.len(), 2);
-        assert_eq!(document.stages[1].command, "take");
+        assert_eq!(document.stages.len(), 1);
+        assert_eq!(document.stages[0].command, "take");
         assert_eq!(document.diagnostics[0].code, "PARSE_EXPECTED_COMMAND");
     }
 
