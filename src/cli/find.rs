@@ -4,6 +4,8 @@ use crate::output::{filesystem::{ResourceRef, ResourceType}, report::CommandRepo
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
+use serde_json::Value;
+use bro::provider::{OperationKind, OperationRequest, PlannedOperation};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -67,24 +69,96 @@ impl FindArgs {
             None => None,
         }
     }
+
+    /// Translate CLI syntax into provider-neutral search intent. The root is
+    /// resolved by the filesystem CLI adapter; providers own search semantics.
+    pub(crate) fn provider_request(&self, context: &AppContext) -> anyhow::Result<OperationRequest> {
+        let (query, search_from, expected, auto) = match &self.action {
+            Some(FindCommands::File { query, search_from, auto }) =>
+                (query.clone(), search_from.clone(), Some("file"), *auto),
+            Some(FindCommands::Dir { query, search_from, auto }) =>
+                (query.clone(), search_from.clone(), Some("directory"), *auto),
+            None => (
+                Some(self.query.clone().context(
+                    "provide a search query, or use 'bro find file' / 'bro find dir' to list a resource type"
+                )?),
+                self.search_from.clone(),
+                None,
+                self.auto,
+            ),
+        };
+        let query = if expected == Some("directory") {
+            query.map(|value| value.trim_end_matches(|character| character == '/' || character == char::from(92)).to_string())
+        } else {
+            query
+        };
+        if query.as_deref() == Some("") { bail!("search query cannot be empty"); }
+        let root = context.resolve_path(search_from.unwrap_or_else(|| PathBuf::from(".")));
+        let mut request = OperationRequest::new(OperationKind::Search)
+            .with_parameter("root", root.to_string_lossy().to_string())
+            .with_parameter("query", query.map(Value::String).unwrap_or(Value::Null))
+            .with_parameter("case_insensitive", auto);
+        if let Some(kind) = expected {
+            request = request.with_parameter("kind", kind);
+        }
+        Ok(request)
+    }
 }
 
 pub(crate) struct FindManager;
 
 impl FindManager {
-    pub(crate) fn execute(&self, context: &AppContext, args: FindArgs) -> anyhow::Result<CommandReport> {
-        let (query, search_from, expected, auto) = match args.action {
-            Some(FindCommands::File { query, search_from, auto }) => (query, search_from, Some(FindType::File), auto),
-            Some(FindCommands::Dir { query, search_from, auto }) => (query, search_from, Some(FindType::Directory), auto),
-            None => (Some(args.query.context("provide a search query, or use 'bro find file' / 'bro find dir' to list a resource type")?), args.search_from, None, args.auto),
+    /// Filesystem search implementation invoked only by FilesystemProvider.
+    pub(crate) fn execute_provider(
+        &self,
+        context: &AppContext,
+        operation: &PlannedOperation,
+    ) -> anyhow::Result<CommandReport> {
+        anyhow::ensure!(operation.provider == "filesystem",
+            "find filesystem adapter received provider '{}'", operation.provider);
+        let parameter = |name: &str| -> anyhow::Result<&Value> {
+            operation.request.parameters.get(name)
+                .with_context(|| format!("filesystem search requires '{name}' parameter"))
         };
-        let query = if expected == Some(FindType::Directory) {
-            query.map(|value| value.trim_end_matches(|character| character == '/' || character == char::from(92)).to_string())
-        } else { query };
-        if query.as_deref() == Some("") { bail!("search query cannot be empty"); }
-        let root = context.resolve_path(search_from.unwrap_or_else(|| PathBuf::from(".")));
-        let metadata = fs::metadata(&root).with_context(|| format!("could not inspect search directory '{}'", root.display()))?;
-        if !metadata.is_dir() { bail!("search path is not a directory: {}", root.display()); }
+        let root = PathBuf::from(parameter("root")?.as_str()
+            .context("filesystem search root must be a string")?);
+        let query = match parameter("query")? {
+            Value::Null => None,
+            Value::String(value) => Some(value.clone()),
+            _ => bail!("filesystem search query must be a string or null"),
+        };
+        let expected = operation.request.parameters.get("kind")
+            .and_then(Value::as_str)
+            .map(|kind| match kind {
+                "file" => Ok(FindType::File),
+                "directory" => Ok(FindType::Directory),
+                other => bail!("unsupported filesystem search kind '{other}'"),
+            })
+            .transpose()?;
+        let auto = operation.request.parameters.get("case_insensitive")
+            .and_then(Value::as_bool).unwrap_or(false);
+        Self::search(context, root, query, expected, auto)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn execute(&self, context: &AppContext, args: FindArgs) -> anyhow::Result<CommandReport> {
+        let request = args.provider_request(context)?;
+        let operation = PlannedOperation { provider: "filesystem".into(), request };
+        self.execute_provider(context, &operation)
+    }
+
+    fn search(
+        context: &AppContext,
+        root: PathBuf,
+        query: Option<String>,
+        expected: Option<FindType>,
+        auto: bool,
+    ) -> anyhow::Result<CommandReport> {
+        let metadata = fs::symlink_metadata(&root)
+            .with_context(|| format!("could not inspect search directory '{}'", root.display()))?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            bail!("search path is not a real directory: {}", root.display());
+        }
 
         let spinner = context.ui.spinner(format!("Searching {}", root.display()));
         let mut report = CommandReport::empty();
