@@ -21,7 +21,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 #[derive(Debug, Parser)]
-#[command(name = "bro", version, about = "A filesystem management CLI.")]
+#[command(name = "bro", version, about = "A plain-language resource management CLI.")]
 pub(crate) struct Cli {
     #[command(subcommand)] command: Commands,
     #[arg(short, long, global = true)] force: bool,
