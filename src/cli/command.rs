@@ -335,10 +335,10 @@ mod tests {
             ResourceRef::new("/workspace/docs/readme.md", ResourceType::File),
             ResourceRef::new("/workspace/src", ResourceType::Directory),
         ];
-        let by_name = WherePredicate::Name(MatchOperator::EndsWith, ".rs".to_string());
+        let by_name = WhereExpr::Predicate(WherePredicate::Name(MatchOperator::EndsWith, ".rs".to_string()));
         let selected = resources.iter().filter(|resource| by_name.matches(&resource.descriptor())).collect::<Vec<_>>();
         assert_eq!(selected.len(), 2);
-        let by_path = WherePredicate::Path(MatchOperator::Contains, "/docs/".to_string());
+        let by_path = WhereExpr::Predicate(WherePredicate::Path(MatchOperator::Contains, "/docs/".to_string()));
         let selected = resources.iter().filter(|resource| by_path.matches(&resource.descriptor())).collect::<Vec<_>>();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].path, PathBuf::from("/workspace/docs/readme.md"));
