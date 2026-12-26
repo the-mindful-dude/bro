@@ -1,3 +1,4 @@
+use crate::config::ConfigFile;
 use crate::utils::ui::Ui;
 use std::path::{Path, PathBuf};
 
@@ -6,7 +7,8 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)]
 pub struct AppContext {
     pub cwd: PathBuf,
-    pub config_path: Option<PathBuf>,
+    pub config_path: PathBuf,
+    pub config: ConfigFile,
     pub verbose: bool,
     pub quiet: bool,
     pub force: bool,
