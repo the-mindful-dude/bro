@@ -10,7 +10,7 @@ use super::recover::RecoverArgs;
 use super::write::WriteArgs;
 use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, default_config_path, parse_typed_value};
-use crate::output::{contract::ResourceType, report::CommandReport, response::CommandResponse};
+use crate::output::{report::CommandReport, response::CommandResponse};
 use crate::utils::{diagnostics::format_error, time::unix_timestamp_ms, ui::Ui};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
@@ -243,7 +243,8 @@ fn write_json(response: &CommandResponse) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::contract::{CommandOutput, ResourceDescriptor, ResourceRef};
+    use crate::output::contract::{CommandOutput, ResourceDescriptor};
+    use crate::output::filesystem::{ResourceRef, ResourceType};
     use crate::language::{CompareOperator, MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, parse_age, parse_size};
     use crate::cli::execution::{resources_from_report, selection_report};
 
