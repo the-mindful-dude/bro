@@ -10,3 +10,4 @@ pub(crate) mod write;
 pub(crate) mod restore;
 pub(crate) mod recover;
 pub(crate) mod execution;
+pub(crate) mod filesystem_provider;
