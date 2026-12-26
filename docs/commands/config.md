@@ -40,3 +40,16 @@ bro config unset force
 - `--config FILE` and `BRO_CONFIG` select an alternate configuration file.
 
 See the [individual config subcommands](config-set.md).
+
+
+## Recovery retention
+
+`recovery.retention_days` configures the age threshold used by the explicit `bro recover purge --retention` operation. For example:
+
+```bash
+bro config set recovery.retention_days 30
+bro config get recovery.retention_days
+bro recover purge --retention --yes --dry-run
+```
+
+This setting never triggers background or automatic deletion.
