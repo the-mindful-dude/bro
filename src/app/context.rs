@@ -134,3 +134,60 @@ mod tests {
         assert!(glob_matches("資料-?.md", "資料-a.md"));
     }
 }
+
+#[cfg(test)]
+mod exclusion_tests {
+    use super::*;
+    use crate::config::ConfigFile;
+    use crate::utils::ui::Ui;
+    use std::path::PathBuf;
+
+    fn context(excludes: &[&str], exclude_defaults: bool) -> AppContext {
+        AppContext {
+            cwd: PathBuf::from("/workspace"),
+            config_path: None,
+            config: ConfigFile::default(),
+            env: Map::new(),
+            verbose: false,
+            quiet: true,
+            force: false,
+            recursive: false,
+            yes: false,
+            json: false,
+            dry_run: false,
+            excludes: excludes.iter().map(|value| (*value).to_owned()).collect(),
+            exclude_defaults,
+            ui: Ui::new(true, false),
+        }
+    }
+
+    #[test]
+    fn exclusions_match_globbed_basenames_and_keep_exact_name_behavior() {
+        let ctx = context(&["*.log", "node_modules"], false);
+        let root = Path::new("/workspace/project");
+        assert!(ctx.is_excluded(root, &root.join("server.log")));
+        assert!(ctx.is_excluded(root, &root.join("nested/trace.log")));
+        assert!(ctx.is_excluded(root, &root.join("node_modules")));
+        assert!(!ctx.is_excluded(root, &root.join("server.log.old")));
+        assert!(!ctx.is_excluded(root, &root.join("src/main.rs")));
+    }
+
+    #[test]
+    fn exclusions_match_globbed_relative_paths_at_any_directory_boundary() {
+        let ctx = context(&["src/**/*.generated.ts", "cache/**"], false);
+        let root = Path::new("/workspace/project");
+        assert!(ctx.is_excluded(root, &root.join("src/app.generated.ts")));
+        assert!(ctx.is_excluded(root, &root.join("src/features/app.generated.ts")));
+        assert!(ctx.is_excluded(root, &root.join("nested/cache/item.bin")));
+        assert!(!ctx.is_excluded(root, &root.join("src/app.ts")));
+        assert!(!ctx.is_excluded(root, &root.join("tests/app.generated.ts")));
+    }
+
+    #[test]
+    fn default_exclusions_remain_opt_in_and_unchanged() {
+        let root = Path::new("/workspace/project");
+        assert!(!context(&[], false).is_excluded(root, &root.join("target")));
+        assert!(context(&[], true).is_excluded(root, &root.join("target")));
+        assert!(context(&[], true).is_excluded(root, &root.join("src/node_modules")));
+    }
+}
