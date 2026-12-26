@@ -169,6 +169,20 @@ pub struct CompilationOutput {
 pub trait CompilerBackend: Send + Sync {
     fn id(&self) -> &str;
     fn supports(&self, language: &str, target: Option<&str>) -> bool;
+
+    /// Whether this backend can implement a particular inter-component
+    /// boundary. The conservative default permits direct calls only within
+    /// one language; serialization and foreign ABIs require an explicit
+    /// backend opt-in.
+    fn supports_boundary(
+        &self,
+        from_language: &str,
+        to_language: &str,
+        boundary: &BoundaryContract,
+    ) -> bool {
+        matches!(boundary, BoundaryContract::Direct) && from_language == to_language
+    }
+
     fn compile(
         &self,
         unit: &CompilationUnit,
@@ -264,6 +278,22 @@ pub fn compile(
                 backend.id(), component.language, options.target), None))
         .collect::<Vec<_>>();
     if !unsupported.is_empty() { return Err(unsupported); }
+    let mut unsupported_boundaries = Vec::new();
+    for binding in &unit.bindings {
+        let from = unit.components.iter().find(|component| component.id == binding.from.component);
+        let to = unit.components.iter().find(|component| component.id == binding.to.component);
+        if let (Some(from), Some(to)) = (from, to) {
+            if !backend.supports_boundary(&from.language, &to.language, &binding.boundary) {
+                unsupported_boundaries.push(issue(
+                    "IR_BACKEND_UNSUPPORTED_BOUNDARY",
+                    format!("backend '{}' does not support the {:?} boundary from '{}' to '{}'",
+                        backend.id(), binding.boundary, from.language, to.language),
+                    binding.origin.clone(),
+                ));
+            }
+        }
+    }
+    if !unsupported_boundaries.is_empty() { return Err(unsupported_boundaries); }
     backend.compile(unit, options)
 }
 
@@ -352,6 +382,9 @@ mod tests {
     impl CompilerBackend for FakeBackend {
         fn id(&self) -> &str { "fake" }
         fn supports(&self, language: &str, _: Option<&str>) -> bool { matches!(language, "rust" | "go") }
+        fn supports_boundary(&self, from: &str, to: &str, boundary: &BoundaryContract) -> bool {
+            from == "rust" && to == "go" && matches!(boundary, BoundaryContract::Serialized { format } if format == "json")
+        }
         fn compile(&self, unit: &CompilationUnit, _: &CompileOptions) -> Result<CompilationOutput, Vec<IrDiagnostic>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(CompilationOutput { artifacts: unit.components.iter().map(|component| CompilationArtifact {
@@ -398,6 +431,16 @@ mod tests {
         assert!(errors.iter().any(|error| error.code == "IR_DUPLICATE_COMPONENT"));
         assert!(errors.iter().any(|error| error.code == "IR_UNKNOWN_BINDING_PORT"));
         assert!(errors.iter().any(|error| error.code == "IR_DEPENDENCY_CYCLE"));
+    }
+
+    #[test]
+    fn rejects_cross_language_direct_calls_without_an_explicit_abi_capability() {
+        let backend = FakeBackend { calls: AtomicUsize::new(0) };
+        let mut program = unit();
+        program.bindings[0].boundary = BoundaryContract::Direct;
+        let errors = compile(&backend, &program, &CompileOptions::default()).unwrap_err();
+        assert!(errors.iter().any(|error| error.code == "IR_BACKEND_UNSUPPORTED_BOUNDARY"));
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]
