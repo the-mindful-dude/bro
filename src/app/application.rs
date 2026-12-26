@@ -1,4 +1,4 @@
-use crate::cli::{command::Commands, find::FindManager, list::ListManager, restore::RestoreManager, recover::RecoverManager};
+use crate::cli::{command::Commands, list::ListManager, restore::RestoreManager, recover::RecoverManager};
 use crate::output::report::CommandReport;
 use crate::utils::diagnostics::format_message;
 use crate::cli::filesystem_provider::FilesystemProvider;
@@ -31,7 +31,7 @@ impl Application {
             Commands::Restore(args) => RestoreManager.execute(&self.context, args),
             Commands::Recover(args) => RecoverManager.execute(&self.context, args),
             Commands::Move(args) => self.execute_provider(args.into_provider_request(&self.context)?),
-            Commands::Find(args) => FindManager.execute(&self.context, args),
+            Commands::Find(args) => self.execute_provider(args.provider_request(&self.context)?),
             Commands::List(args) => {
                 let request = args.provider_request(&self.context)?;
                 let report = self.execute_provider(request)?;
