@@ -28,7 +28,7 @@ impl Application {
     /// Execute a top-level filesystem mutation through the same provider
     /// registry used by pipeline stages and embedded library consumers.
     fn execute_provider(&self, request: OperationRequest) -> anyhow::Result<CommandReport> {
-        let filesystem = Arc::new(FilesystemProvider::new(self.context.clone()));
+        let filesystem = Arc::new(FilesystemProvider::new(clone_context(&self.context)));
         let mut providers = ProviderRegistry::new();
         providers.register(filesystem.clone())?;
         let planned = plan_operation(filesystem.as_ref(), request)?;
@@ -39,4 +39,100 @@ impl Application {
         anyhow::ensure!(results.len() == 1, "filesystem provider returned an unexpected number of execution results");
         filesystem.take_report()
     }
+
+fn clone_context(context: &AppContext) -> AppContext {
+    AppContext {
+        cwd: context.cwd.clone(),
+        config_path: context.config_path.clone(),
+        config: context.config.clone(),
+        env: context.env.clone(),
+        verbose: context.verbose,
+        quiet: context.quiet,
+        force: context.force,
+        recursive: context.recursive,
+        yes: context.yes,
+        json: context.json,
+        dry_run: context.dry_run,
+        excludes: context.excludes.clone(),
+        exclude_defaults: context.exclude_defaults,
+        ui: context.ui.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::command::{Cli, Commands};
+    use crate::utils::ui::Ui;
+    use clap::Parser;
+    use std::path::PathBuf;
+    use tempfile::tempdir;
+
+    fn context(cwd: PathBuf, force: bool, dry_run: bool) -> AppContext {
+        AppContext {
+            cwd, config_path: None, config: crate::config::ConfigFile::default(),
+            env: Default::default(), verbose: false, quiet: true, force,
+            recursive: false, yes: true, json: true, dry_run,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        }
+    }
+
+    #[test]
+    fn top_level_copy_move_and_write_execute_through_the_provider_registry() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        std::fs::write(root.join("source.txt"), "provider source")?;
+        std::fs::create_dir(root.join("copies"))?;
+        let app = Application::new(context(root.to_path_buf(), false, false));
+
+        let copy = Cli::try_parse_from(["bro", "copy", "source.txt", "copies/"])?;
+        let Commands::Copy(copy) = copy.command else { unreachable!() };
+        let copied = app.execute(Commands::Copy(copy))?;
+        assert_eq!(copied.exit_code, 0);
+        assert_eq!(std::fs::read_to_string(root.join("copies/source.txt"))?, "provider source");
+
+        let move_args = Cli::try_parse_from(["bro", "move", "copies/source.txt", "moved.txt"])?;
+        let Commands::Move(move_args) = move_args.command else { unreachable!() };
+        let moved = app.execute(Commands::Move(move_args))?;
+        assert_eq!(moved.exit_code, 0);
+        assert!(!root.join("copies/source.txt").exists());
+        assert_eq!(std::fs::read_to_string(root.join("moved.txt"))?, "provider source");
+
+        let write_args = Cli::try_parse_from(["bro", "write", "moved.txt", "--content", "updated"])?;
+        let Commands::Write(write_args) = write_args.command else { unreachable!() };
+        let written = app.execute(Commands::Write(write_args))?;
+        assert_eq!(written.exit_code, 0);
+        assert_eq!(std::fs::read_to_string(root.join("moved.txt"))?, "updated");
+        Ok(())
+    }
+
+    #[test]
+    fn provider_backed_top_level_commands_preserve_dry_run_semantics() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        std::fs::write(root.join("source.txt"), "source")?;
+        std::fs::create_dir(root.join("copies"))?;
+        let app = Application::new(context(root.to_path_buf(), false, true));
+        let copy = Cli::try_parse_from(["bro", "copy", "source.txt", "copies/"])?;
+        let Commands::Copy(copy) = copy.command else { unreachable!() };
+        let report = app.execute(Commands::Copy(copy))?;
+        assert_eq!(report.exit_code, 0);
+        assert!(!root.join("copies/source.txt").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn provider_backed_write_keeps_force_conflict_policy() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        std::fs::write(root.join("existing.txt"), "preserve")?;
+        let app = Application::new(context(root.to_path_buf(), false, false));
+        let write = Cli::try_parse_from(["bro", "write", "existing.txt", "--content", "replace"])?;
+        let Commands::Write(write) = write.command else { unreachable!() };
+        let report = app.execute(Commands::Write(write))?;
+        assert_ne!(report.exit_code, 0);
+        assert_eq!(std::fs::read_to_string(root.join("existing.txt"))?, "preserve");
+        Ok(())
+    }
+}
 }
