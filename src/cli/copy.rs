@@ -1,6 +1,6 @@
 use crate::app::context::AppContext;
 use crate::filesystem::copy::{copy_dir_with_progress, copy_file_with_progress};
-use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::CommandReport};
+use crate::output::{contract::CommandOutput, filesystem::{ResourceRef, ResourceType}, report::CommandReport};
 use crate::utils::diagnostics::format_error;
 
 use anyhow::{Context, bail};
