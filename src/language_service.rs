@@ -6,6 +6,9 @@
 //! as diagnostics rather than treated as a process-level failure.
 
 use crate::resource::ResourceDescriptor;
+
+/// Target-neutral composition IR and replaceable code-generation contracts.
+pub mod ir;
 use serde::{Deserialize, Serialize};
 
 /// Half-open UTF-8 byte range in the original source buffer.
