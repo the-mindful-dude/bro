@@ -239,6 +239,16 @@ mod tests {
     }
 
     #[test]
+    fn accepts_legacy_version_one_filesystem_output() {
+        let legacy = CommandOutput {
+            schema_version: 1,
+            items: Vec::new(),
+            resources: vec![ResourceRef::new("/workspace/legacy.txt", ResourceType::File)],
+        };
+        assert!(legacy.validate().is_ok());
+    }
+
+    #[test]
     fn rejects_relative_legacy_filesystem_paths() {
         let output = CommandOutput::filesystem([ResourceRef::new("relative/path", ResourceType::File)]);
         assert!(output.validate().is_err());
