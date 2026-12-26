@@ -329,7 +329,7 @@ mod tests {
             env: Map::new(),
             verbose: false,
             quiet: true,
-            force: false,
+            force: true,
             recursive: true,
             yes: true,
             json: true,
@@ -534,7 +534,8 @@ mod tests {
             &registry,
             provider.as_ref(),
             OperationRequest::new(OperationKind::Discover)
-                .with_parameter("root", root.to_string_lossy().into_owned()),
+                .with_parameter("root", root.to_string_lossy().into_owned())
+                .with_parameter("recursive", false),
         )?;
         assert_eq!(output.len(), 1);
         assert_eq!(output[0].kind.as_str(), "directory");
