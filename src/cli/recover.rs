@@ -239,7 +239,7 @@ mod tests {
         let recovery = crate::filesystem::delete::quarantine(&original)?;
         let mut ctx = context(temp.path().to_path_buf());
         ctx.dry_run = true;
-        let planned = RecoverManager.execute(&ctx, args(RecoverAction::Purge { path: ".".into(), older_than: None, all: true }))?;
+        let planned = RecoverManager.execute(&ctx, args(RecoverAction::Purge { path: ".".into(), older_than: None, all: true, retention: false }))?;
         assert_eq!(planned.data.unwrap()["planned"], 1);
         assert!(recovery.exists());
         ctx.dry_run = false;
