@@ -240,10 +240,9 @@ fn execute_pipeline_stage(
             let results = providers.execute(&plan)?;
             anyhow::ensure!(results.len() == 1,
                 "filesystem provider returned an unexpected number of execution results");
-            // Preserve the command manager's complete report (per-item status,
-            // byte counts, recovery metadata and diagnostics) while the
-            // registry remains responsible for provider validation/execution.
-            filesystem.take_report()
+            // The provider returns its structured command metadata alongside
+            // typed resources; no out-of-band mutable report channel is needed.
+            FilesystemProvider::report_from_execution(&results[0])
         },
     }
 }
