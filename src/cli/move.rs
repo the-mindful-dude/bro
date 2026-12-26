@@ -382,4 +382,38 @@ mod tests {
         Ok(())
     }
 
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn failed_cross_filesystem_force_move_restores_previous_destination() -> anyhow::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let source_root = tempdir()?;
+        let destination_root = tempfile::tempdir_in("/dev/shm")?;
+        if fs::metadata(source_root.path())?.dev() == fs::metadata(destination_root.path())?.dev() {
+            return Ok(());
+        }
+        fs::write(source_root.path().join("source.txt"), "source remains")?;
+        fs::write(destination_root.path().join("destination.txt"), "old destination")?;
+        let mut context = ctx(source_root.path().to_path_buf());
+        context.force = true;
+        let result = MoveManager.execute(
+            &context,
+            MoveArgs {
+                action: None,
+                paths: vec!["source.txt".into(), destination_root.path().join("destination.txt")],
+                to: None,
+            },
+        );
+        assert!(result.is_err());
+        let error = result.expect_err("cross-filesystem rename should fail").to_string();
+        assert!(error.contains("cross-filesystem") || error.contains("cross-device"));
+        assert_eq!(fs::read_to_string(source_root.path().join("source.txt"))?, "source remains");
+        assert_eq!(fs::read_to_string(destination_root.path().join("destination.txt"))?, "old destination");
+        let backups = fs::read_dir(destination_root.path())?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".bro-backup-"))
+            .count();
+        assert_eq!(backups, 0);
+        Ok(())
+    }
 }
