@@ -49,3 +49,70 @@ fn public_diagnostics_can_be_used_without_cli_or_terminal_state() {
     let message = bro::diagnostics::format_message("destination already exists");
     assert!(message.contains("Choose another destination"));
 }
+
+#[test]
+fn public_source_parser_returns_stable_spans_and_diagnostics() {
+    let source = "find file src/ where type = file and take 5";
+    let document = bro::language::parse(source);
+    assert_eq!(document.stages.len(), 3);
+    assert_eq!(document.stages[0].command, "find");
+    assert_eq!(document.stages[1].command, "where");
+    assert_eq!(document.stages[2].command, "take");
+    assert!(document.diagnostics.is_empty());
+    assert_eq!(
+        &source[document.stages[2].range.start..document.stages[2].range.end],
+        "take 5"
+    );
+}
+
+#[test]
+fn public_source_parser_handles_incomplete_editor_input() {
+    let document = bro::language::parse("write file \"unfinished");
+    assert!(document.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == "LEX_UNTERMINATED_STRING"
+    }));
+    assert!(!document.stages.is_empty());
+}
+
+#[test]
+fn public_provider_api_preflights_before_executing_any_step() -> anyhow::Result<()> {
+    use bro::provider::{
+        execute_plan, ExecutionPlan, OperationKind, OperationRequest, PlannedOperation,
+        ProviderCapabilities, ResourceProvider,
+    };
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct TestProvider(Arc<AtomicUsize>);
+    impl ResourceProvider for TestProvider {
+        fn id(&self) -> &str { "memory" }
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities::new([OperationKind::Read])
+        }
+        fn execute(
+            &self,
+            operation: &PlannedOperation,
+        ) -> anyhow::Result<Vec<ResourceDescriptor>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(operation.request.inputs.clone())
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let provider: Arc<dyn ResourceProvider> = Arc::new(TestProvider(calls.clone()));
+    let mut plan = ExecutionPlan::new();
+    plan.push(PlannedOperation {
+        provider: "memory".to_owned(),
+        request: OperationRequest::new(OperationKind::Read),
+    });
+    plan.push(PlannedOperation {
+        provider: "memory".to_owned(),
+        request: OperationRequest::new(OperationKind::Delete),
+    });
+    let providers = HashMap::from([("memory".to_owned(), provider)]);
+
+    assert!(execute_plan(&plan, &providers).is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
