@@ -991,3 +991,121 @@ mod tests {
         assert_eq!(output.resources.len(), 1);
         assert_eq!(output.resources[0].resource_type, ResourceType::File);
         let data = report.data.as_ref().unwrap();
+        assert_eq!(data["stages"][1]["data"]["items"][0]["status"], "planned");
+        assert_eq!(data["stages"][2]["data"]["items"][0]["status"], "planned");
+        assert_eq!(data["stages"][2]["output"]["resources"][0]["resource_type"], "file");
+        Ok(())
+    }
+
+    #[test]
+    fn statically_invalid_pipeline_is_rejected_before_initial_command_mutates() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            force: false, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "create", "file", "first.txt"])?.command;
+        let stages = vec![PipelineStage::parse(&["create", "file", "child.txt"].map(OsString::from))?];
+        assert!(execute_pipeline(&context, first, stages).is_err());
+        assert!(!temp.path().join("first.txt").exists());
+        Ok(())
+    }
+    #[test]
+    fn pipelines_can_copy_then_delete_using_the_same_typed_contract() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        std::fs::create_dir(temp.path().join("docs"))?;
+        std::fs::write(temp.path().join("docs/notes.txt"), "needle")?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            force: false, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "find", "file", "needle", "."])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["copy", "to", "backup/"].map(OsString::from))?,
+            PipelineStage::parse(&["delete", "file"].map(OsString::from))?,
+        ];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 0);
+        assert!(temp.path().join("docs/notes.txt").is_file());
+        assert!(!temp.path().join("backup/notes.txt").exists());
+        assert!(report.output.as_ref().unwrap().resources.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn pipeline_stage_parser_accepts_resource_type_aliases() -> anyhow::Result<()> {
+        let create = PipelineStage::parse(&["create", "dir", "child"].map(OsString::from))?;
+        assert!(matches!(create, PipelineStage::Create(ResourceType::Directory, _)));
+        let delete = PipelineStage::parse(&["delete", "directory"].map(OsString::from))?;
+        assert!(matches!(delete, PipelineStage::Delete(Some(ResourceType::Directory))));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_pipeline_stage_prevents_later_mutations() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        std::fs::create_dir(temp.path().join("docs"))?;
+        std::fs::write(temp.path().join("docs/README.md"), "preserve")?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            force: false, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "find", "dir", "docs", "."])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["create", "file", "README.md"].map(OsString::from))?,
+            PipelineStage::parse(&["write", "file", "overwrite"].map(OsString::from))?,
+        ];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 1);
+        assert_eq!(std::fs::read_to_string(temp.path().join("docs/README.md"))?, "preserve");
+        Ok(())
+    }
+
+}
+
+
+
+    #[test]
+    fn cli_parses_config_and_env_management_commands() {
+        assert!(Cli::try_parse_from(["bro", "config", "set", "recursive", "true"]).is_ok());
+        assert!(Cli::try_parse_from(["bro", "config", "get", "recursive"]).is_ok());
+        assert!(Cli::try_parse_from(["bro", "env", "set", "PORT", "8080"]).is_ok());
+        assert!(Cli::try_parse_from(["bro", "env", "list"]).is_ok());
+    }
+
+#[cfg(test)]
+mod cli_parse_tests {
+    use super::*;
+    #[test] fn parses_shorthand_create() { assert!(Cli::try_parse_from(["bro", "create", "main.ts", "packages/"]).is_ok()); }
+    #[test] fn parses_shorthand_copy() { assert!(Cli::try_parse_from(["bro", "copy", "src/", "resource/"]).is_ok()); }
+    #[test] fn parses_multiple_copy_sources() { assert!(Cli::try_parse_from(["bro", "copy", "src/", "packages/", "-t", "project/"]).is_ok()); }
+    #[test] fn parses_shorthand_delete() { assert!(Cli::try_parse_from(["bro", "delete", "old.txt"]).is_ok()); }
+    #[test] fn parses_explicit_delete() { assert!(Cli::try_parse_from(["bro", "delete", "dir", "cache/"]).is_ok()); }
+    #[test] fn parses_shorthand_move() { assert!(Cli::try_parse_from(["bro", "move", "src/", "resource/"]).is_ok()); }
+    #[test] fn parses_multiple_move_sources() { assert!(Cli::try_parse_from(["bro", "move", "a.txt", "b.txt", "-t", "backup/"]).is_ok()); }
+    #[test] fn parses_shorthand_find() { assert!(Cli::try_parse_from(["bro", "find", "needle", "./src/"]).is_ok()); }
+    #[test] fn parses_typed_file_find_with_auto() { assert!(Cli::try_parse_from(["bro", "find", "file", "needle", "./src/", "--auto"]).is_ok()); }
+    #[test] fn parses_typed_directory_find() { assert!(Cli::try_parse_from(["bro", "find", "dir", "packages", "./"]).is_ok()); }
+    #[test] fn parses_find_file_listing() { assert!(Cli::try_parse_from(["bro", "find", "file"]).is_ok()); }
+    #[test] fn parses_find_directory_listing() { assert!(Cli::try_parse_from(["bro", "find", "dir"]).is_ok()); }
+    #[test] fn parses_recursive_list_with_repeated_excludes() { assert!(Cli::try_parse_from(["bro", "list", "dir", ".", "-r", "-e", "node_modules", "-e", "docs", "--exclude-defaults"]).is_ok()); }
+    #[test] fn parses_file_list_with_path() { assert!(Cli::try_parse_from(["bro", "list", "file", "./src"]).is_ok()); }
+    #[test] fn parses_shorthand_list_path() { assert!(Cli::try_parse_from(["bro", "list", "."]).is_ok()); }
+    #[test] fn parses_shorthand_recursive_list_path() { assert!(Cli::try_parse_from(["bro", "list", ".", "-r"]).is_ok()); }
+    #[test] fn treats_terminal_and_as_a_write_value() { let args = ["bro", "find", "file", "needle", "and"].map(OsString::from); assert_eq!(split_pipeline(&args).unwrap().len(), 1); }
+    #[test] fn parses_write_command() { assert!(Cli::try_parse_from(["bro", "write", "README.md", "--content", "Hello"]).is_ok()); }
+    #[test] fn parses_pipeline_global_force_after_final_stage() {
+        let segments = vec![["find", "dir", "docs"].into_iter().map(OsString::from).collect(), ["write", "file", "Hello", "--force"].into_iter().map(OsString::from).collect()];
+        let (_, globals) = hoist_global_options(segments);
+        assert_eq!(globals, vec![OsString::from("--force")]);
+    }
+}
