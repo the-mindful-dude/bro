@@ -92,13 +92,12 @@ mod tests {
     use crate::app::context::AppContext;
     use crate::config::ConfigFile;
     use crate::output::report::CommandReport;
-    use crate::utils::ui::Ui;
     use std::ffi::OsString;
     use crate::output::contract::{CommandOutput, ResourceDescriptor};
     use crate::output::filesystem::{ResourceRef, ResourceType};
     use serde_json::{Value, json};
-    use crate::language::{MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, hoist_global_options, parse_age, parse_size, split_pipeline};
-    use crate::cli::execution::{execute_config_command, execute_env_command, resources_from_report, selection_report};
+    use crate::language::{MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, parse_age, parse_size, split_pipeline};
+    use crate::cli::execution::{execute_config_command, execute_env_command, resources_from_report, selection_report, execute_pipeline};
 
     #[test]
     fn where_filters_provider_defined_attributes_and_opaque_locations() -> anyhow::Result<()> {
