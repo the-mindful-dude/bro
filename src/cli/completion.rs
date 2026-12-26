@@ -132,7 +132,7 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
     match args.last().map(String::as_str) {
         Some("copy"|"move") => out.push("to".into()),
         Some("sort") => out.extend(["name".into(),"path".into()]),
-        Some("recover") => out.extend(["list".into(), "purge".into(), "--older-than".into(), "--all".into()]),
+        Some("recover") => out.extend(["list".into(), "purge".into(), "--older-than".into(), "--all".into(), "--retention".into()]),
         Some("config"|"env") => out.extend(["set".into(),"get".into(),"list".into(),"unset".into()]),
         Some("set"|"get"|"unset") if command == "config" => out.extend(["force".into(),"recursive".into(),"quiet".into(),"verbose".into(),"yes".into(),"excludes".into(),"exclude_defaults".into()]),
         Some("set"|"get"|"unset") if command == "env" => out.extend(["API_ENDPOINT".into(),"API_KEY".into(),"NODE_ENV".into()]),
