@@ -98,22 +98,6 @@ impl CreateArgs {
 pub(crate) struct CreateManager;
 
 impl CreateManager {
-    pub(crate) fn execute(
-        &self,
-        context: &AppContext,
-        args: CreateArgs,
-    ) -> anyhow::Result<CommandReport> {
-        match args.action {
-            Some(CreateCommands::File { paths }) => {
-                self.create_many(context, paths, Some(ResourceType::File))
-            }
-            Some(CreateCommands::Dir { paths }) => {
-                self.create_many(context, paths, Some(ResourceType::Directory))
-            }
-            None => self.create_many(context, args.paths, None),
-        }
-    }
-
     pub(crate) fn execute_provider_targets(
         &self,
         context: &AppContext,
