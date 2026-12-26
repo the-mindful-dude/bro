@@ -555,6 +555,36 @@ mod tests {
     }
 
     #[test]
+    fn registry_results_carry_cli_report_metadata_without_mutable_side_channels() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let filesystem = Arc::new(FilesystemProvider::new(context(temp.path().to_path_buf(), false)));
+        let mut registry = ProviderRegistry::new();
+        registry.register(filesystem.clone())?;
+
+        let target = temp.path().join("created.txt");
+        let request = OperationRequest::new(OperationKind::Create)
+            .with_parameter("targets", json!([target.to_string_lossy().into_owned()]));
+        let planned = plan_operation(filesystem.as_ref(), request)?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(planned);
+
+        let results = registry.execute(&plan)?;
+        assert_eq!(results.len(), 1);
+        let metadata = results[0].metadata.as_ref().expect("filesystem report metadata");
+        assert_eq!(metadata["exit_code"], 0);
+        assert_eq!(metadata["data"]["total"], 1);
+        assert_eq!(metadata["messages"][0]["level"], "success");
+
+        let report = FilesystemProvider::report_from_execution(&results[0])?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        assert_eq!(report.output.as_ref().unwrap().items.len(), 1);
+        assert!(report.messages.iter().any(|message| message.text.contains("Created file")));
+        assert!(target.is_file());
+        Ok(())
+    }
+
+    #[test]
     fn registry_executes_create_write_copy_move_and_reversible_delete() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let root = temp.path();
