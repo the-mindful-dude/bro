@@ -122,6 +122,47 @@ mod tests {
     }
 
     #[test]
+    fn top_level_create_and_reversible_delete_execute_through_provider_registry() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        let app = Application::new(context(root.to_path_buf(), false, false));
+
+        let create = Cli::try_parse_from(["bro", "create", "file", "notes.txt", "nested/data.json"])?;
+        let Commands::Create(create) = create.command else { unreachable!() };
+        let created = app.execute(Commands::Create(create))?;
+        assert_eq!(created.exit_code, 0);
+        assert!(root.join("notes.txt").is_file());
+        assert!(root.join("nested/data.json").is_file());
+
+        let delete = Cli::try_parse_from(["bro", "delete", "file", "notes.txt"])?;
+        let Commands::Delete(delete) = delete.command else { unreachable!() };
+        let deleted = app.execute(Commands::Delete(delete))?;
+        assert_eq!(deleted.exit_code, 0);
+        assert!(!root.join("notes.txt").exists());
+        let recovery = PathBuf::from(
+            deleted.data.as_ref().unwrap()["items"][0]["recovery_path"].as_str().unwrap()
+        );
+        assert!(recovery.is_file());
+        assert!(recovery.file_name().unwrap().to_string_lossy().starts_with(".bro-trash-"));
+        Ok(())
+    }
+
+    #[test]
+    fn top_level_permanent_delete_flag_is_preserved_by_provider_translation() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        std::fs::write(root.join("discard.txt"), "discard")?;
+        let app = Application::new(context(root.to_path_buf(), false, false));
+        let delete = Cli::try_parse_from(["bro", "delete", "--permanent", "file", "discard.txt"])?;
+        let Commands::Delete(delete) = delete.command else { unreachable!() };
+        let report = app.execute(Commands::Delete(delete))?;
+        assert_eq!(report.exit_code, 0);
+        assert!(!root.join("discard.txt").exists());
+        assert_eq!(report.data.as_ref().unwrap()["items"][0]["status"], "deleted");
+        Ok(())
+    }
+
+    #[test]
     fn provider_backed_write_keeps_force_conflict_policy() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let root = temp.path();
