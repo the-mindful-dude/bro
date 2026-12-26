@@ -140,7 +140,7 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
             continue;
         }
         validate_stage_input(&stage, &resources)?;
-        let report = execute_pipeline_stage(&providers, filesystem.as_ref(), &stage, &resources)?;
+        let report = execute_pipeline_stage(&providers, &stage, &resources)?;
         let stage_name = stage.name().to_string();
         resources = resources_from_report(&report, &stage_name)?;
         final_output = report.output.clone();
@@ -188,7 +188,6 @@ fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceDescriptor])
 
 fn execute_pipeline_stage(
     providers: &ProviderRegistry,
-    filesystem: &FilesystemProvider,
     stage: &PipelineStage,
     resources: &[ResourceDescriptor],
 ) -> anyhow::Result<CommandReport> {
