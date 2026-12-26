@@ -207,7 +207,7 @@ The shorthand form lists both files and directories. All forms default to the cu
 
 Use `--verbose` to show the direct file and directory counts for the root and every displayed directory. Counts include only immediate children, not descendants. Verbose output also shows the size of each file and the recursive aggregate size of each directory.
 
-List and find share `-e, --exclude` and `--exclude-defaults`. Exclusions support shell-style glob patterns: `*.log` matches log files by name, `src/**/*.generated.ts` matches generated TypeScript files below `src`, and `**/cache/**` matches cache trees. `*` and `?` do not cross path separators; `**` does. Path patterns can match at any directory boundary. The default exclusion set skips common generated/dependency directories, including `node_modules`, `target`, `obj`, `bin`, `dist`, and cache folders.
+List and find share `-e, --exclude` and `--exclude-defaults`. Exclusions support shell-style glob patterns: `*.log` matches log files by name, `src/**/*.generated.ts` matches generated TypeScript files below `src`, and `**/cache/**` matches cache trees (including the cache directory itself). `*` and `?` do not cross path separators; `**` does. Path patterns can match at any directory boundary. The default exclusion set skips common generated/dependency directories, including `node_modules`, `target`, `obj`, `bin`, `dist`, and cache folders.
 
 Traversal uses a live spinner and emits results incrementally in batches. `--json` suppresses the interactive display and emits the final structured response instead.
 
