@@ -1,4 +1,4 @@
-use super::*;
+use super::{Cli, Commands};
 use super::super::completion;
 use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
 use crate::cli::execution::{execute_config_command, execute_env_command, execute_pipeline};
