@@ -56,7 +56,7 @@ fn tokenize(line: &str) -> (Vec<String>, String, bool) {
 }
 
 fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
-    const COMMANDS: &[&str] = &["create", "copy", "move", "delete", "restore", "find", "list", "write", "config", "env", "completions"];
+    const COMMANDS: &[&str] = &["create", "copy", "move", "delete", "restore", "recover", "find", "list", "write", "config", "env", "completions"];
     const FLAGS: &[&str] = &["--force", "-f", "--permanent", "--recursive", "-r", "--verbose", "-v", "--quiet", "-q", "--yes", "-y", "--json", "--dry-run", "--exclude", "-e", "--exclude-defaults", "--cwd", "--config", "--to", "-t", "--auto", "--content", "--help", "-h", "--version", "-V"];
     const FIELDS: &[&str] = &["type", "name", "path", "extension", "size", "modified"];
     const STAGES: &[&str] = &["where", "copy", "move", "delete", "create", "write", "take", "skip", "reverse", "sort"];
@@ -78,6 +78,7 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
             out.extend(paths(current));
             return out;
         }
+        if command == "recover" { out.extend(["list".into(), "purge".into()]); }
         if command == "completions" {
             out.extend(["bash".into(), "zsh".into(), "fish".into(), "powershell".into()]);
         }
@@ -131,6 +132,7 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
     match args.last().map(String::as_str) {
         Some("copy"|"move") => out.push("to".into()),
         Some("sort") => out.extend(["name".into(),"path".into()]),
+        Some("recover") => out.extend(["list".into(), "purge".into(), "--older-than".into(), "--all".into()]),
         Some("config"|"env") => out.extend(["set".into(),"get".into(),"list".into(),"unset".into()]),
         Some("set"|"get"|"unset") if command == "config" => out.extend(["force".into(),"recursive".into(),"quiet".into(),"verbose".into(),"yes".into(),"excludes".into(),"exclude_defaults".into()]),
         Some("set"|"get"|"unset") if command == "env" => out.extend(["API_ENDPOINT".into(),"API_KEY".into(),"NODE_ENV".into()]),
