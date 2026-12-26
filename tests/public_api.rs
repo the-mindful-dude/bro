@@ -183,7 +183,7 @@ fn resource_validation_rejects_empty_mutated_locations() -> anyhow::Result<()> {
 fn public_memory_provider_runs_resource_operations_through_the_registry() -> anyhow::Result<()> {
     use bro::provider::{
         memory::MemoryProvider, plan_operation, ExecutionPlan, OperationKind, OperationRequest,
-        ProviderRegistry, ResourceProvider,
+        ProviderRegistry,
     };
     use std::sync::Arc;
 
