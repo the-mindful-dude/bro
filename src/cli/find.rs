@@ -255,7 +255,7 @@ mod tests {
         })?;
         assert_eq!(report.data.as_ref().unwrap()["total"], 1);
         assert_eq!(report.data.as_ref().unwrap()["matches"][0]["resource_type"], "directory");
-        assert_eq!(report.output.as_ref().unwrap().resources[0].resource_type, ResourceType::Directory);
+        assert_eq!(report.output.as_ref().unwrap().items[0].kind.as_str(), "directory");
         Ok(())
     }
 
