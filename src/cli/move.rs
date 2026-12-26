@@ -144,7 +144,7 @@ fn canonicalize_candidate(path: &Path) -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*; use crate::utils::ui::Ui; use tempfile::tempdir;
-    fn ctx(cwd: PathBuf) -> AppContext { AppContext { cwd, config_path: None, verbose: false, quiet: true, force: false, recursive: false, yes: true, json: false, dry_run: false, excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false) } }
+    fn ctx(cwd: PathBuf) -> AppContext { AppContext { cwd, config_path: None, config: crate::config::ConfigFile::default(), env: Default::default(), verbose: false, quiet: true, force: false, recursive: false, yes: true, json: false, dry_run: false, excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false) } }
     #[test] fn moves_file_to_exact_path() -> anyhow::Result<()> {
         let t = tempdir()?; fs::write(t.path().join("a"), "value")?;
         let r = MoveManager.execute(&ctx(t.path().to_path_buf()), MoveArgs { action: None, paths: vec!["a".into(), "b".into()], to: None })?;
