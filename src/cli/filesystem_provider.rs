@@ -19,27 +19,80 @@ use crate::{
         report::CommandReport,
     },
 };
-use bro::provider::{OperationKind, PlannedOperation, ProviderCapabilities, ProviderExecutionOutput, ResourcePayload, ResourceProvider};
+use bro::provider::{ExecutionStepResult, OperationKind, PlannedOperation, ProviderCapabilities, ProviderExecutionOutput, ResourcePayload, ResourceProvider};
 use anyhow::{Context, bail};
 use bro::resource::ResourceDescriptor;
 use serde_json::{Value, json};
-use std::{io::Read, path::{Component, Path, PathBuf}, sync::Mutex};
+use std::{io::Read, path::{Component, Path, PathBuf}};
 
 pub(crate) struct FilesystemProvider {
     context: AppContext,
-    last_report: Mutex<Option<CommandReport>>,
 }
 
 impl FilesystemProvider {
     pub(crate) fn new(context: AppContext) -> Self {
-        Self { context, last_report: Mutex::new(None) }
+        Self { context }
     }
 
-    pub(crate) fn take_report(&self) -> anyhow::Result<CommandReport> {
-        self.last_report.lock()
-            .map_err(|_| anyhow::anyhow!("filesystem provider report lock was poisoned"))?
-            .take()
-            .context("filesystem provider completed without retaining its command report")
+    /// Rehydrate the CLI report from structured provider execution metadata.
+    pub(crate) fn report_from_execution(result: &ExecutionStepResult) -> anyhow::Result<CommandReport> {
+        let metadata = result.metadata.as_ref()
+            .context("filesystem provider omitted command report metadata")?;
+        let mut report = CommandReport::empty();
+        if let Some(messages) = metadata.get("messages").and_then(Value::as_array) {
+            for message in messages {
+                let level = message.get("level").and_then(Value::as_str)
+                    .context("filesystem report message has no level")?;
+                let text = message.get("text").and_then(Value::as_str)
+                    .context("filesystem report message has no text")?;
+                match level {
+                    "info" => report.info(text),
+                    "success" => report.success(text),
+                    "error" => report.error(text),
+                    other => bail!("filesystem report contains unknown message level '{other}'"),
+                }
+            }
+        }
+        report.exit_code = metadata.get("exit_code").and_then(Value::as_i64)
+            .context("filesystem report metadata has no valid exit_code")? as i32;
+        report.data = metadata.get("data").cloned().filter(|value| !value.is_null());
+        report.output = Some(bro::resource::CommandOutput::new(result.output.clone()));
+        if metadata.get("streamed").and_then(Value::as_bool).unwrap_or(false) {
+            report.mark_streamed();
+        }
+        Ok(report)
+    }
+
+    fn report_metadata(report: &CommandReport) -> Value {
+        let messages = report.messages.iter().map(|message| {
+            let level = match message.level {
+                crate::output::report::MessageLevel::Info => "info",
+                crate::output::report::MessageLevel::Success => "success",
+                crate::output::report::MessageLevel::Error => "error",
+            };
+            json!({ "level": level, "text": message.text })
+        }).collect::<Vec<_>>();
+        json!({
+            "exit_code": report.exit_code,
+            "data": report.data,
+            "messages": messages,
+            "streamed": report.streamed,
+        })
+    }
+
+    fn report_resources(report: &CommandReport) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        let output = report.output.as_ref()
+            .context("filesystem operation did not return typed resource output")?;
+        output.validate()?;
+        output.items.iter().map(|resource| {
+            Ok(ResourceDescriptor {
+                id: resource.id.clone(),
+                kind: bro::resource::ResourceKind(resource.kind.0.clone()),
+                provider: resource.provider.clone(),
+                location: resource.location.clone(),
+                attributes: resource.attributes.clone(),
+            })
+        }).collect()
     }
 
     fn paths(&self, resources: &[ResourceDescriptor]) -> anyhow::Result<Vec<PathBuf>> {
@@ -183,30 +236,19 @@ impl ResourceProvider for FilesystemProvider {
             return Ok(self.read_output(operation)?.resources);
         }
         let report = self.execute_report(operation)?;
-        let output = report.output.as_ref().with_context(|| format!(
-            "filesystem {} operation did not return typed resource output",
-            operation.request.kind.as_str()
-        ))?;
-        output.validate()?;
-        let resources = output.items.iter().map(|resource| {
-            Ok(ResourceDescriptor {
-                id: resource.id.clone(),
-                kind: bro::resource::ResourceKind(resource.kind.0.clone()),
-                provider: resource.provider.clone(),
-                location: resource.location.clone(),
-                attributes: resource.attributes.clone(),
-            })
-        }).collect::<anyhow::Result<Vec<_>>>()?;
-        *self.last_report.lock()
-            .map_err(|_| anyhow::anyhow!("filesystem provider report lock was poisoned"))? = Some(report);
-        Ok(resources)
+        Self::report_resources(&report)
     }
 
     fn execute_with_data(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
         if operation.request.kind == OperationKind::Read {
             return self.read_output(operation);
         }
-        self.execute(operation).map(ProviderExecutionOutput::resources)
+        let report = self.execute_report(operation)?;
+        Ok(ProviderExecutionOutput {
+            resources: Self::report_resources(&report)?,
+            payloads: Vec::new(),
+            metadata: Some(Self::report_metadata(&report)),
+        })
     }
 }
 
