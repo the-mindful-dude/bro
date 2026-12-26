@@ -84,7 +84,7 @@ impl MoveManager {
         }
         kinds.sort_unstable(); kinds.dedup();
         let resource_type = expected.map(Kind::label).map(str::to_string).unwrap_or_else(|| if kinds.len() == 1 { kinds[0].to_string() } else if kinds.is_empty() { "unknown".into() } else { "mixed".into() });
-        report.output = Some(CommandOutput::filesystem(items.iter().filter_map(|item| {
+        report.output = Some(crate::output::filesystem::output(items.iter().filter_map(|item| {
             if !matches!(item.status, Status::Moved | Status::Planned) { return None; }
             let path = item.destination.as_ref()?;
             let resource_type = match item.resource_type? {
