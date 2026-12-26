@@ -45,11 +45,15 @@ fn tokenize(line: &str) -> (Vec<String>, String, bool) {
 }
 
 fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
-    const COMMANDS: &[&str] = &["create", "copy", "move", "delete", "find", "list", "write", "config", "env"];
+    const COMMANDS: &[&str] = &["create", "copy", "move", "delete", "find", "list", "write", "config", "env", "completions"];
     const FLAGS: &[&str] = &["--force", "-f", "--recursive", "-r", "--verbose", "-v", "--quiet", "-q", "--yes", "-y", "--json", "--dry-run", "--exclude", "-e", "--exclude-defaults", "--cwd", "--config", "--to", "-t", "--auto", "--content", "--help", "-h", "--version", "-V"];
     const FIELDS: &[&str] = &["type", "name", "path", "extension", "size", "modified"];
     const STAGES: &[&str] = &["where", "copy", "move", "delete", "create", "write", "take", "skip", "reverse", "sort"];
-    if words.is_empty() { return COMMANDS.iter().map(|v| (*v).into()).collect(); }
+    if words.is_empty() {
+        let mut values = COMMANDS.iter().map(|v| (*v).into()).collect::<Vec<String>>();
+        if current.starts_with('-') { values.extend(FLAGS.iter().map(|v| (*v).into())); }
+        return values;
+    }
     let mut out = FLAGS.iter().map(|v| (*v).into()).collect::<Vec<String>>();
     let command = words[0].as_str(); let args = &words[1..];
     match command {
@@ -59,6 +63,9 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         _ => {}
     }
     if args.is_empty() {
+        if command == "completions" {
+            out.extend(["bash".into(), "zsh".into(), "fish".into(), "powershell".into()]);
+        }
         out.extend(match command { "create"|"copy"|"move"|"delete"|"find"|"list" => vec!["file".into(), "dir".into()], "config"|"env" => vec!["set".into(), "get".into(), "list".into(), "unset".into()], _ => Vec::new() });
         out.extend(paths(current)); return out;
     }
@@ -186,6 +193,10 @@ const POWERSHELL: &str = r#"Register-ArgumentCompleter -Native -CommandName bro 
 mod tests {
     use super::*;
     #[test] fn prefix_and_typo_completion_work() { assert!(complete("bro cop",7).contains(&"copy".into())); assert!(complete("bro copu",8).contains(&"copy".into())); }
+    #[test] fn completes_global_flags_before_a_command_and_shell_names() {
+        assert!(complete("bro --", 6).contains(&"--force".to_owned()));
+        assert!(complete("bro completions ", 16).contains(&"bash".to_owned()));
+    }
     #[test] fn nested_commands_and_where_values_complete() { assert!(complete("bro create ",11).contains(&"file".into())); assert!(complete("bro list . where ",18).contains(&"type".into())); assert!(complete("bro list . where type = ",25).contains(&"file".into())); }
     #[test] fn pipeline_completion_understands_copy_to() { assert!(complete("bro list . where type = file and ",35).contains(&"copy".into())); assert!(complete("bro list . where type = file and copy ",41).contains(&"to".into())); }
     #[test] fn tokenizes_quotes_and_escaped_spaces() { let (words,current,_) = tokenize("bro write file 'hello world'"); assert_eq!(words,["bro","write","file"]); assert_eq!(current,"hello world"); }
