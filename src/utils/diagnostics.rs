@@ -56,6 +56,9 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("copy succeeded") && lower.contains("backup") => Some(
             "The new copy is already in place. Verify it, then inspect the hidden .bro-copy-backup-* path named in the error and remove that backup when its contents are no longer needed."
         ),
+        _ if lower.contains("could not copy") && (lower.contains("directory") || lower.contains("staged")) => Some(
+            "The staged copy could not be completed, so the existing destination was not committed over. Check that the source is readable, the destination filesystem has enough free space, and no process is changing the same paths; then retry."
+        ),
         _ if lower.contains("could not install staged copy") => Some(
             "The staged copy was not installed. The original destination should remain in place; inspect the staging path if the error names one, resolve the filesystem issue, and retry the copy."
         ),
