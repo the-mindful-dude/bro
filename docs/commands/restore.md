@@ -25,6 +25,7 @@ Use the exact recovery path reported by `bro delete` or in its JSON `items[].rec
 - Only paths whose final component starts with `.bro-trash-` are accepted as recovery sources.
 - Restore uses a filesystem rename, so the complete directory tree and symbolic links are preserved without copying their contents.
 - The destination must not exist. bro never overwrites an existing destination during restore.
+- Recovery entries are excluded from ordinary `find` and `list` discovery and cannot be quarantined again with normal delete.
 - The recovery path and destination must be on the same filesystem for the rename to succeed. A recovery path created by delete is a sibling of the original, so restoring to the original location meets this requirement.
 - `--dry-run` reports the planned destination without moving anything.
 - Successful restores publish the restored destination as typed filesystem output for JSON consumers.
