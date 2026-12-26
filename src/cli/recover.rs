@@ -16,8 +16,10 @@ enum RecoverAction {
     /// Permanently remove old recovery entries.
     Purge {
         #[arg(default_value = ".")] path: PathBuf,
-        #[arg(long, value_name = "AGE", conflicts_with = "all")] older_than: Option<String>,
-        #[arg(long, conflicts_with = "older_than")] all: bool,
+        #[arg(long, value_name = "AGE", conflicts_with_all = ["all", "retention"])] older_than: Option<String>,
+        #[arg(long, conflicts_with_all = ["older_than", "retention"])] all: bool,
+        /// Use recovery.retention_days from global configuration.
+        #[arg(long, conflicts_with_all = ["older_than", "all"])] retention: bool,
     },
 }
 #[derive(Debug, Serialize)]
@@ -41,7 +43,7 @@ impl RecoverManager {
     pub(crate) fn execute(&self, context: &AppContext, args: RecoverArgs) -> anyhow::Result<CommandReport> {
         match args.action {
             RecoverAction::List { path } => list(context, path),
-            RecoverAction::Purge { path, older_than, all } => purge(context, path, older_than, all),
+            RecoverAction::Purge { path, older_than, all, retention } => purge(context, path, older_than, all, retention),
         }
     }
 }
@@ -134,10 +136,20 @@ fn parse_age(value: &str) -> anyhow::Result<Duration> {
     Ok(Duration::from_secs(amount.checked_mul(multiplier).context("recovery age is too large")?))
 }
 
-fn purge(context: &AppContext, input: PathBuf, older_than: Option<String>, all: bool) -> anyhow::Result<CommandReport> {
-    if !all && older_than.is_none() { bail!("choose --older-than AGE or --all; purge is intentionally explicit"); }
+fn purge(context: &AppContext, input: PathBuf, older_than: Option<String>, all: bool, retention: bool) -> anyhow::Result<CommandReport> {
+    if !all && older_than.is_none() && !retention {
+        bail!("choose --older-than AGE, --retention, or --all; purge is intentionally explicit");
+    }
     if !context.yes { bail!("purge permanently destroys recovery data; rerun with --yes after reviewing 'bro recover list'"); }
-    let age = older_than.as_deref().map(parse_age).transpose()?;
+    let configured_retention = if retention {
+        let days = context.config.get_setting("recovery.retention_days")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|days| *days > 0)
+            .ok_or_else(|| anyhow::anyhow!("recovery.retention_days must be configured as a positive integer; run 'bro config set recovery.retention_days 30'"))?;
+        Some(format!("{days}d"))
+    } else { None };
+    let selected_age = older_than.as_deref().or(configured_retention.as_deref());
+    let age = selected_age.map(parse_age).transpose()?;
     let cutoff = age.map(|value| SystemTime::now().checked_sub(value).unwrap_or(UNIX_EPOCH));
     let root = context.resolve_path(input);
     let mut paths = Vec::new();
@@ -172,6 +184,7 @@ fn purge(context: &AppContext, input: PathBuf, older_than: Option<String>, all: 
     report.success(format!("Recovery purge: {removed} removed, {planned} planned, {failed} failed ({scanned} entries scanned)"));
     report.data = Some(serde_json::to_value(PurgeResult { scanned, removed, failed, planned, items })?);
     if failed > 0 { report.exit_code = 1; }
+    if retention { report.info(format!("Applied configured recovery retention: {}", selected_age.unwrap_or_default())); }
     Ok(report)
 }
 
@@ -211,9 +224,9 @@ mod tests {
         fs::write(&original, "data")?;
         let recovery = crate::filesystem::delete::quarantine(&original)?;
         let mut ctx = context(temp.path().to_path_buf());
-        assert!(RecoverManager.execute(&ctx, args(RecoverAction::Purge { path: ".".into(), older_than: None, all: false })).is_err());
+        assert!(RecoverManager.execute(&ctx, args(RecoverAction::Purge { path: ".".into(), older_than: None, all: false, retention: false })).is_err());
         ctx.yes = false;
-        assert!(RecoverManager.execute(&ctx, args(RecoverAction::Purge { path: ".".into(), older_than: None, all: true })).is_err());
+        assert!(RecoverManager.execute(&ctx, args(RecoverAction::Purge { path: ".".into(), older_than: None, all: true, retention: false })).is_err());
         assert!(recovery.exists());
         Ok(())
     }
@@ -233,6 +246,41 @@ mod tests {
         let purged = RecoverManager.execute(&ctx, args(RecoverAction::Purge { path: ".".into(), older_than: None, all: true }))?;
         assert_eq!(purged.data.unwrap()["removed"], 1);
         assert!(!recovery.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn configured_retention_selects_only_expired_entries_and_requires_valid_config() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let old = temp.path().join(".bro-trash-1-1000000000-0-old.txt");
+        let recent = temp.path().join(".bro-trash-1-4102444800000000000-0-recent.txt");
+        fs::write(&old, "old")?;
+        fs::write(&recent, "recent")?;
+        let mut ctx = context(temp.path().to_path_buf());
+        assert!(RecoverManager.execute(&ctx, args(RecoverAction::Purge {
+            path: ".".into(), older_than: None, all: false, retention: true
+        })).is_err());
+        ctx.config.set_setting("recovery.retention_days", serde_json::Value::from(30))?;
+        let report = RecoverManager.execute(&ctx, args(RecoverAction::Purge {
+            path: ".".into(), older_than: None, all: false, retention: true
+        }))?;
+        assert_eq!(report.data.unwrap()["removed"], 1);
+        assert!(!old.exists());
+        assert!(recent.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn retention_age_is_not_applied_to_legacy_names() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let legacy = temp.path().join(".bro-trash-123-456-0");
+        fs::write(&legacy, "legacy")?;
+        let mut ctx = context(temp.path().to_path_buf());
+        ctx.config.set_setting("recovery.retention_days", serde_json::Value::from(1))?;
+        RecoverManager.execute(&ctx, args(RecoverAction::Purge {
+            path: ".".into(), older_than: None, all: false, retention: true
+        }))?;
+        assert!(legacy.exists());
         Ok(())
     }
 
