@@ -43,8 +43,7 @@ impl Application {
         }
     }
 
-    /// Execute a top-level filesystem mutation through the same provider
-    /// registry used by pipeline stages and embedded library consumers.
+    /// Execute a provider operation through the selected host execution engine.
     fn execute_provider(&self, request: OperationRequest) -> anyhow::Result<CommandReport> {
         let uses_default_engine = self.engine.is_none();
         let engine: Arc<dyn ExecutionEngine> = if let Some(engine) = &self.engine {
