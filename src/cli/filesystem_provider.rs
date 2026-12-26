@@ -541,7 +541,7 @@ mod tests {
                 .with_parameter("name", "child"),
         });
         let error = registry.preview(&plan).unwrap_err();
-        assert!(error.to_string().contains("unsupported filesystem create kind"));
+        assert!(format!("{error:#}").contains("unsupported filesystem create kind"));
         assert!(!temp.path().join("child").exists());
     }
 
