@@ -163,10 +163,14 @@ mod tests {
     #[test]
     fn generic_resources_survive_pipeline_selection_reports() -> anyhow::Result<()> {
         let resource = ResourceDescriptor::new("users/42", "database_row", Some("db://users/42"))?
-            .with_attribute("name", "Ada");
+            .with_provider("postgres")
+            .with_attribute("name", "Ada")
+            .with_attribute("status", "active");
         let selected = selection_report("where", "selected database row".to_owned(), vec![resource.clone()]);
         let propagated = resources_from_report(&selected, "where")?;
-        assert_eq!(propagated, vec![resource]);
+        assert_eq!(propagated, vec![resource.clone()]);
+        assert_eq!(propagated[0].provider.as_deref(), Some("postgres"));
+        assert_eq!(propagated[0].attributes["status"], "active");
         Ok(())
     }
 
