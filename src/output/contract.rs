@@ -119,7 +119,8 @@ impl<'de> Deserialize<'de> for CommandOutput {
         D: Deserializer<'de>,
     {
         let wire = CommandOutputWire::deserialize(deserializer)?;
-        let items = if wire.items.is_empty() && !wire.resources.is_empty() {
+        let is_legacy_filesystem_output = wire.items.is_empty() && !wire.resources.is_empty();
+        let items = if is_legacy_filesystem_output {
             wire.resources.into_iter().map(|legacy| {
                 let kind = match legacy.resource_type.as_str() {
                     "dir" | "directory" => "directory",
@@ -146,7 +147,12 @@ impl<'de> Deserialize<'de> for CommandOutput {
         } else {
             wire.items
         };
-        Ok(Self { schema_version: wire.schema_version, items })
+        let schema_version = if is_legacy_filesystem_output {
+            COMMAND_OUTPUT_SCHEMA_VERSION
+        } else {
+            wire.schema_version
+        };
+        Ok(Self { schema_version, items })
     }
 }
 
@@ -206,6 +212,7 @@ mod tests {
             ]
         });
         let decoded: CommandOutput = serde_json::from_value(legacy)?;
+        assert_eq!(decoded.schema_version, COMMAND_OUTPUT_SCHEMA_VERSION);
         assert_eq!(decoded.items.len(), 2);
         assert_eq!(decoded.items[0].kind.as_str(), "file");
         assert_eq!(decoded.items[0].attributes["filesystem_path"], "/workspace/legacy.txt");
