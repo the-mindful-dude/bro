@@ -6,6 +6,7 @@
 
 use super::{
     copy::CopyManager,
+    find::FindManager,
     create::CreateManager,
     delete::DeleteManager,
     r#move::MoveManager,
@@ -137,6 +138,7 @@ impl ResourceProvider for FilesystemProvider {
             OperationKind::Write,
             OperationKind::Discover,
             OperationKind::Read,
+            OperationKind::Search,
         ])
     }
 
@@ -227,7 +229,28 @@ impl ResourceProvider for FilesystemProvider {
                     anyhow::ensure!(limit > 0, "filesystem read max_bytes must be greater than zero");
                 }
             }
-        }
+            OperationKind::Search => {
+                let root = Self::string_parameter(operation, "root")?;
+                let root = Path::new(root);
+                anyhow::ensure!(root.is_absolute(),
+                    "filesystem search root must be an absolute path: {}", root.display());
+                if let Some(query) = operation.request.parameters.get("query") {
+                    anyhow::ensure!(query.is_null() || query.is_string(),
+                        "filesystem search query must be a string or null");
+                    if let Some(query) = query.as_str() {
+                        anyhow::ensure!(!query.is_empty(), "filesystem search query cannot be empty");
+                    }
+                }
+                if let Some(kind) = operation.request.parameters.get("kind") {
+                    let kind = kind.as_str().context("filesystem search kind must be a string")?;
+                    anyhow::ensure!(ResourceType::parse(kind).is_some(),
+                        "unsupported filesystem search kind '{kind}'");
+                }
+                if let Some(case_insensitive) = operation.request.parameters.get("case_insensitive") {
+                    anyhow::ensure!(case_insensitive.is_boolean(),
+                        "filesystem search case_insensitive parameter must be a boolean");
+                }
+            }        }
         Ok(())
     }
 
@@ -434,6 +457,7 @@ impl FilesystemProvider {
                 WriteManager.execute_pipeline(&self.context, paths, content)?
             }
             OperationKind::Discover => self.discover_report(operation)?,
+            OperationKind::Search => FindManager.execute_provider(&self.context, operation)?,
             OperationKind::Read => bail!("filesystem provider does not support 'read' operations"),
         };
         Ok(report)
