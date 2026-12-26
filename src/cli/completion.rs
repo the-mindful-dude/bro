@@ -204,8 +204,14 @@ mod tests {
     }
     #[test] fn nested_commands_and_where_values_complete() { assert!(complete("bro create ",11).contains(&"file".into())); assert!(complete("bro list . where ",18).contains(&"type".into())); assert!(complete("bro list . where type = ",25).contains(&"file".into())); }
     #[test] fn completes_where_name_values_and_extensions() {
-        assert!(complete("bro list . where name contains ", 32).iter().any(|value| value.starts_with("Cargo")));
-        assert!(complete("bro list . where name = ", 25).iter().any(|value| value.starts_with("Cargo")));
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("Cargo.toml"), "package").unwrap();
+        fs::write(temp.path().join("Cache.md"), "notes").unwrap();
+        let prefix = format!("{}/C", temp.path().display());
+        let contains = format!("bro list . where name contains {prefix}");
+        assert!(complete(&contains, contains.len()).iter().any(|value| value.ends_with("Cargo.toml")));
+        let equals = format!("bro list . where name = {prefix}");
+        assert!(complete(&equals, equals.len()).iter().any(|value| value.ends_with("Cargo.toml")));
         for extension in ["rs","ts","js","json","md","toml"] {
             assert!(complete("bro list . where extension = ", 29).contains(&extension.to_owned()));
         }
