@@ -33,7 +33,7 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
             "The path refers to a directory, but this operation expects a file. Use the matching 'dir' command or choose a file path."
         ),
         _ if lower.contains("cross-device") || lower.contains("cross filesystem") || lower.contains("cross-filesystem") || lower.contains("exdev") => Some(
-            "The source and destination are on different filesystems. Use 'bro copy <SOURCE> <DESTINATION>' first, verify the copy, then remove the original with 'bro delete <SOURCE>'. This keeps the original intact if copying fails."
+            "The source and destination are on different filesystems. Use 'bro copy SOURCE DESTINATION' first, verify the copy, then remove the original with 'bro delete SOURCE'. For a non-empty directory, add --recursive. This keeps the original intact if copying fails."
         ),
         _ if lower.contains("destination already exists") => Some(
             "Choose another destination, or add --force to replace the existing compatible resource. Use 'bro --dry-run ...' first if you want to review the planned changes."
@@ -50,7 +50,16 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("into itself") || lower.contains("descendant") => Some(
             "Choose a destination outside the source directory. For example, copy 'src/' to 'backup/src/' rather than to 'src/backup/'."
         ),
-        _ if lower.contains("config key") && lower.contains("not set") => Some(\n            "Inspect available settings with `bro config list`, or create the key with `bro config set KEY VALUE`. Use `bro config unset KEY` only for keys that are already present."\n        ),\n        _ if lower.contains("bro env") && lower.contains("not set") => Some(\n            "Inspect stored values with `bro env list`, or create the value with `bro env set NAME VALUE`. Names use letters, digits, and underscores, and must not start with a digit."\n        ),\n        _ if lower.contains("invalid") && lower.contains("environment") && lower.contains("name") => Some(\n            "Use an environment name beginning with an ASCII letter or underscore, followed only by ASCII letters, digits, or underscores. Example: `bro env set API_TOKEN VALUE`."\n        ),\n        _ if lower.contains("where clause") || lower.contains("where predicate") || lower.contains("unsupported where") => Some(
+        _ if lower.contains("config key") && lower.contains("not set") => Some(
+            "Inspect available settings with 'bro config list', or create the key with 'bro config set KEY VALUE'."
+        ),
+        _ if lower.contains("bro env") && lower.contains("not set") => Some(
+            "Inspect stored values with 'bro env list', or create the value with 'bro env set NAME VALUE'. Names use letters, digits, and underscores, and must not start with a digit."
+        ),
+        _ if lower.contains("invalid") && lower.contains("environment") && lower.contains("name") => Some(
+            "Use an environment name beginning with an ASCII letter or underscore, followed only by ASCII letters, digits, or underscores. Example: 'bro env set API_TOKEN VALUE'."
+        ),
+        _ if lower.contains("where clause") || lower.contains("where predicate") || lower.contains("unsupported where") => Some(
             "Check the predicate grammar. Examples: 'where type = file', 'where name contains README', and 'where size >= 10KB'. Quote '(' and ')' as separate shell arguments when grouping expressions."
         ),
         _ if lower.contains("pipeline stage") || lower.contains("invalid pipeline") => Some(
@@ -101,9 +110,11 @@ mod tests {
     }
 
     #[test]
-    fn grammar_errors_include_a_relevant_example() {
+    fn grammar_and_configuration_errors_include_relevant_examples() {
         assert!(format_message("unsupported where predicate").contains("where type = file"));
         assert!(format_message("invalid pipeline stage").contains("docs/commands/pipeline.md"));
+        assert!(format_message("config key 'recursive' is not set").contains("bro config set"));
+        assert!(format_message("bro env 'API_TOKEN' is not set").contains("bro env set"));
     }
 
     #[test]
