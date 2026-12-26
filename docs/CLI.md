@@ -33,6 +33,8 @@ bro find file hello . --exclude-defaults
 bro find dir packages/ ~/Desktop/projects/ and copy to new-packages/
 bro find dir docs/ . and create file README.md and write file "Hello" --force
 bro list . where type = file and copy to file-backups/
+bro list . -r where modified > 7d and extension = rs
+bro find file . ./src/ where size >= 10KiB or name contains README
 bro find file . ./src/ where name ends-with .rs and copy to rust-backups/
 bro list . -r where path contains /docs/ and name contains README
 ```
@@ -40,7 +42,9 @@ bro list . -r where path contains /docs/ and name contains README
 
 ## Command pipelines
 
-A `where` clause can follow the initial command directly and uses `and` / `or` to combine predicates. `and` has SQL-style precedence over `or`. To run a filesystem action after a filter, use `and` before the action, for example `where type = file and copy to backup/`. Each action stage receives the previous stage's structured filesystem results, not its terminal text. The initial command must produce structured resources.
+A `where` clause can follow the initial resource-producing command directly. It filters only the typed resources returned by that command or the preceding pipeline stage. It does not perform a new search. The initial command is commonly `list` or `find`; commands such as `create` can also be a pipeline source when they publish typed resources.
+
+Inside `where`, use `and` and `or` as SQL-style boolean connectors. `and` binds more tightly than `or`, so `A and B or C` means `(A AND B) OR C`. A pipeline action starts a new stage when `and` is followed by an action keyword such as `copy`, `move`, `delete`, `create`, `write`, `take`, `skip`, `reverse`, or `sort`. For example, `where type = file and extension = rs and copy to backup/` filters first, then copies the selected files. Each action stage receives the previous stage's structured filesystem results, not its terminal text.
 
 ```bash
 bro find dir packages/ ~/Desktop/projects/ and copy to new-packages/
@@ -53,8 +57,10 @@ Pipeline stages currently support:
 - `where name OPERATOR VALUE`: match the final path component. Operators are `=`, `contains`, `starts-with`, and `ends-with`.
 - `where path OPERATOR VALUE`: match the resolved absolute path, using the same operators.
 - `where extension = EXT`: match a file extension, with or without the leading dot.
-- `where size COMPARISON SIZE`: compare file sizes. Comparisons are `=`, `>`, `>=`, `<`, and `<=`. Units are B, KB, MB, GB, KiB, MiB, and GiB.
-- Combine conditions with `and` and `or`. As in SQL, `and` has higher precedence than `or`; matching is case-sensitive.
+- `where size COMPARISON SIZE`: compare file sizes. Comparisons are `=`, `>`, `>=`, `<`, and `<=`. Units are B, KB, MB, GB, KiB, MiB, and GiB. Directories do not match a size predicate.
+- `where modified COMPARISON AGE`: compare a resource's last-modified timestamp with a relative cutoff. Ages use `s` (seconds), `m` (minutes), `h` (hours), `d` (days), or `w` (weeks), for example `7d` or `24h`. `modified > 7d` selects resources modified within the last seven days; `modified < 7d` selects resources older than seven days. The comparison is against the current time when the filter runs.
+- Combine conditions with `and` and `or`. As in SQL, `and` has higher precedence than `or`; matching is case-sensitive. For example, `type = file and extension = rs or name contains README` means `(type = file AND extension = rs) OR (name contains README)`.
+- Extension predicates only match files, even if a directory name ends in the requested extension.
 
 - `take COUNT`: keep only the first COUNT resources in the current result order. Zero selects no resources.
 - `skip COUNT`: discard the first COUNT resources and pass the remainder onward. Counts must be non-negative integers.
@@ -65,7 +71,7 @@ Pipeline stages currently support:
 - `create file NAME` or `create dir NAME`: create a child with that name inside each input directory. NAME must be a single path component.
 - `write file CONTENT`: write UTF-8 content to each input file. Existing files require `--force`.
 
-Selection stages preserve resource types and operate on the ordered typed result sequence. `where` evaluates predicates against resource type, name, path, extension, and file size. Boolean `and` binds more tightly than `or`. `take`, `skip`, and `reverse` do not mutate the filesystem; they only change which resources, and in what order, are passed to the next stage.
+Selection stages preserve resource types and operate on the ordered typed result sequence. `where` evaluates predicates against resource type, name, path, file extension, file size, and last-modified time. It filters the resources emitted by the command immediately before it; it does not independently search the filesystem. Therefore, use it after a resource-producing command such as `list` or `find`. Boolean `and` binds more tightly than `or`. `take`, `skip`, and `reverse` do not mutate the filesystem; they only change which resources, and in what order, are passed to the next stage.
 
 A pipeline runs left to right. All stage syntax is validated before execution. Where the initial command and preceding stages expose statically known resource types, bro validates the complete type chain before the first command runs. Any remaining dynamic type compatibility is checked before the affected stage performs work. If a stage reports any failure, later stages are not run. Earlier successful items are not rolled back, so a failed multi-item stage can leave its successful changes in place. If a stage receives no resources, later stages are skipped without making changes. In `--dry-run` mode, planned resources are passed through the same typed contract, allowing later stages to be validated and previewed without creating intermediate files or directories. Global options may appear anywhere in the pipeline and apply to the entire pipeline. Within a `where` clause, `and` and `or` are boolean connectors. Outside a `where` clause, `and` followed by a pipeline action starts the next stage. The word `where` is reserved to start a filter clause; use an explicit path such as `./where` for a path with that name.
 
