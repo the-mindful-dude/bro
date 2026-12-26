@@ -122,41 +122,6 @@ impl CopyArgs {
 }
 
 impl CopyManager {
-    pub(crate) fn execute(
-        &self,
-        context: &AppContext,
-        args: CopyArgs,
-    ) -> anyhow::Result<CommandReport> {
-        match args.action {
-            Some(CopyCommands::File { sources, to }) => {
-                self.copy_many(context, sources, to, Some(CopyResourceType::File))
-            }
-            Some(CopyCommands::Dir { source, to }) => self.copy_many(
-                context,
-                vec![source],
-                to,
-                Some(CopyResourceType::Directory),
-            ),
-            None => match args.to {
-                Some(destination) => {
-                    if args.paths.is_empty() {
-                        bail!("provide at least one source path before --to");
-                    }
-                    self.copy_many(context, args.paths, destination, None)
-                }
-                None if args.paths.len() == 2 => {
-                    let mut paths = args.paths.into_iter();
-                    let source = paths.next().expect("length checked");
-                    let destination = paths.next().expect("length checked");
-                    self.copy_many(context, vec![source], destination, None)
-                }
-                None => bail!(
-                    "use 'bro copy <SOURCE> <DESTINATION>' for one source, or provide --to/-t when copying multiple sources"
-                ),
-            },
-        }
-    }
-
     pub(crate) fn execute_provider(
         &self,
         context: &AppContext,
@@ -169,15 +134,6 @@ impl CopyManager {
             ResourceType::Directory => CopyResourceType::Directory,
         });
         self.copy_many(context, sources, destination, expected)
-    }
-
-    pub(crate) fn execute_pipeline(
-        &self,
-        context: &AppContext,
-        sources: Vec<PathBuf>,
-        destination: PathBuf,
-    ) -> anyhow::Result<CommandReport> {
-        self.copy_many(context, sources, destination, None)
     }
 
     fn copy_many(
