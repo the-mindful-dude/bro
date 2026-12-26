@@ -675,6 +675,34 @@ pub fn line_column(source: &str, offset: usize) -> (usize, usize) {
 }
 
 
+/// Convert a zero-based line and UTF-8 byte column to a safe source offset.
+///
+/// Out-of-range lines and columns are clamped to the end of the nearest valid
+/// line. Columns that land inside a multi-byte character are rounded down.
+pub fn offset_at_line_column(source: &str, line: usize, column: usize) -> usize {
+    let mut line_start = 0usize;
+    let mut current_line = 0usize;
+    for (index, byte) in source.bytes().enumerate() {
+        if current_line == line { break; }
+        if byte == b'\\n' {
+            current_line += 1;
+            line_start = index + 1;
+        }
+    }
+    if current_line < line {
+        return source.len();
+    }
+    let line_end = source[line_start..]
+        .find('\\n')
+        .map(|relative| line_start + relative)
+        .unwrap_or(source.len());
+    let mut offset = line_start + column.min(line_end - line_start);
+    while !source.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
+}
+
 /// Completion category suitable for editor clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1012,6 +1040,19 @@ mod tests {
         assert!(trailing.diagnostics.iter().any(|diagnostic| {
             diagnostic.code == "PARSE_TRAILING_PIPELINE_SEPARATOR"
         }));
+    }
+
+    #[test]
+    fn source_position_conversion_round_trips_utf8_and_clamps_invalid_positions() {
+        let source = "first\\nrépertoire\\nlast";
+        let offset = source.find("last").unwrap() + 2;
+        let (line, column) = line_column(source, offset);
+        assert_eq!((line, column), (2, 2));
+        assert_eq!(offset_at_line_column(source, line, column), offset);
+        let inside_character = source.find('é').unwrap() + 1;
+        assert_eq!(offset_at_line_column(source, 1, 2), inside_character - 1);
+        assert_eq!(offset_at_line_column(source, 99, 99), source.len());
+        assert_eq!(offset_at_line_column(source, 0, 999), 5);
     }
 
     #[test]
