@@ -29,7 +29,7 @@ bro find file TODO ./src/ where name ends-with .rs
 - Directory query matches directory names.
 - Typed find without a query lists all resources of that type.
 - `--auto` enables case-insensitive matching.
-- Supports `-e/--exclude` and `--exclude-defaults`.
+- Supports `-e/--exclude` glob patterns and `--exclude-defaults`.
 - Publishes typed resources for `where` and pipeline stages.
 
 ## Where it does not apply
