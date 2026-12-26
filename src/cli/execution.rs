@@ -196,12 +196,7 @@ pub(crate) fn resources_from_report(report: &CommandReport, command: &str) -> an
         format!("command '{command}' did not provide the required typed output contract")
     })?;
     output.validate().with_context(|| format!("invalid output from command '{command}'"))?;
-    if !output.items.is_empty() || output.resources.is_empty() {
-        return Ok(output.items.clone());
-    }
-    // Version 1 output and early version 2 producers may only publish the
-    // filesystem compatibility projection. Normalize it once at the boundary.
-    Ok(output.resources.iter().map(|resource| resource.descriptor()).collect())
+    Ok(output.items.clone())
 }
 
 trait PipelineContextClone {
