@@ -31,6 +31,7 @@ bro move src/ resource/
 bro find file README.md ./src/
 bro find dir packages ./
 bro find file rust --auto
+bro list .
 bro list file
 bro list dir . -r
 bro list dir . -r -e node_modules -e docs
@@ -49,7 +50,7 @@ bro [global-options] <action> [resource] [arguments] [options]
 - `move` moves one or more files or directories.
 - `delete` removes files or directories.
 - `find` searches recursively by name or file content.
-- `list` displays files or directories in a compact tree.
+- `list` displays files and directories, or a selected resource type, in a compact tree.
 
 Each command supports a shorthand form that infers the resource type, plus explicit `file` and `dir` forms that enforce it. Multiple sources use `--to` or `-t` to make the destination unambiguous.
 

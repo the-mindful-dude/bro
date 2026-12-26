@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Args)]
 pub(crate) struct ListArgs {
     #[command(subcommand)]
-    action: ListCommands,
+    action: Option<ListCommands>,
+    #[arg(value_name = "PATH")]
+    path: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -19,6 +21,9 @@ enum ListCommands {
     /// List directories in a directory.
     Dir { #[arg(value_name = "PATH")] path: Option<PathBuf> },
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListingKind { Files, Directories, All }
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,9 +45,10 @@ pub(crate) struct ListManager;
 
 impl ListManager {
     pub(crate) fn execute(&self, context: &AppContext, args: ListArgs) -> anyhow::Result<CommandReport> {
-        let (path, files_only) = match args.action {
-            ListCommands::File { path } => (path, true),
-            ListCommands::Dir { path } => (path, false),
+        let (path, listing_kind) = match args.action {
+            Some(ListCommands::File { path }) => (path, ListingKind::Files),
+            Some(ListCommands::Dir { path }) => (path, ListingKind::Directories),
+            None => (args.path, ListingKind::All),
         };
         let root = context.resolve_path(path.unwrap_or_else(|| PathBuf::from(".")));
         let metadata = fs::metadata(&root).with_context(|| format!("could not inspect '{}'", root.display()))?;
@@ -65,7 +71,7 @@ impl ListManager {
         let mut batch = Vec::with_capacity(32);
         {
             let mut walker = ListWalker {
-                context, root: &root, files_only, output: &mut entries,
+                context, root: &root, listing_kind, output: &mut entries,
                 errors: &mut errors, batch: &mut batch, spinner: &spinner,
             };
             walker.walk(&root, 0)?;
@@ -78,12 +84,12 @@ impl ListManager {
             report.error(error);
         }
         if entries.is_empty() && report.exit_code == 0 {
-            let message = format!("No {} found in {}", if files_only { "files" } else { "directories" }, root.display());
+            let message = format!("No {} found in {}", match listing_kind { ListingKind::Files => "files", ListingKind::Directories => "directories", ListingKind::All => "entries" }, root.display());
             context.ui.info(&message);
             report.info(message);
         }
         report.data = Some(serde_json::to_value(ListData {
-            resource_type: if files_only { "file" } else { "directory" }.into(),
+            resource_type: match listing_kind { ListingKind::Files => "file", ListingKind::Directories => "directory", ListingKind::All => "all" }.into(),
             path: root.display().to_string(),
             recursive: context.recursive,
             total: entries.len(),
@@ -97,7 +103,7 @@ impl ListManager {
 struct ListWalker<'a> {
     context: &'a AppContext,
     root: &'a Path,
-    files_only: bool,
+    listing_kind: ListingKind,
     output: &'a mut Vec<ListEntry>,
     errors: &'a mut Vec<String>,
     batch: &'a mut Vec<(String, bool)>,
@@ -132,7 +138,7 @@ impl ListWalker<'_> {
             if !is_dir && !is_file { continue; }
 
             if is_dir {
-                let show = !self.files_only || self.context.recursive;
+                let show = self.listing_kind != ListingKind::Files || self.context.recursive;
                 if show {
                     let connector = if index + 1 == entries.len() { "└── " } else { "├── " };
                     let prefix = format!("{}{}", "  ".repeat(depth), connector);
@@ -144,7 +150,7 @@ impl ListWalker<'_> {
                     self.batch.push((format!("{prefix}{label}"), false));
                 }
                 if self.context.recursive { self.walk(&path, depth + 1)?; }
-            } else if self.files_only {
+            } else if self.listing_kind != ListingKind::Directories {
                 let size = metadata.len();
                 let connector = if index + 1 == entries.len() { "└── " } else { "├── " };
                 let prefix = format!("{}{}", "  ".repeat(depth), connector);
@@ -152,7 +158,7 @@ impl ListWalker<'_> {
                 self.batch.push((format!("{prefix}{label}"), true));
                 self.output.push(ListEntry { path: path.display().to_string(), resource_type: ResourceType::File, size_bytes: size });
             }
-            if !self.files_only && is_dir {
+            if self.listing_kind != ListingKind::Files && is_dir {
                 self.output.push(ListEntry { path: path.display().to_string(), resource_type: ResourceType::Directory, size_bytes: directory_size(self.context, self.root, &path) });
             }
             if self.batch.len() >= 32 {
@@ -219,7 +225,7 @@ mod tests {
         fs::create_dir(temp.path().join("nested"))?;
         fs::write(temp.path().join("one.txt"), "a")?;
         fs::write(temp.path().join("nested/two.txt"), "b")?;
-        let report = ListManager.execute(&context(temp.path().to_path_buf(), false, false, vec![], false), ListArgs { action: ListCommands::File { path: None } })?;
+        let report = ListManager.execute(&context(temp.path().to_path_buf(), false, false, vec![], false), ListArgs { action: Some(ListCommands::File { path: None }), path: None })?;
         assert_eq!(report.data.as_ref().unwrap()["total"], 1);
         Ok(())
     }
@@ -231,7 +237,7 @@ mod tests {
         fs::create_dir(temp.path().join("src"))?;
         fs::write(temp.path().join("node_modules/skip.js"), "x")?;
         fs::write(temp.path().join("src/main.rs"), "x")?;
-        let report = ListManager.execute(&context(temp.path().to_path_buf(), true, false, vec!["node_modules".into()], false), ListArgs { action: ListCommands::File { path: None } })?;
+        let report = ListManager.execute(&context(temp.path().to_path_buf(), true, false, vec!["node_modules".into()], false), ListArgs { action: Some(ListCommands::File { path: None }), path: None })?;
         assert_eq!(report.data.as_ref().unwrap()["total"], 1);
         Ok(())
     }
@@ -242,7 +248,21 @@ mod tests {
         fs::create_dir_all(temp.path().join("outer/inner"))?;
         fs::write(temp.path().join("outer/a.txt"), "123")?;
         fs::write(temp.path().join("outer/inner/b.txt"), "12345")?;
-        let report = ListManager.execute(&context(temp.path().to_path_buf(), true, true, vec![], false), ListArgs { action: ListCommands::Dir { path: None } })?;
+        let report = ListManager.execute(&context(temp.path().to_path_buf(), true, true, vec![], false), ListArgs { action: Some(ListCommands::Dir { path: None }), path: None })?;
+        assert_eq!(report.data.as_ref().unwrap()["total"], 2);
+        Ok(())
+    }
+
+    #[test]
+    fn shorthand_lists_files_and_directories() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("src"))?;
+        fs::write(temp.path().join("README.md"), "hello")?;
+        let report = ListManager.execute(&context(temp.path().to_path_buf(), false, false, vec![], false), ListArgs {
+            action: None,
+            path: Some(PathBuf::from(".")),
+        })?;
+        assert_eq!(report.data.as_ref().unwrap()["resource_type"], "all");
         assert_eq!(report.data.as_ref().unwrap()["total"], 2);
         Ok(())
     }

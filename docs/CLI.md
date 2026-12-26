@@ -23,6 +23,7 @@ bro move file main.ts README.md --to backup/
 bro find file README.md ./src/
 bro find dir packages ./
 bro find file rust --auto
+bro list .
 bro list file
 bro list dir .
 bro list dir . -r
@@ -99,11 +100,12 @@ Omitting the query from a typed form lists every resource of that type. Without 
 ## List
 
 ```text
+bro list [PATH]
 bro list file [PATH]
 bro list dir [PATH]
 ```
 
-Both forms default to the current working directory. Without `-r`, only direct children are listed. Add `-r` or `--recursive` to include nested directories. File listings show files, with directories rendered as tree branches when needed to show nested files. Directory listings show directories only. Output is sorted, uses compact tree indentation, and renders file names in light blue.
+The shorthand form lists both files and directories. All forms default to the current working directory when the path is omitted. Without `-r`, only direct children are listed. Add `-r` or `--recursive` to include nested directories. File listings show files, with directories rendered as tree branches when needed to show nested files. Directory listings show directories only. Output is sorted, uses compact tree indentation, and renders file names in light blue.
 
 Use `--verbose` to show the direct file and directory counts for the root and every displayed directory. Counts include only immediate children, not descendants. Verbose output also shows the size of each file and the recursive aggregate size of each directory.
 
