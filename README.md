@@ -53,6 +53,7 @@ bro [global-options] <action> [resource] [arguments] [options]
 - `find` searches recursively by name or file content.
 - `list` displays files and directories, or a selected resource type, in a compact tree.
 - `write` writes UTF-8 content to one or more files.
+- `and` chains commands through typed file and directory results, with preflight type checks and dry-run propagation.
 
 Create, copy, move, delete, find, list, and write use a shared command interface. Filesystem commands publish a versioned typed resource output for reliable pipeline composition. Create, copy, move, delete, find, and list support shorthand forms where the resource type can be inferred, plus explicit `file` and `dir` forms where a type restriction is useful. Multiple copy or move sources use `--to` or `-t` to make the destination unambiguous.
 
@@ -60,7 +61,7 @@ Create, copy, move, delete, find, list, and write use a shared command interface
 
 Human-readable output is the default. Use `--json` for a stable response envelope with command status, stdout, stderr, structured per-item data, and execution metadata. Operations continue after an individual path fails and return a non-zero exit code if any item fails.
 
-Use `--dry-run` to preview supported operations. Use `--force` to replace conflicting destinations during copy or move, and `--recursive` to remove non-empty directories or traverse nested directories with `list`.
+Use `--dry-run` to preview supported operations, including complete command pipelines. Use `--force` to replace conflicting destinations during copy or move, and `--recursive` to remove non-empty directories or traverse nested directories with `list`.
 
 <p align="center">
   <img src="assets/bro-json-workflow.svg" alt="Animated example of bro structured JSON output" width="100%">
@@ -86,6 +87,6 @@ Run the local CI checks:
 bash scripts/script.sh
 ```
 
-The GitHub Actions workflow runs formatting, compilation checks, Clippy, tests, and shell syntax checks on pushes and pull requests targeting `main` or `dev`.
+The GitHub Actions workflow runs compilation checks, Clippy, Rust tests, and shell syntax checks on pushes and pull requests targeting `main` or `dev`.
 
 See the [CLI reference](docs/CLI.md) for complete syntax and behavior.
