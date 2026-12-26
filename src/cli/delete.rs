@@ -81,7 +81,7 @@ impl DeleteManager {
         permanent: bool,
     ) -> anyhow::Result<CommandReport> {
         if paths.is_empty() { bail!("provide at least one path to delete"); }
-        let plans = preflight_delete_batch(context, paths, expected, context.recursive)?;
+        let plans = preflight_delete_batch(context, paths, expected, context.recursive, permanent)?;
         let mut report = CommandReport::empty();
         let mut items = Vec::with_capacity(plans.len());
         let mut succeeded = 0usize;
@@ -145,6 +145,7 @@ fn preflight_delete_batch(
     inputs: Vec<PathBuf>,
     expected: Option<DeleteResourceType>,
     recursive: bool,
+    permanent: bool,
 ) -> anyhow::Result<Vec<DeletePlan>> {
     let cwd = fs::canonicalize(&context.cwd)
         .with_context(|| format!("could not resolve working directory '{}'", context.cwd.display()))?;
@@ -169,6 +170,9 @@ fn preflight_delete_batch(
         }
 
         let name = path.file_name().context("refusing to delete a filesystem root")?;
+        if name.to_string_lossy().starts_with(".bro-trash-") && !permanent {
+            bail!("recovery paths cannot be deleted normally; use 'bro restore' to recover them or --permanent to destroy them");
+        }
         let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         let canonical_parent = fs::canonicalize(parent)
             .with_context(|| format!("could not resolve parent directory '{}'", parent.display()))?;
@@ -273,8 +277,8 @@ mod tests {
         fs::create_dir_all(temp.path().join("tree/nested"))?;
         fs::write(temp.path().join("tree/nested/file.txt"), "keep")?;
         let ctx = context(temp.path().to_path_buf());
-        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from("tree"), PathBuf::from("tree/nested/file.txt")], None, true).is_err());
-        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from("tree"), PathBuf::from("tree")], None, true).is_err());
+        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from("tree"), PathBuf::from("tree/nested/file.txt")], None, true, false).is_err());
+        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from("tree"), PathBuf::from("tree")], None, true, false).is_err());
         assert!(temp.path().join("tree/nested/file.txt").exists());
         Ok(())
     }
@@ -300,7 +304,7 @@ mod tests {
         let temp = tempdir()?;
         fs::create_dir(temp.path().join("child"))?;
         let ctx = context(temp.path().join("child"));
-        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from(".")], None, true).is_err());
+        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from(".")], None, true, false).is_err());
         assert!(preflight_delete_batch(&ctx, vec![PathBuf::from("..")], None, true).is_err());
         Ok(())
     }
@@ -310,7 +314,7 @@ mod tests {
         let temp = tempdir()?;
         fs::write(temp.path().join("file.txt"), "keep")?;
         let ctx = context(temp.path().to_path_buf());
-        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from("file.txt")], Some(DeleteResourceType::Directory), true).is_err());
+        assert!(preflight_delete_batch(&ctx, vec![PathBuf::from("file.txt")], Some(DeleteResourceType::Directory), true, false).is_err());
         assert!(temp.path().join("file.txt").exists());
         Ok(())
     }
