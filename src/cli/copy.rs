@@ -164,7 +164,8 @@ impl CopyManager {
         }
 
         // Validate the complete batch before creating or replacing any destination.
-        preflight_copy_batch(context, &sources, &destination, multiple_sources, expected_type)\n            .map_err(|error| anyhow::anyhow!(format_error(&error)))?;
+        preflight_copy_batch(context, &sources, &destination, multiple_sources, expected_type)
+            .map_err(|error| anyhow::anyhow!(format_error(&error)))?;
 
         let mut report = CommandReport::empty();
         let mut items = Vec::with_capacity(sources.len());
