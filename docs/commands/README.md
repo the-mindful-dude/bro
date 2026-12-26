@@ -15,6 +15,7 @@ This directory contains dedicated documentation for every top-level command, nes
 | `write` | Write UTF-8 content | [write.md](write.md) |
 | `config` | Manage global settings | [config.md](config.md) |
 | `env` | Manage bro-managed named values | [env.md](env.md) |
+| `completions` | Generate shell Tab-completion integration | [completions.md](completions.md) |
 
 ## Nested commands
 
