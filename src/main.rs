@@ -2,6 +2,7 @@ mod app;
 mod cli;
 mod config;
 mod filesystem;
+mod language;
 mod output;
 mod utils;
 
