@@ -32,6 +32,7 @@ bro list dir . -r -e node_modules -e docs
 bro find file hello . --exclude-defaults
 bro find dir packages/ ~/Desktop/projects/ and copy to new-packages/
 bro find dir docs/ . and create file README.md and write file "Hello" --force
+bro list . and keep file and copy to file-backups/
 ```
 
 
@@ -46,6 +47,7 @@ bro find dir docs/ . and create file README.md and write file "Hello" --force
 
 Pipeline stages currently support:
 
+- `keep file` and `keep dir`: filter mixed results to one resource type. This is useful after `list` or shorthand `find`, and lets later stages consume a safely narrowed set.
 - `copy to DESTINATION` and `move to DESTINATION`: consume file or directory paths.
 - `delete`, `delete file`, or `delete dir`: consume paths, optionally enforcing a resource type.
 - `create file NAME` or `create dir NAME`: create a child with that name inside each input directory. NAME must be a single path component.

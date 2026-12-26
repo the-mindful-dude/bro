@@ -80,6 +80,7 @@ enum PipelineStage {
     Delete(Option<ResourceType>),
     Create(ResourceType, PathBuf),
     Write(String),
+    Keep(ResourceType),
 }
 
 impl PipelineStage {
@@ -109,12 +110,17 @@ impl PipelineStage {
                 let content = tokens[2].to_str().context("write pipeline content must be valid UTF-8")?;
                 Ok(Self::Write(content.to_string()))
             }
-            _ => bail!("invalid pipeline stage. Use 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
+            ("keep", 2) => {
+                let kind = tokens[1].to_str().and_then(ResourceType::parse)
+                    .context("keep pipeline stage accepts only 'file' or 'dir'")?;
+                Ok(Self::Keep(kind))
+            }
+            _ => bail!("invalid pipeline stage. Use 'and keep file|dir', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
         }
     }
 
     fn name(&self) -> &'static str {
-        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write" }
+        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Keep(_) => "keep" }
     }
 
     fn required_input(&self) -> Option<ResourceType> {
@@ -122,7 +128,7 @@ impl PipelineStage {
             Self::Create(_, _) => Some(ResourceType::Directory),
             Self::Write(_) => Some(ResourceType::File),
             Self::Delete(Some(kind)) => Some(*kind),
-            Self::CopyTo(_) | Self::MoveTo(_) | Self::Delete(None) => None,
+            Self::CopyTo(_) | Self::MoveTo(_) | Self::Delete(None) | Self::Keep(_) => None,
         }
     }
 
@@ -132,6 +138,7 @@ impl PipelineStage {
             Self::Delete(_) => Some(Vec::new()),
             Self::Create(kind, _) => Some(vec![*kind]),
             Self::Write(_) => Some(vec![ResourceType::File]),
+            Self::Keep(kind) => Some(input.unwrap_or_default().into_iter().filter(|actual| actual == kind).collect()),
         }
     }
 }
@@ -186,7 +193,7 @@ fn split_pipeline(raw: &[OsString]) -> anyhow::Result<Vec<Vec<OsString>>> {
             matches!(previous.to_str(), Some("--cwd" | "--config" | "--exclude" | "-e"))
         });
         let next_is_stage = raw.get(index + 1).is_some_and(|next| {
-            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write"))
+            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write" | "keep"))
         });
         if token == "and" && !is_option_value && next_is_stage {
             if segments.last().is_some_and(Vec::is_empty) { bail!("'and' must separate two commands"); }
@@ -311,6 +318,21 @@ fn execute_pipeline_stage(
     resources: &[ResourceRef],
 ) -> anyhow::Result<CommandReport> {
     match stage {
+        PipelineStage::Keep(kind) => {
+            let kept = resources.iter().filter(|resource| resource.resource_type == *kind).cloned().collect::<Vec<_>>();
+            let mut report = CommandReport::empty();
+            report.info(format!("Kept {} {} resource(s)", kept.len(), kind.label()));
+            report.data = Some(json!({
+                "total": kept.len(),
+                "resource_type": kind.label(),
+                "items": kept.iter().map(|resource| json!({
+                    "path": resource.path,
+                    "resource_type": resource.resource_type.label(),
+                })).collect::<Vec<_>>(),
+            }));
+            report.output = Some(crate::output::contract::CommandOutput::filesystem(kept));
+            Ok(report)
+        }
         PipelineStage::CopyTo(destination) => CopyManager.execute_pipeline(
             context,
             resources.iter().map(|resource| resource.path.clone()).collect(),
@@ -396,6 +418,39 @@ mod tests {
         let args = ["bro", "find", "docs", "and", "and", "delete"].map(OsString::from);
         assert!(split_pipeline(&args).is_err());
     }
+    #[test] fn parses_keep_stage_and_narrows_known_resource_types() {
+        let stage = PipelineStage::parse(&["keep", "file"].map(OsString::from)).unwrap();
+        assert!(matches!(stage, PipelineStage::Keep(ResourceType::File)));
+        assert_eq!(stage.known_output_types(Some(vec![ResourceType::File, ResourceType::Directory])), Some(vec![ResourceType::File]));
+        assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
+    }
+
+    #[test]
+    fn keep_stage_filters_mixed_results_before_file_write() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        std::fs::create_dir(temp.path().join("folder"))?;
+        std::fs::write(temp.path().join("note.txt"), "old")?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            force: true, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "list", "."])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["keep", "file"].map(OsString::from))?,
+            PipelineStage::parse(&["write", "file", "updated"].map(OsString::from))?,
+        ];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(std::fs::read_to_string(temp.path().join("note.txt"))?, "updated");
+        assert!(temp.path().join("folder").is_dir());
+        assert_eq!(report.output.as_ref().unwrap().resources.len(), 1);
+        assert_eq!(report.output.as_ref().unwrap().resources[0].resource_type, ResourceType::File);
+        Ok(())
+    }
+
     #[test] fn parses_copy_stage_contract() {
         let args = ["copy", "to", "new-packages/"].map(OsString::from);
         assert!(matches!(PipelineStage::parse(&args).unwrap(), PipelineStage::CopyTo(_)));
