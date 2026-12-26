@@ -785,7 +785,7 @@ mod tests {
                 to: None,
             },
         ).expect_err("self-copy must be rejected");
-        assert!(error.to_string().contains("same file"));
+        assert!(error.to_string().contains("same path"));
         assert_eq!(fs::read_to_string(temp.path().join("same.txt"))?, "keep this content");
         Ok(())
     }
