@@ -807,6 +807,36 @@ mod tests {
     }
 
     #[test]
+    fn where_parentheses_override_sql_precedence_and_allow_nesting() -> anyhow::Result<()> {
+        use tempfile::tempdir;
+        let temp=tempdir()?;
+        std::fs::write(temp.path().join("main.rs"),"fn main(){}")?;
+        std::fs::write(temp.path().join("notes.md"),"notes")?;
+        std::fs::create_dir(temp.path().join("README-folder"))?;
+        let tokens=["where","(","type","=","file","or","name","contains","README",")","and","(","extension","=","rs","or","name","=","README-folder",")"].map(OsString::from);
+        let expression=WhereExpr::parse(&tokens)?;
+        let rust=ResourceRef::new(temp.path().join("main.rs"),ResourceType::File);
+        let notes=ResourceRef::new(temp.path().join("notes.md"),ResourceType::File);
+        let readme=ResourceRef::new(temp.path().join("README-folder"),ResourceType::Directory);
+        assert!(expression.matches(&rust));
+        assert!(!expression.matches(&notes));
+        assert!(!expression.matches(&readme));
+        let nested=["where","(","type","=","file","or","(","name","contains","README",")",")","and","extension","=","rs"].map(OsString::from);
+        assert!(WhereExpr::parse(&nested)?.matches(&rust));
+        Ok(())
+    }
+
+    #[test]
+    fn where_parentheses_report_unmatched_and_unexpected_tokens() {
+        let missing=["where","(","type","=","file"].map(OsString::from);
+        let extra=["where","type","=","file",")"].map(OsString::from);
+        let empty=["where","(",")"].map(OsString::from);
+        assert!(WhereExpr::parse(&missing).unwrap_err().to_string().contains("unclosed"));
+        assert!(WhereExpr::parse(&extra).unwrap_err().to_string().contains("unexpected"));
+        assert!(WhereExpr::parse(&empty).is_err());
+    }
+
+    #[test]
     fn parses_name_and_path_filter_operators() -> anyhow::Result<()> {
         let name = PipelineStage::parse(&["where", "name", "ends-with", ".rs"].map(OsString::from))?;
         let path = PipelineStage::parse(&["where", "path", "contains", "/src/"].map(OsString::from))?;
