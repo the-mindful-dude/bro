@@ -23,13 +23,16 @@ pub fn delete_dir(path: &Path, recursive: bool) -> io::Result<()> {
 /// The rename stays on the same filesystem and can be reversed with `bro move`.
 pub fn quarantine(path: &Path) -> io::Result<PathBuf> {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
     for _ in 0..10_000 {
         let sequence = QUARANTINE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         let candidate = parent.join(format!(
-            ".bro-trash-{}-{sequence}-{}",
-            std::process::id(),
-            name.to_string_lossy()
+            ".bro-trash-{}-{nonce}-{sequence}",
+            std::process::id()
         ));
         match fs::symlink_metadata(&candidate) {
             Ok(_) => continue,
