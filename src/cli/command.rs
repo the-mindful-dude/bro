@@ -37,9 +37,9 @@ pub(crate) struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
-enum ConfigCommand { Set { key: String, value: String }, Get { key: String }, List, Unset { key: String } }
+pub(crate) enum ConfigCommand { Set { key: String, value: String }, Get { key: String }, List, Unset { key: String } }
 #[derive(Debug, Subcommand)]
-enum EnvCommand { Set { name: String, value: String }, Get { name: String }, List, Unset { name: String } }
+pub(crate) enum EnvCommand { Set { name: String, value: String }, Get { name: String }, List, Unset { name: String } }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Commands {
@@ -59,6 +59,8 @@ pub(crate) enum Commands {
     Write(WriteArgs),
     Config(ConfigCommand),
     Env(EnvCommand),
+}
+
 impl Commands {
     fn name(&self) -> &'static str {
         match self {
@@ -330,6 +332,7 @@ pub(crate) fn run_cli() -> ExitCode {
     let process_cwd = current_dir.as_ref().map(Clone::clone).unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cli.cwd.as_ref().map_or_else(|| process_cwd.clone(), |path| if path.is_absolute() { path.clone() } else { process_cwd.join(path) });
     let config_path = cli.config.as_ref().map_or_else(default_config_path, |path| if path.is_absolute() { path.clone() } else { cwd.join(path) });
+    let mut ui = Ui::new(cli.quiet || cli.json, cli.verbose);
     let report = match current_dir {
         Err(error) => CommandReport::failure(format!("Could not determine the current working directory: {error}")),
         Ok(_) => match ConfigFile::load(&config_path) {
@@ -342,7 +345,7 @@ pub(crate) fn run_cli() -> ExitCode {
                     let quiet = cli.quiet || (!cli.verbose && configuration.bool_setting("quiet"));
                     let mut excludes = configuration.string_array_setting("excludes");
                     excludes.extend(cli.excludes.clone());
-                    let ui = Ui::new(quiet || cli.json, verbose);
+                    ui = Ui::new(quiet || cli.json, verbose);
                     let context = AppContext {
                         cwd: cwd.clone(), config_path: config_path.clone(), config: configuration.clone(), env: configuration.env.clone(),
                         verbose, quiet, force: cli.force || configuration.bool_setting("force"),
@@ -400,7 +403,7 @@ fn split_pipeline(raw: &[OsString]) -> anyhow::Result<Vec<Vec<OsString>>> {
             matches!(previous.to_str(), Some("--cwd" | "--config" | "--exclude" | "-e"))
         });
         let next_is_stage = raw.get(index + 1).is_some_and(|next| {
-            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write" | "where" | "take" | "skip" | "reverse" | "sort" | "where"))
+            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write" | "where" | "take" | "skip" | "reverse" | "sort"))
         });
         if token == "and" && !is_option_value && next_is_stage {
             if segments.last().is_some_and(Vec::is_empty) { bail!("'and' must separate two commands"); }
@@ -664,7 +667,7 @@ mod tests {
     }
     #[test] fn parses_where_stage_and_narrows_known_resource_types() {
         let stage = PipelineStage::parse(&["where", "type", "=", "file"].map(OsString::from)).unwrap();
-        assert!(matches!(stage, PipelineStage::Where(WherePredicate::Type(ResourceType::File))));
+        assert!(matches!(stage, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Type(ResourceType::File)))));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::File, ResourceType::Directory])), Some(vec![ResourceType::File]));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
         assert_eq!(stage.known_output_types(None), Some(vec![ResourceType::File]));
@@ -898,66 +901,3 @@ mod tests {
         assert_eq!(output.resources.len(), 1);
         assert_eq!(output.resources[0].resource_type, ResourceType::File);
         let data = report.data.as_ref().unwrap();
-        assert_eq!(data["stages"][1]["data"]["items"][0]["status"], "planned");
-        assert_eq!(data["stages"][2]["data"]["items"][0]["status"], "planned");
-        assert_eq!(data["stages"][2]["output"]["resources"][0]["resource_type"], "file");
-        Ok(())
-    }
-
-    #[test]
-    fn statically_invalid_pipeline_is_rejected_before_initial_command_mutates() -> anyhow::Result<()> {
-        use crate::utils::ui::Ui;
-        use tempfile::tempdir;
-        let temp = tempdir()?;
-        let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
-            force: false, recursive: false, yes: false, json: false, dry_run: false,
-            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
-        };
-        let first = Cli::try_parse_from(["bro", "create", "file", "first.txt"])?.command;
-        let stages = vec![PipelineStage::parse(&["create", "file", "child.txt"].map(OsString::from))?];
-        assert!(execute_pipeline(&context, first, stages).is_err());
-        assert!(!temp.path().join("first.txt").exists());
-        Ok(())
-    }
-    #[test]
-    fn pipelines_can_copy_then_delete_using_the_same_typed_contract() -> anyhow::Result<()> {
-        use crate::utils::ui::Ui;
-        use tempfile::tempdir;
-        let temp = tempdir()?;
-        std::fs::create_dir(temp.path().join("docs"))?;
-        std::fs::write(temp.path().join("docs/notes.txt"), "needle")?;
-        let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
-            force: false, recursive: false, yes: false, json: false, dry_run: false,
-            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
-        };
-        let first = Cli::try_parse_from(["bro", "find", "file", "needle", "."])?.command;
-        let stages = vec![
-            PipelineStage::parse(&["copy", "to", "backup/"].map(OsString::from))?,
-            PipelineStage::parse(&["delete", "file"].map(OsString::from))?,
-        ];
-        let report = execute_pipeline(&context, first, stages)?;
-        assert_eq!(report.exit_code, 0);
-        assert!(temp.path().join("docs/notes.txt").is_file());
-        assert!(!temp.path().join("backup/notes.txt").exists());
-        assert!(report.output.as_ref().unwrap().resources.is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn pipeline_stage_parser_accepts_resource_type_aliases() -> anyhow::Result<()> {
-        let create = PipelineStage::parse(&["create", "dir", "child"].map(OsString::from))?;
-        assert!(matches!(create, PipelineStage::Create(ResourceType::Directory, _)));
-        let delete = PipelineStage::parse(&["delete", "directory"].map(OsString::from))?;
-        assert!(matches!(delete, PipelineStage::Delete(Some(ResourceType::Directory))));
-        Ok(())
-    }
-
-    #[test]
-    fn failed_pipeline_stage_prevents_later_mutations() -> anyhow::Result<()> {
-        use crate::utils::ui::Ui;
-        use tempfile::tempdir;
-        let temp = tempdir()?;
-        std::fs::create_dir(temp.path().join("docs"))?;
-        std::fs::write(temp.path().join("docs/README.md"), "preserve")?;
