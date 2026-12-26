@@ -203,30 +203,61 @@ impl WhereExpr {
  }
  fn parse(t:&[OsString])->anyhow::Result<Self>{
   if t.first().and_then(|x|x.to_str())!=Some("where"){bail!("expected where clause")}
-  let(mut i,mut ors,mut ands)=(1usize,Vec::new(),None);
-  loop{
-   let f=t.get(i).and_then(|x|x.to_str()).context("where clause is missing a field")?;
-   let o=t.get(i+1).and_then(|x|x.to_str()).context("where predicate is missing an operator")?;
-   let v=t.get(i+2).and_then(|x|x.to_str()).context("where predicate is missing a value")?;
-   if v.is_empty(){bail!("where predicate value cannot be empty")}
-   let p=match f{
-    "type" if matches!(o,"="|"==")=>WherePredicate::Type(ResourceType::parse(v).context("type must be file or dir")?),
-    "name"|"path"=>{let op=if matches!(o,"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(o).context("name/path operators: =, contains, starts-with, ends-with")?};if f=="name"{WherePredicate::Name(op,v.into())}else{WherePredicate::Path(op,v.into())}},
-    "extension" if matches!(o,"="|"==")=>WherePredicate::Extension(v.trim_start_matches('.').into()),
-    "size"=>WherePredicate::Size(CompareOperator::parse(o).context("size operators: =, >, >=, <, <=")?,parse_size(v)?),
-    "modified"=>WherePredicate::Modified(CompareOperator::parse(o).context("modified operators: =, >, >=, <, <=")?,parse_age(v)?),
-    _=>bail!("unsupported where predicate '{f} {o}'. Fields: type, name, path, extension, size, modified"),
-   };
-   let expr=WhereExpr::Predicate(p);
-   ands=Some(match ands.take(){Some(a)=>WhereExpr::And(Box::new(a),Box::new(expr)),None=>expr});
-   i+=3;if i==t.len(){break}
-   let connector=t[i].to_str().context("where connector must be and or or")?;i+=1;
-   match connector{"and"=>{},"or"=>ors.push(ands.take().expect("predicate group")),_=>bail!("where conditions must use and or or")}
-   if i>=t.len(){bail!("where clause cannot end with a connector")}
+  let mut parser=WhereParser{tokens:t,index:1};
+  let expression=parser.parse_or()?;
+  if parser.index!=t.len(){
+   let token=parser.tokens[parser.index].to_string_lossy();
+   bail!("unexpected token '{token}' in where clause; check parentheses and boolean connectors")
   }
-  ors.push(ands.context("where clause has no predicates")?);
-  Ok(ors.into_iter().reduce(|a,b|WhereExpr::Or(Box::new(a),Box::new(b))).expect("non-empty"))
+  Ok(expression)
  }
+}
+struct WhereParser<'a>{tokens:&'a [OsString],index:usize}
+impl WhereParser<'_>{
+ fn peek(&self)->Option<&str>{self.tokens.get(self.index).and_then(|v|v.to_str())}
+ fn parse_or(&mut self)->anyhow::Result<WhereExpr>{
+  let mut expression=self.parse_and()?;
+  while self.peek()==Some("or"){
+   self.index+=1;
+   let right=self.parse_and()?;
+   expression=WhereExpr::Or(Box::new(expression),Box::new(right));
+  }
+  Ok(expression)
+ }
+ fn parse_and(&mut self)->anyhow::Result<WhereExpr>{
+  let mut expression=self.parse_primary()?;
+  while self.peek()==Some("and"){
+   self.index+=1;
+   let right=self.parse_primary()?;
+   expression=WhereExpr::And(Box::new(expression),Box::new(right));
+  }
+  Ok(expression)
+ }
+ fn parse_primary(&mut self)->anyhow::Result<WhereExpr>{
+  if self.peek()==Some("("){
+   self.index+=1;
+   let expression=self.parse_or()?;
+   if self.peek()!=Some(")"){bail!("unclosed '(' in where clause; add a matching ')'")}
+   self.index+=1;
+   return Ok(expression)
+  }
+  if self.peek()==Some(")"){bail!("unexpected ')' in where clause")}
+  let field=self.peek().context("where clause is missing a field")?.to_owned();
+  let operator=self.tokens.get(self.index+1).and_then(|v|v.to_str()).context("where predicate is missing an operator")?.to_owned();
+  let value=self.tokens.get(self.index+2).and_then(|v|v.to_str()).context("where predicate is missing a value")?.to_owned();
+  if value.is_empty()||value=="("||value==")"{bail!("where predicate value cannot be empty or a parenthesis")}
+  self.index+=3;
+  let predicate=match field.as_str(){
+   "type" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Type(ResourceType::parse(&value).context("type must be file or dir")?),
+   "name"|"path"=>{let op=if matches!(operator.as_str(),"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(&operator).context("name/path operators: =, contains, starts-with, ends-with")?};if field=="name"{WherePredicate::Name(op,value)}else{WherePredicate::Path(op,value)}},
+   "extension" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Extension(value.trim_start_matches('.').into()),
+   "size"=>WherePredicate::Size(CompareOperator::parse(&operator).context("size operators: =, >, >=, <, <=")?,parse_size(&value)?),
+   "modified"=>WherePredicate::Modified(CompareOperator::parse(&operator).context("modified operators: =, >, >=, <, <=")?,parse_age(&value)?),
+   _=>bail!("unsupported where predicate '{field} {operator}'. Fields: type, name, path, extension, size, modified"),
+  };
+  Ok(WhereExpr::Predicate(predicate))
+ }
+}
 }
 fn parse_age(raw:&str)->anyhow::Result<std::time::Duration>{
  let value=raw.trim();
