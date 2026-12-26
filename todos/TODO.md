@@ -40,14 +40,14 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Support incomplete source as a normal editor state.
 - [x] Bounds-check cursor offsets and consistently use UTF-8 byte positions.
 - [ ] Expand fixture/golden coverage for every command and semantic error; current unit and integration tests cover core analysis, completion, hover, malformed/partial input, and Unicode.
-- [ ] Keep transport and UI concerns out of the core service API.
+- [x] Keep transport and UI concerns out of the core service API.
 
 ## Phase 4 — Provider-neutral execution and planning
 
 **Tracking issue:** [#5 — Introduce provider-neutral execution, capability discovery, and execution plans](https://github.com/the-mindful-dude/bro/issues/5)
 
 - [x] Define provider identity, capability discovery, resource resolution, and operation contracts.
-- [ ] Model pipeline operations with opaque resource references rather than filesystem paths.
+- [x] Model provider operation requests with opaque resource descriptors rather than filesystem paths (CLI pipeline migration remains open).
 - [x] Introduce a structured execution plan that separates validation/planning from side effects.
 - [x] Validate provider capabilities and resource compatibility before any mutation.
 - [ ] Produce structured dry-run plans without performing mutations.
