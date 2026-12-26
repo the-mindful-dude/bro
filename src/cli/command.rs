@@ -1,4 +1,3 @@
-use super::completion;
 use super::copy::CopyArgs;
 use super::create::CreateArgs;
 use super::delete::DeleteArgs;
@@ -8,16 +7,13 @@ use super::r#move::MoveArgs;
 use super::restore::RestoreArgs;
 use super::recover::RecoverArgs;
 use super::write::WriteArgs;
-use crate::app::{application::Application, context::AppContext};
-use crate::config::{ConfigFile, default_config_path};
-use crate::output::{report::CommandReport, response::CommandResponse};
-use crate::utils::{diagnostics::format_error, time::unix_timestamp_ms, ui::Ui};
+use crate::app::context::AppContext;
+use crate::config::ConfigFile;
+use crate::output::report::CommandReport;
+use crate::utils::ui::Ui;
 use clap::{Parser, Subcommand};
 use std::ffi::OsString;
-use std::io::{self, Write};
 use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::Instant;
 
 #[derive(Debug, Parser)]
 #[command(name = "bro", version, about = "A plain-language resource management CLI.")]
@@ -91,10 +87,6 @@ impl Commands {
     }
 }
 
-
-use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
-
-use super::execution::{execute_config_command, execute_env_command, execute_pipeline};
 
 mod runner;
 pub(crate) use runner::run_cli;
