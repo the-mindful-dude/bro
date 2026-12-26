@@ -43,6 +43,10 @@ impl CompilerBackend for TestBackend {
     fn supports(&self, language: &str, _: Option<&str>) -> bool {
         matches!(language, "rust" | "go" | "c")
     }
+    fn supports_boundary(&self, from: &str, to: &str, boundary: &BoundaryContract) -> bool {
+        from == "rust" && to == "go"
+            && matches!(boundary, BoundaryContract::Serialized { format } if format == "json")
+    }
     fn compile(&self, unit: &CompilationUnit, _: &CompileOptions) -> Result<CompilationOutput, Vec<bro::language::ir::IrDiagnostic>> {
         Ok(CompilationOutput {
             artifacts: unit.components.iter().map(|component| CompilationArtifact {
