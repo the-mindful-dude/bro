@@ -600,6 +600,14 @@ mod tests {
     }
 
     #[test]
+    fn language_service_suggests_where_after_a_resource_command() {
+        let service = LanguageService;
+        let source = "find file src/ wh";
+        let items = service.complete(source, source.len());
+        assert!(items.iter().any(|item| item.label == "where"));
+    }
+
+    #[test]
     fn language_service_hover_returns_documentation_and_source_range() {
         let service = LanguageService;
         let source = "find file src/";
