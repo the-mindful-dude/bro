@@ -1,5 +1,4 @@
 use crate::config::ConfigFile;
-use crate::config::ConfigFile;
 use serde_json::{Map, Value};
 use crate::utils::ui::Ui;
 use std::path::{Path, PathBuf};
@@ -11,6 +10,7 @@ pub struct AppContext {
     pub cwd: PathBuf,
     pub config_path: PathBuf,
     pub config: ConfigFile,
+    pub env: Map<String, Value>,
     pub verbose: bool,
     pub quiet: bool,
     pub force: bool,
