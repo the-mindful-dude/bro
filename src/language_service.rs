@@ -1176,7 +1176,7 @@ mod tests {
 
     #[test]
     fn source_position_conversion_round_trips_utf8_and_clamps_invalid_positions() {
-        let source = "first\\nrépertoire\\nlast";
+        let source = "first\nrépertoire\nlast";
         let offset = source.find("last").unwrap() + 2;
         let (line, column) = line_column(source, offset);
         assert_eq!((line, column), (2, 2));
