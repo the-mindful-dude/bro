@@ -128,6 +128,9 @@ enum PipelineStage {
     Create(ResourceType, PathBuf),
     Write(String),
     Keep(KeepPredicate),
+    Take(usize),
+    Skip(usize),
+    Reverse,
 }
 
 impl PipelineStage {
@@ -157,6 +160,17 @@ impl PipelineStage {
                 let content = tokens[2].to_str().context("write pipeline content must be valid UTF-8")?;
                 Ok(Self::Write(content.to_string()))
             }
+            ("take", 2) => {
+                let count = tokens[1].to_str().context("take count must be a non-negative integer")?
+                    .parse::<usize>().context("take count must be a non-negative integer")?;
+                Ok(Self::Take(count))
+            }
+            ("skip", 2) => {
+                let count = tokens[1].to_str().context("skip count must be a non-negative integer")?
+                    .parse::<usize>().context("skip count must be a non-negative integer")?;
+                Ok(Self::Skip(count))
+            }
+            ("reverse", 1) => Ok(Self::Reverse),
             ("keep", 2) => {
                 let kind = tokens[1].to_str().and_then(ResourceType::parse)
                     .context("keep type filter accepts only 'file' or 'dir'")?;
@@ -175,12 +189,12 @@ impl PipelineStage {
                 };
                 Ok(Self::Keep(predicate))
             }
-            _ => bail!("invalid pipeline stage. Use 'and keep file|dir', 'and keep name|path contains|equals|starts-with|ends-with VALUE', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
+            _ => bail!("invalid pipeline stage. Use 'and keep file|dir', 'and keep name|path contains|equals|starts-with|ends-with VALUE', 'and take COUNT', 'and skip COUNT', 'and reverse', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
         }
     }
 
     fn name(&self) -> &'static str {
-        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Keep(_) => "keep" }
+        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Keep(_) => "keep", Self::Take(_) => "take", Self::Skip(_) => "skip", Self::Reverse => "reverse" }
     }
 
     fn required_input(&self) -> Option<ResourceType> {
@@ -202,7 +216,8 @@ impl PipelineStage {
                 Some(types) => types.into_iter().filter(|actual| actual == kind).collect(),
                 None => vec![*kind],
             }),
-            Self::Keep(KeepPredicate::Name(_, _) | KeepPredicate::Path(_, _)) => input,
+            Self::Keep(KeepPredicate::Name(_, _) | KeepPredicate::Path(_, _))
+            | Self::Take(_) | Self::Skip(_) | Self::Reverse => input,
         }
     }
 }
@@ -257,7 +272,7 @@ fn split_pipeline(raw: &[OsString]) -> anyhow::Result<Vec<Vec<OsString>>> {
             matches!(previous.to_str(), Some("--cwd" | "--config" | "--exclude" | "-e"))
         });
         let next_is_stage = raw.get(index + 1).is_some_and(|next| {
-            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write" | "keep"))
+            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write" | "keep" | "take" | "skip" | "reverse"))
         });
         if token == "and" && !is_option_value && next_is_stage {
             if segments.last().is_some_and(Vec::is_empty) { bail!("'and' must separate two commands"); }
@@ -297,8 +312,7 @@ fn hoist_global_options(mut segments: Vec<Vec<OsString>>) -> (Vec<Vec<OsString>>
 fn validate_pipeline_plan(first: &Commands, stages: &[PipelineStage]) -> anyhow::Result<()> {
     let mut known_output = first.known_output_types();
     for stage in stages {
-        if let (Some(resources), Some(expected)) = (&known_output, stage.required_input()) {
-            if let Some(actual) = resources.iter().find(|actual| **actual != expected) {
+        if let (Some(resources), Some(expected)) = (&known_output, stage.required_input()) {            if let Some(actual) = resources.iter().find(|actual| **actual != expected) {
                 bail!(
                     "pipeline cannot run: '{}' requires {} input, but the preceding command is statically known to produce {} resources",
                     stage.name(),
@@ -383,25 +397,24 @@ fn execute_pipeline_stage(
 ) -> anyhow::Result<CommandReport> {
     match stage {
         PipelineStage::Keep(predicate) => {
-            let kept = resources.iter().filter(|resource| predicate.matches(resource)).cloned().collect::<Vec<_>>();
-            let mut report = CommandReport::empty();
-            let description = match stage {
-                PipelineStage::Keep(KeepPredicate::Type(kind)) => format!("{} resources", kind.label()),
-                PipelineStage::Keep(KeepPredicate::Name(_, value)) => format!("resources matching name '{value}'"),
-                PipelineStage::Keep(KeepPredicate::Path(_, value)) => format!("resources matching path '{value}'"),
-                _ => "resources".to_string(),
+            let selected = resources.iter().filter(|resource| predicate.matches(resource)).cloned().collect::<Vec<_>>();
+            let description = match predicate {
+                KeepPredicate::Type(kind) => format!("{} resources", kind.label()),
+                KeepPredicate::Name(_, value) => format!("resources matching name '{value}'"),
+                KeepPredicate::Path(_, value) => format!("resources matching path '{value}'"),
             };
-            report.info(format!("Kept {} {description}", kept.len()));
-            report.data = Some(json!({
-                "total": kept.len(),
-                "filter": description,
-                "items": kept.iter().map(|resource| json!({
-                    "path": resource.path,
-                    "resource_type": resource.resource_type.label(),
-                })).collect::<Vec<_>>(),
-            }));
-            report.output = Some(crate::output::contract::CommandOutput::filesystem(kept));
-            Ok(report)
+            Ok(selection_report("keep", description, selected))
+        }
+        PipelineStage::Take(count) => Ok(selection_report(
+            "take", format!("first {count} resources"), resources.iter().take(*count).cloned().collect(),
+        )),
+        PipelineStage::Skip(count) => Ok(selection_report(
+            "skip", format!("skipped first {count} resources"), resources.iter().skip(*count).cloned().collect(),
+        )),
+        PipelineStage::Reverse => {
+            let mut selected = resources.to_vec();
+            selected.reverse();
+            Ok(selection_report("reverse", "reversed resource order".to_string(), selected))
         }
         PipelineStage::CopyTo(destination) => CopyManager.execute_pipeline(
             context,
@@ -429,6 +442,24 @@ fn execute_pipeline_stage(
             content.clone(),
         ),
     }
+}
+
+
+fn selection_report(operation: &str, description: String, resources: Vec<ResourceRef>) -> CommandReport {
+    let mut report = CommandReport::empty();
+    report.info(format!("{}: {} resource(s)", description, resources.len()));
+    report.data = Some(json!({
+        "operation": operation,
+        "total": resources.len(),
+        "filter": if operation == "keep" { Some(description.clone()) } else { None },
+        "selection": description,
+        "items": resources.iter().map(|resource| json!({
+            "path": resource.path,
+            "resource_type": resource.resource_type.label(),
+        })).collect::<Vec<_>>(),
+    }));
+    report.output = Some(crate::output::contract::CommandOutput::filesystem(resources));
+    report
 }
 
 fn resources_from_report(report: &CommandReport, command: &str) -> anyhow::Result<Vec<ResourceRef>> {
@@ -522,6 +553,66 @@ mod tests {
         let selected = resources.iter().filter(|resource| by_path.matches(resource)).collect::<Vec<_>>();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].path, PathBuf::from("/workspace/docs/readme.md"));
+    }
+
+    #[test]
+    fn parses_sequence_pipeline_stages_and_rejects_invalid_counts() -> anyhow::Result<()> {
+        assert!(matches!(PipelineStage::parse(&["take", "3"].map(OsString::from))?, PipelineStage::Take(3)));
+        assert!(matches!(PipelineStage::parse(&["skip", "0"].map(OsString::from))?, PipelineStage::Skip(0)));
+        assert!(matches!(PipelineStage::parse(&["reverse"].map(OsString::from))?, PipelineStage::Reverse));
+        assert!(PipelineStage::parse(&["take", "-1"].map(OsString::from)).is_err());
+        assert!(PipelineStage::parse(&["skip", "many"].map(OsString::from)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn sequence_stages_select_and_reorder_resources_before_writing() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        for name in ["alpha.txt", "beta.txt", "gamma.txt"] {
+            std::fs::write(temp.path().join(name), "old")?;
+        }
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            force: true, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "list", "."])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["keep", "file"].map(OsString::from))?,
+            PipelineStage::parse(&["skip", "1"].map(OsString::from))?,
+            PipelineStage::parse(&["take", "1"].map(OsString::from))?,
+            PipelineStage::parse(&["reverse"].map(OsString::from))?,
+            PipelineStage::parse(&["write", "file", "updated"].map(OsString::from))?,
+        ];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(std::fs::read_to_string(temp.path().join("alpha.txt"))?, "old");
+        assert_eq!(std::fs::read_to_string(temp.path().join("beta.txt"))?, "updated");
+        assert_eq!(std::fs::read_to_string(temp.path().join("gamma.txt"))?, "old");
+        assert_eq!(report.output.as_ref().unwrap().resources.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn reverse_stage_changes_resource_order_and_take_zero_selects_nothing() -> anyhow::Result<()> {
+        let resources = vec![
+            ResourceRef::new("/workspace/a", ResourceType::File),
+            ResourceRef::new("/workspace/b", ResourceType::File),
+            ResourceRef::new("/workspace/c", ResourceType::File),
+        ];
+        let mut reversed = resources.clone();
+        reversed.reverse();
+        let report = selection_report("reverse", "reversed resource order".to_string(), reversed);
+        assert_eq!(report.output.unwrap().resources, vec![
+            ResourceRef::new("/workspace/c", ResourceType::File),
+            ResourceRef::new("/workspace/b", ResourceType::File),
+            ResourceRef::new("/workspace/a", ResourceType::File),
+        ]);
+        let empty = selection_report("take", "first 0 resources".to_string(), resources.into_iter().take(0).collect());
+        assert!(empty.output.unwrap().resources.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -647,7 +738,6 @@ mod tests {
         assert!(!temp.path().join("first.txt").exists());
         Ok(())
     }
-
     #[test]
     fn pipelines_can_copy_then_delete_using_the_same_typed_contract() -> anyhow::Result<()> {
         use crate::utils::ui::Ui;
