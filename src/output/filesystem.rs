@@ -3,7 +3,7 @@
 //! Filesystem command managers may continue to build ResourceRef values while
 //! publishing only generic ResourceDescriptor items in CommandOutput.
 
-use super::contract::{CommandOutput, ResourceDescriptor, ResourceKind};
+use super::contract::{CommandOutput, ResourceDescriptor};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::path::PathBuf;
@@ -66,12 +66,15 @@ impl ResourceRef {
                 attributes.insert("modified_age_seconds".to_owned(), Value::from(age));
             }
         }
-        ResourceDescriptor {
-            id: location.clone(),
-            kind: ResourceKind(self.resource_type.label().to_owned()),
-            location: Some(location),
-            attributes,
+        let mut descriptor = ResourceDescriptor::new(
+            location.clone(),
+            self.resource_type.label(),
+            Some(location),
+        ).expect("filesystem resource kinds are always valid");
+        for (key, value) in attributes {
+            descriptor = descriptor.with_attribute(key, value);
         }
+        descriptor
     }
 }
 
