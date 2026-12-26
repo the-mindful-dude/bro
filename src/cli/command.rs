@@ -79,15 +79,16 @@ impl Commands {
         }
     }
 
-    pub(crate) fn known_output_types(&self) -> Option<Vec<ResourceType>> {
-        match self {
+    pub(crate) fn known_output_types(&self) -> Option<Vec<String>> {
+        let types = match self {
             Self::Create(args) => args.known_output_types(),
             Self::Delete(args) => args.known_output_types(),
             Self::Find(args) => args.known_output_types(),
             Self::List(args) => args.known_output_types(),
             Self::Write(args) => args.known_output_types(),
             Self::Copy(_) | Self::Move(_) | Self::Restore(_) | Self::Recover(_) | Self::Config(_) | Self::Env(_) | Self::Completions => None,
-        }
+        };
+        types.map(|values| values.into_iter().map(|kind| kind.label().to_owned()).collect())
     }
 }
 
