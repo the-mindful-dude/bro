@@ -654,7 +654,8 @@ mod tests {
             provider: "filesystem".to_owned(),
             request: OperationRequest::new(OperationKind::Read),
         });
-        assert!(registry.preview(&plan).unwrap_err().to_string().contains("requires at least one file resource"));
+        assert!(format!("{:#}", registry.preview(&plan).unwrap_err())
+            .contains("requires at least one file resource"));
     }
     #[test]
     fn filesystem_read_returns_binary_payload_without_polluting_resource_attributes() -> anyhow::Result<()> {
