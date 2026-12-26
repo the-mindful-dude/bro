@@ -13,7 +13,7 @@ use std::path::PathBuf;
 #[derive(Debug, Parser)]
 #[command(name = "bro", version, about = "A plain-language resource management CLI.")]
 pub(crate) struct Cli {
-    #[command(subcommand)] command: Commands,
+    #[command(subcommand)] pub(crate) command: Commands,
     #[arg(short, long, global = true)] force: bool,
     #[arg(short, long, global = true)] recursive: bool,
     #[arg(short, long, global = true, conflicts_with = "quiet")] verbose: bool,
