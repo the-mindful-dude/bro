@@ -160,12 +160,64 @@ pub struct ExecutionPlanStepPreview {
     pub parameters: Map<String, Value>,
 }
 
+/// Opaque content returned for a resource by a provider read operation.
+///
+/// Bytes are deliberately separate from resource attributes: arbitrary file,
+/// database, and object-store content must not be coerced into JSON metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourcePayload {
+    pub resource_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+impl ResourcePayload {
+    pub fn new(resource_id: impl Into<String>, bytes: impl Into<Vec<u8>>) -> anyhow::Result<Self> {
+        let resource_id = resource_id.into();
+        anyhow::ensure!(!resource_id.trim().is_empty(), "resource payload identity cannot be empty");
+        Ok(Self { resource_id, media_type: None, bytes: bytes.into() })
+    }
+
+    pub fn with_media_type(mut self, media_type: impl Into<String>) -> anyhow::Result<Self> {
+        let media_type = media_type.into();
+        anyhow::ensure!(!media_type.trim().is_empty(), "resource payload media type cannot be empty");
+        self.media_type = Some(media_type);
+        Ok(self)
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.resource_id.trim().is_empty(), "resource payload identity cannot be empty");
+        if let Some(media_type) = &self.media_type {
+            anyhow::ensure!(!media_type.trim().is_empty(), "resource payload media type cannot be empty");
+        }
+        Ok(())
+    }
+}
+
+/// Provider execution output separates resource metadata from opaque content.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderExecutionOutput {
+    #[serde(default)]
+    pub resources: Vec<ResourceDescriptor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payloads: Vec<ResourcePayload>,
+}
+
+impl ProviderExecutionOutput {
+    pub fn resources(resources: impl IntoIterator<Item = ResourceDescriptor>) -> Self {
+        Self { resources: resources.into_iter().collect(), payloads: Vec::new() }
+    }
+}
+
 /// Result of one provider operation in an executed plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionStepResult {
     pub step_index: usize,
     pub provider: String,
     pub output: Vec<ResourceDescriptor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payloads: Vec<ResourcePayload>,
 }
 
 /// Contract implemented by each resource backend.
@@ -185,6 +237,15 @@ pub trait ResourceProvider: Send + Sync {
     }
 
     fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>>;
+
+    /// Execute an operation that may return opaque resource content.
+    ///
+    /// Existing providers remain source-compatible: their descriptor-only
+    /// implementation is wrapped automatically. Providers that support Read
+    /// should override this method and return bytes in the payload collection.
+    fn execute_with_data(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
+        self.execute(operation).map(ProviderExecutionOutput::resources)
+    }
 }
 
 /// Build a plan step only when the provider advertises the requested operation
@@ -313,8 +374,9 @@ pub fn execute_plan(
     let mut results = Vec::with_capacity(plan.steps.len());
     for (index, step) in plan.steps.iter().enumerate() {
         let provider = providers.get(&step.provider).expect("provider preflight completed");
-        let output = provider.execute(step)
+        let execution = provider.execute_with_data(step)
             .with_context(|| format!("provider '{}' failed execution plan step {}", step.provider, index + 1))?;
+        let output = execution.resources;
         let mut identities = BTreeSet::new();
         for resource in &output {
             resource.validate().with_context(|| format!(
@@ -332,10 +394,28 @@ pub fn execute_plan(
                 step.provider, resource.id, index + 1
             );
         }
+        let mut payload_identities = BTreeSet::new();
+        for payload in &execution.payloads {
+            payload.validate().with_context(|| format!(
+                "provider '{}' returned an invalid payload from execution plan step {}",
+                step.provider, index + 1
+            ))?;
+            anyhow::ensure!(
+                identities.contains(payload.resource_id.as_str()),
+                "provider '{}' returned content for unknown resource '{}' in execution plan step {}",
+                step.provider, payload.resource_id, index + 1
+            );
+            anyhow::ensure!(
+                payload_identities.insert(payload.resource_id.as_str()),
+                "provider '{}' returned duplicate content for resource '{}' in execution plan step {}",
+                step.provider, payload.resource_id, index + 1
+            );
+        }
         results.push(ExecutionStepResult {
             step_index: index,
             provider: step.provider.clone(),
             output,
+            payloads: execution.payloads,
         });
     }
     Ok(results)
