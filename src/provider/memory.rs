@@ -8,8 +8,8 @@ use super::{
     OperationKind, PlannedOperation, ProviderCapabilities, ResourceProvider,
 };
 use crate::resource::ResourceDescriptor;
-use anyhow::{Context, bail};
-use serde_json::{Map, Value};
+use anyhow::Context;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -101,10 +101,11 @@ impl MemoryProvider {
 
     fn write(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
         Self::require_inputs(operation)?;
-        let attributes = operation.request.parameters.get("attributes")
-            .map(|value| value.as_object())
-            .transpose()
-            .map_err(|_| anyhow::anyhow!("memory write parameter 'attributes' must be an object"))?;
+        let attributes = match operation.request.parameters.get("attributes") {
+            Some(value) => Some(value.as_object()
+                .context("memory write parameter 'attributes' must be an object")?),
+            None => None,
+        };
         let location = operation.request.parameters.get("location")
             .map(|value| value.as_str().map(str::to_owned)
                 .context("memory write parameter 'location' must be a string"))
