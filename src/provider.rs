@@ -636,4 +636,57 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         Ok(())
     }
+    #[test]
+    fn execution_preserves_opaque_payload_bytes_and_rejects_orphan_payloads() -> anyhow::Result<()> {
+        struct PayloadProvider {
+            orphan: bool,
+        }
+        impl ResourceProvider for PayloadProvider {
+            fn id(&self) -> &str { "blob" }
+            fn capabilities(&self) -> ProviderCapabilities {
+                ProviderCapabilities::new([OperationKind::Read])
+            }
+            fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+                Ok(operation.request.inputs.clone())
+            }
+            fn execute_with_data(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
+                let resource = operation.request.inputs[0].clone();
+                let resource_id = if self.orphan { "missing" } else { resource.id.as_str() };
+                let payload = ResourcePayload::new(resource_id, vec![0, 255, 1])?
+                    .with_media_type("application/octet-stream")?;
+                Ok(ProviderExecutionOutput {
+                    resources: vec![resource],
+                    payloads: vec![payload],
+                })
+            }
+        }
+
+        let resource = ResourceDescriptor::new("object/1", "object", Some("blob://1"))?
+            .with_provider("blob");
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation {
+            provider: "blob".to_owned(),
+            request: OperationRequest::new(OperationKind::Read).with_inputs([resource.clone()]),
+        });
+        let provider: Arc<dyn ResourceProvider> = Arc::new(PayloadProvider { orphan: false });
+        let registry = HashMap::from([("blob".to_owned(), provider)]);
+        let results = execute_plan(&plan, &registry)?;
+        assert_eq!(results[0].output, vec![resource]);
+        assert_eq!(results[0].payloads[0].bytes, vec![0, 255, 1]);
+        assert_eq!(results[0].payloads[0].media_type.as_deref(), Some("application/octet-stream"));
+
+        let provider: Arc<dyn ResourceProvider> = Arc::new(PayloadProvider { orphan: true });
+        let registry = HashMap::from([("blob".to_owned(), provider)]);
+        let error = execute_plan(&plan, &registry).unwrap_err();
+        assert!(error.to_string().contains("unknown resource"));
+        Ok(())
+    }
+
+    #[test]
+    fn resource_payload_rejects_empty_identity_and_media_type() {
+        assert!(ResourcePayload::new(" ", vec![1]).is_err());
+        let payload = ResourcePayload::new("object/1", vec![1]).unwrap();
+        assert!(payload.with_media_type(" ").is_err());
+    }
+
 }
