@@ -1,5 +1,5 @@
 use crate::app::context::AppContext;
-use crate::output::{contract::CommandOutput, filesystem::{ResourceRef, ResourceType}, report::CommandReport};
+use crate::output::{filesystem::{ResourceRef, ResourceType}, report::CommandReport};
 use crate::utils::diagnostics::format_error;
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
