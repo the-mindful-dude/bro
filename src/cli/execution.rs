@@ -297,7 +297,8 @@ mod tests {
     fn filesystem_stages_reject_provider_resources_without_filesystem_locations() {
         let resource = ResourceDescriptor::new("users/42", "database_row", Some("db://users/42")).unwrap().with_provider("postgres");
         let error = filesystem_paths(&[resource]).unwrap_err();
-        assert!(error.to_string().contains("no filesystem path"));
+        assert!(error.to_string().contains("requires a filesystem resource"));
+        assert!(error.to_string().contains("postgres"));
     }
 
     #[test]
