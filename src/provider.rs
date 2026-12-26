@@ -200,7 +200,7 @@ pub fn execute_plan(
             format!("execution plan step {} requires unavailable provider '{}'", index + 1, step.provider)
         })?;
         anyhow::ensure!(
-            provider.id() == step.provider,
+            provider.id() == step.provider.as_str(),
             "provider registry key '{}' does not match provider identity '{}'",
             step.provider,
             provider.id()
