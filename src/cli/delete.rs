@@ -1,4 +1,5 @@
 use crate::app::context::AppContext;
+use crate::utils::diagnostics::format_error;
 use crate::filesystem::delete::{delete_dir, delete_file};
 use crate::output::{contract::{CommandOutput, ResourceType as OutputResourceType}, report::CommandReport};
 use anyhow::{Context, bail};
@@ -95,7 +96,7 @@ impl DeleteManager {
                 }
                 Err(error) => {
                     failed += 1;
-                    let message = format!("{error:#}");
+                    let message = format_error(&error);
                     report.error(format!("Could not delete {}: {message}", path.display()));
                     items.push(DeleteItem { path: path.display().to_string(), resource_type: expected.unwrap_or(DeleteResourceType::File), status: DeleteStatus::Failed, error: Some(message) });
                 }
