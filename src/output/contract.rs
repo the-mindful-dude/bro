@@ -85,12 +85,6 @@ impl CommandOutput {
         for item in &self.items {
             anyhow::ensure!(!item.id.trim().is_empty(), "command output resource identity cannot be empty");
             anyhow::ensure!(!item.kind.as_str().trim().is_empty(), "command output resource kind cannot be empty");
-            if let Some(path) = item.attributes.get("filesystem_path").and_then(Value::as_str) {
-                anyhow::ensure!(
-                    std::path::Path::new(path).is_absolute(),
-                    "filesystem adapter paths must be absolute: {path}"
-                );
-            }
         }
         Ok(())
     }
@@ -222,12 +216,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_relative_filesystem_adapter_paths() -> anyhow::Result<()> {
+    fn accepts_opaque_relative_locations_without_path_assumptions() -> anyhow::Result<()> {
         let output = CommandOutput::new([
-            ResourceDescriptor::new("relative", "file", Some("relative/file.txt"))?
-                .with_attribute("filesystem_path", "relative/file.txt"),
+            ResourceDescriptor::new("object-1", "remote_object", Some("tenant/object-1"))?,
         ]);
-        assert!(output.validate().is_err());
+        output.validate()?;
         Ok(())
     }
 
