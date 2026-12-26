@@ -190,6 +190,140 @@ pub trait CompilerBackend: Send + Sync {
     ) -> Result<CompilationOutput, Vec<IrDiagnostic>>;
 }
 
+
+/// Result of compiling one component with its selected backend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComponentCompilation {
+    pub component_id: String,
+    pub language: String,
+    pub backend_id: String,
+    pub artifacts: Vec<CompilationArtifact>,
+    pub diagnostics: Vec<IrDiagnostic>,
+}
+
+/// Result of compiling a composition with independently selected backends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CompositionCompilationOutput {
+    pub components: Vec<ComponentCompilation>,
+}
+
+/// Selects a compiler backend independently for each language.
+///
+/// Registration is explicit and duplicate language registrations are rejected.
+/// This permits a host to replace the compiler for one language without changing
+/// the source language, semantic contract, or compiler for unrelated components.
+#[derive(Default)]
+pub struct CompilerRegistry {
+    backends: BTreeMap<String, std::sync::Arc<dyn CompilerBackend>>,
+}
+
+impl CompilerRegistry {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn register(
+        &mut self,
+        language: impl Into<String>,
+        backend: std::sync::Arc<dyn CompilerBackend>,
+    ) -> Result<(), IrDiagnostic> {
+        let language = language.into();
+        if language.trim().is_empty() {
+            return Err(issue("IR_EMPTY_BACKEND_LANGUAGE", "backend language identifier cannot be empty", None));
+        }
+        if !backend.supports(&language, None) {
+            return Err(issue("IR_BACKEND_LANGUAGE_MISMATCH",
+                format!("backend '{}' does not advertise support for registered language '{}'", backend.id(), language), None));
+        }
+        if self.backends.contains_key(&language) {
+            return Err(issue("IR_DUPLICATE_BACKEND", format!("a backend is already registered for language '{language}'"), None));
+        }
+        self.backends.insert(language, backend);
+        Ok(())
+    }
+
+    pub fn replace(
+        &mut self,
+        language: impl Into<String>,
+        backend: std::sync::Arc<dyn CompilerBackend>,
+    ) -> Result<Option<std::sync::Arc<dyn CompilerBackend>>, IrDiagnostic> {
+        let language = language.into();
+        if language.trim().is_empty() {
+            return Err(issue("IR_EMPTY_BACKEND_LANGUAGE", "backend language identifier cannot be empty", None));
+        }
+        if !backend.supports(&language, None) {
+            return Err(issue("IR_BACKEND_LANGUAGE_MISMATCH",
+                format!("backend '{}' does not advertise support for registered language '{}'", backend.id(), language), None));
+        }
+        Ok(self.backends.insert(language, backend))
+    }
+
+    pub fn get(&self, language: &str) -> Option<&std::sync::Arc<dyn CompilerBackend>> {
+        self.backends.get(language)
+    }
+
+    /// Preflight the complete composition before invoking any backend.
+    ///
+    /// Each component is then compiled independently by the backend registered
+    /// for its language. Cross-language boundaries must be accepted by both
+    /// participating backends. Linking and runtime execution remain host concerns.
+    pub fn compile(
+        &self,
+        unit: &CompilationUnit,
+        options: &CompileOptions,
+    ) -> Result<CompositionCompilationOutput, Vec<IrDiagnostic>> {
+        validate(unit)?;
+        let mut diagnostics = Vec::new();
+        for component in &unit.components {
+            match self.backends.get(&component.language) {
+                None => diagnostics.push(issue("IR_NO_BACKEND",
+                    format!("no compiler backend is registered for language '{}'", component.language), None)),
+                Some(backend) if !backend.supports(&component.language, options.target.as_deref()) =>
+                    diagnostics.push(issue("IR_BACKEND_UNSUPPORTED_TARGET",
+                        format!("backend '{}' does not support target {:?} for language '{}'",
+                            backend.id(), options.target, component.language), None)),
+                Some(_) => {}
+            }
+        }
+        for binding in &unit.bindings {
+            let source = unit.components.iter().find(|component| component.id == binding.from.component);
+            let target = unit.components.iter().find(|component| component.id == binding.to.component);
+            if let (Some(source), Some(target)) = (source, target) {
+                let source_backend = self.backends.get(&source.language);
+                let target_backend = self.backends.get(&target.language);
+                if let (Some(source_backend), Some(target_backend)) = (source_backend, target_backend) {
+                    let source_supports = source_backend.supports_boundary(&source.language, &target.language, &binding.boundary);
+                    let target_supports = target_backend.supports_boundary(&source.language, &target.language, &binding.boundary);
+                    if !source_supports || !target_supports {
+                        diagnostics.push(issue("IR_BACKEND_BOUNDARY_MISMATCH",
+                            format!("the '{}' and '{}' backends do not both support the {:?} boundary",
+                                source_backend.id(), target_backend.id(), binding.boundary),
+                            binding.origin.clone()));
+                    }
+                }
+            }
+        }
+        if !diagnostics.is_empty() { return Err(diagnostics); }
+
+        let mut output = CompositionCompilationOutput::default();
+        for component in &unit.components {
+            let backend = self.backends.get(&component.language).expect("preflight checked backend registration");
+            let isolated = CompilationUnit {
+                id: format!("{}::{}", unit.id, component.id),
+                components: vec![component.clone()],
+                bindings: Vec::new(),
+            };
+            let compiled = backend.compile(&isolated, options)?;
+            output.components.push(ComponentCompilation {
+                component_id: component.id.clone(),
+                language: component.language.clone(),
+                backend_id: backend.id().to_owned(),
+                artifacts: compiled.artifacts,
+                diagnostics: compiled.diagnostics,
+            });
+        }
+        Ok(output)
+    }
+}
+
 /// Validate composition invariants before any compiler backend is called.
 pub fn validate(unit: &CompilationUnit) -> Result<(), Vec<IrDiagnostic>> {
     let mut diagnostics = Vec::new();
