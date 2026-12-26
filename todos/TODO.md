@@ -6,23 +6,23 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 
 **Tracking issue:** [#2 — Expose Bro as a reusable Rust library with stable core APIs](https://github.com/the-mindful-dude/bro/issues/2)
 
-- [ ] Add `src/lib.rs` and configure the package to expose a library while retaining the existing CLI binary.
-- [ ] Define deliberate public exports for language, diagnostics, resource contracts, provider interfaces, and execution planning.
-- [ ] Keep Clap, terminal rendering, interactive prompts, process exit handling, and CLI orchestration outside the public core API.
+- [x] Add `src/lib.rs` and configure the package to expose a library while retaining the existing CLI binary.
+- [x] Define deliberate public exports for language, diagnostics, resource contracts, provider interfaces, and execution planning.
+- [x] Keep Clap, terminal rendering, interactive prompts, process exit handling, and CLI orchestration outside the public core API.
 - [ ] Review visibility and public error types; document API stability expectations.
-- [ ] Preserve the current command-output schema and serialized resource compatibility.
-- [ ] Add external-consumer integration tests that import the crate through its public API.
-- [ ] Add crate-level documentation and a minimal embedding example.
+- [x] Preserve the current command-output schema and serialized resource compatibility.
+- [x] Add external-consumer integration tests that import the crate through its public API.
+- [x] Add crate-level documentation and a minimal embedding example.
 
 ## Phase 2 — Source-text language front end
 
 **Tracking issue:** [#3 — Implement a source-text lexer, syntax tree, and span-aware parser](https://github.com/the-mindful-dude/bro/issues/3)
 
-- [ ] Implement a UTF-8 source lexer with byte-based token spans.
-- [ ] Define AST nodes for commands, arguments, predicates, boolean expressions, and pipeline stages.
-- [ ] Parse source buffers directly instead of requiring shell-tokenized `OsString` input.
+- [x] Implement a UTF-8 source lexer with byte-based token spans.
+- [ ] Define the initial span-aware pipeline-stage syntax tree; expand it into command-specific AST nodes, predicates, and boolean expressions.
+- [x] Parse source buffers directly instead of requiring shell-tokenized `OsString` input (initial pipeline-stage parser).
 - [ ] Preserve quoting, escapes, parentheses, pipeline separators, and `where` boolean precedence.
-- [ ] Add parser recovery for incomplete commands and malformed pipeline stages.
+- [x] Add parser recovery and structured diagnostics for empty/incomplete input and malformed pipeline stages.
 - [ ] Define structured diagnostics with stable codes, severity, primary spans, related spans, and help.
 - [ ] Provide checked source-offset and line/column conversion helpers.
 - [ ] Keep the existing CLI parser working as a compatibility adapter over shared grammar/semantics.
@@ -46,16 +46,16 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 
 **Tracking issue:** [#5 — Introduce provider-neutral execution, capability discovery, and execution plans](https://github.com/the-mindful-dude/bro/issues/5)
 
-- [ ] Define provider identity, capability discovery, resource resolution, and operation contracts.
+- [x] Define provider identity, capability discovery, resource resolution, and operation contracts.
 - [ ] Model pipeline operations with opaque resource references rather than filesystem paths.
-- [ ] Introduce a structured execution plan that separates validation/planning from side effects.
-- [ ] Validate provider capabilities and resource compatibility before any mutation.
+- [x] Introduce a structured execution plan that separates validation/planning from side effects.
+- [x] Validate provider capabilities and resource compatibility before any mutation.
 - [ ] Produce structured dry-run plans without performing mutations.
 - [ ] Move filesystem path conversion and filesystem-only semantics into the filesystem adapter.
 - [ ] Adapt existing filesystem managers without weakening copy/move/delete safety, rollback, or recovery behavior.
 - [ ] Preserve resource identity, provider, kind, opaque location, and attributes through pipeline transformations.
 - [ ] Define mixed-provider selection and operation semantics explicitly.
-- [ ] Add a fake in-memory provider and tests for selection, capability checks, preflight, and at least one mutation.
+- [x] Add fake-provider tests for capability checks, preflight, and typed execution results. (The full in-memory provider adapter and selection/mutation integration remain open.)
 
 ## Phase 5 — CLI integration, compatibility, documentation, and end-to-end verification
 
