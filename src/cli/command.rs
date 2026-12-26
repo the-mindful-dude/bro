@@ -245,7 +245,7 @@ mod tests {
     use super::*;
     use crate::output::contract::{CommandOutput, ResourceDescriptor};
     use crate::output::filesystem::{ResourceRef, ResourceType};
-    use crate::language::{CompareOperator, MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, parse_age, parse_size};
+    use crate::language::{MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, parse_age, parse_size};
     use crate::cli::execution::{resources_from_report, selection_report};
 
     #[test]
@@ -586,7 +586,7 @@ mod tests {
             ResourceRef::new("/workspace/b", ResourceType::File),
             ResourceRef::new("/workspace/c", ResourceType::File),
         ];
-        let mut reversed = resources.clone();
+        let mut reversed = resources.iter().map(ResourceRef::descriptor).collect::<Vec<_>>();
         reversed.reverse();
         let report = selection_report("reverse", "reversed resource order".to_string(), reversed);
         assert_eq!(report.output.unwrap().items, vec![
@@ -594,7 +594,7 @@ mod tests {
             ResourceRef::new("/workspace/b", ResourceType::File).descriptor(),
             ResourceRef::new("/workspace/a", ResourceType::File).descriptor(),
         ]);
-        let empty = selection_report("take", "first 0 resources".to_string(), resources.into_iter().take(0).collect());
+        let empty = selection_report("take", "first 0 resources".to_string(), resources.iter().take(0).map(ResourceRef::descriptor).collect());
         assert!(empty.output.unwrap().items.is_empty());
         Ok(())
     }
