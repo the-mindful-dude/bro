@@ -51,4 +51,4 @@ In the final example, the first `and` combines predicates; `and copy` starts the
 
 ## Shell completion
 
-- [completions](completions.md): generate and install contextual Tab completion for Bash, Zsh, Fish, and PowerShell, including fuzzy command suggestions.
+- [completions](completions.md): generate and install contextual Tab completion for Bash, Zsh, Fish, and PowerShell, including fuzzy command suggestions. This is also a top-level bro command.
