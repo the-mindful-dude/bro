@@ -115,7 +115,7 @@ fn copy_directory_contents(
 }
 
 fn commit_staged(staged: &Path, destination: &Path) -> anyhow::Result<()> {
-    commit_staged_using(staged, destination, fs::rename)
+    commit_staged_using(staged, destination, |from, to| fs::rename(from, to))
 }
 
 fn commit_staged_using(
