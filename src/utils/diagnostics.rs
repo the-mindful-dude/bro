@@ -62,6 +62,15 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("could not install staged copy") => Some(
             "The staged copy was not installed. The original destination should remain in place; inspect the staging path if the error names one, resolve the filesystem issue, and retry the copy."
         ),
+        _ if lower.contains("restore source is not a bro recovery path") => Some(
+            "Use the exact recovery_path reported by a normal 'bro delete' operation. Permanently deleted resources cannot be restored."
+        ),
+        _ if lower.contains("restore destination already exists") => Some(
+            "Restore never overwrites. Choose another destination, or move the existing resource out of the way before retrying."
+        ),
+        _ if lower.contains("could not restore") && lower.contains("cross-device") => Some(
+            "Restore uses a same-filesystem rename. Restore to the original parent directory, where bro created the recovery path, then move the resource elsewhere if needed."
+        ),
         _ if lower.contains("delete batch contains overlapping paths") => Some(
             "A directory and one of its descendants are both selected. Keep only the parent directory when using --recursive, or select individual children without also selecting their ancestor."
         ),
