@@ -1,6 +1,6 @@
 # delete (pipeline action)
 
-Delete resources emitted by the preceding stage.
+Move resources emitted by the preceding stage into recoverable sibling paths. This stage uses the same safety checks as standalone deletion; it does not permanently remove resources.
 
 ## Syntax and examples
 ```bash
