@@ -37,6 +37,7 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Implement contextual completion for command names, pipeline stages, flags, `where` fields, operators, and common known values.
 - [ ] Expand completion to every command's subcommands, positional arguments, resource kinds, and provider-supplied values.
 - [x] Return completion kinds, replacement ranges, and deterministic candidate ordering.
+- [x] Accept optional provider-supplied resource kinds, attribute names, and attribute values for contextual completions.
 - [x] Implement hover/quick-info for core commands, `where` predicates/fields, and comparison operators.
 - [ ] Expand hover documentation to every command subcommand and positional argument.
 - [x] Support incomplete source as a normal editor state.
