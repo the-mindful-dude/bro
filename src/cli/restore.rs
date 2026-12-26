@@ -2,7 +2,7 @@ use crate::{
     app::context::AppContext,
     filesystem::delete::{original_path, restore_quarantined},
     output::{
-                filesystem::{ResourceRef, ResourceType},
+        filesystem::{ResourceRef, ResourceType},
         report::CommandReport,
     },
     utils::diagnostics::format_error,
