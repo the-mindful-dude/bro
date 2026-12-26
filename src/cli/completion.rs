@@ -12,7 +12,18 @@ pub(crate) fn handle_internal(args: &[OsString]) -> bool {
         }
         Some("completions") => {
             let shell = args.get(2).and_then(|value| value.to_str()).unwrap_or_default();
-            match script(shell) { Some(value) => print!("{value}"), None => { eprintln!("supported shells: bash, zsh, fish, powershell"); std::process::exit(2); } }
+            if shell.is_empty() || shell == "--help" || shell == "-h" {
+                println!("Usage: bro completions <bash|zsh|fish|powershell>");
+                println!("Print a shell integration script for contextual Tab completion.");
+                return true;
+            }
+            match script(shell) {
+                Some(value) => print!("{value}"),
+                None => {
+                    eprintln!("unsupported shell '{shell}'; supported shells: bash, zsh, fish, powershell");
+                    std::process::exit(2);
+                }
+            }
             true
         }
         _ => false,
