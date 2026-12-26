@@ -4,10 +4,12 @@
 //! publishing only generic ResourceDescriptor items in CommandOutput.
 
 use super::contract::{CommandOutput, ResourceDescriptor, ResourceKind};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ResourceType {
     File,
     Directory,
