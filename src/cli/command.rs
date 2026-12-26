@@ -9,7 +9,7 @@ use super::write::{WriteArgs, WriteManager};
 use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, default_config_path, parse_typed_value};
 use crate::output::{contract::{ResourceRef, ResourceType}, report::{CommandReport, MessageLevel}, response::CommandResponse};
-use crate::utils::{time::unix_timestamp_ms, ui::Ui};
+use crate::utils::{diagnostics::format_error, time::unix_timestamp_ms, ui::Ui};
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
@@ -388,7 +388,7 @@ pub(crate) fn run_cli() -> ExitCode {
     if completion::handle_internal(&raw) { return ExitCode::SUCCESS; }
     let segments = match split_pipeline(&raw) {
         Ok(segments) => segments,
-        Err(error) => { eprintln!("[error] {error:#}"); return ExitCode::FAILURE; }
+        Err(error) => { eprintln!("[error] {}", format_error(&error)); return ExitCode::FAILURE; }
     };
     let is_pipeline = segments.len() > 1;
     let (segments, global_args) = hoist_global_options(segments);
@@ -409,7 +409,7 @@ pub(crate) fn run_cli() -> ExitCode {
     let report = match current_dir {
         Err(error) => CommandReport::failure(format!("Could not determine the current working directory: {error}")),
         Ok(_) => match ConfigFile::load(&config_path) {
-            Err(error) => CommandReport::failure(format!("{error:#}")),
+            Err(error) => CommandReport::failure(format_error(&error)),
             Ok(mut configuration) => match cli.command {
                 Commands::Config(action) => execute_config_command(action, &mut configuration, &config_path),
                 Commands::Env(action) => execute_env_command(action, &mut configuration, &config_path),
@@ -429,7 +429,7 @@ pub(crate) fn run_cli() -> ExitCode {
                     if is_pipeline {
                         let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
                         match stages {
-                            Ok(stages) => execute_pipeline(&context, command, stages).unwrap_or_else(|error| CommandReport::failure(format!("{error:#}"))),
+                            Ok(stages) => execute_pipeline(&context, command, stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
                             Err(error) => CommandReport::failure(format!("{error:#}")),
                         }
                     } else {
