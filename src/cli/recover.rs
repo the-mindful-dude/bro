@@ -274,16 +274,17 @@ mod tests {
     }
 
     #[test]
-    fn retention_age_is_not_applied_to_legacy_names() -> anyhow::Result<()> {
+    fn retention_age_applies_to_legacy_names_that_still_encode_a_timestamp() -> anyhow::Result<()> {
         let temp = tempdir()?;
-        let legacy = temp.path().join(".bro-trash-123-456-0");
+        let legacy = temp.path().join(".bro-trash-123-1000000000-0");
         fs::write(&legacy, "legacy")?;
         let mut ctx = context(temp.path().to_path_buf());
         ctx.config.set_setting("recovery.retention_days", serde_json::Value::from(1))?;
-        RecoverManager.execute(&ctx, args(RecoverAction::Purge {
+        let report = RecoverManager.execute(&ctx, args(RecoverAction::Purge {
             path: ".".into(), older_than: None, all: false, retention: true
         }))?;
-        assert!(legacy.exists());
+        assert_eq!(report.data.unwrap()["removed"], 1);
+        assert!(!legacy.exists());
         Ok(())
     }
 
