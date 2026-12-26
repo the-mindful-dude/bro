@@ -85,23 +85,40 @@ Every top-level command and nested command has its own page under [docs/commands
 
 ## Command output contract
 
-Every filesystem command publishes a typed output alongside its existing command-specific data. The JSON response exposes it in the top-level output field. Its schema version is independent from the outer response schema and the command-specific data shape.
+Commands publish a versioned, provider-neutral output alongside their command-specific data. The JSON response exposes it in the top-level `output` field. The output schema is independent from the outer response envelope and command-specific data.
 
-Version 1 contains a resources array. Each resource has a resolved path and a resource_type of file or directory. Paths are filesystem paths, never shell fragments. Consumers should pass them as path arguments and must not parse terminal output or depend on command-specific data keys.
+Version 2 uses an `items` array. Each item has an opaque `id`, an extensible `kind`, an optional opaque `location`, and provider-defined structured `attributes`. The contract does not require a local path or assume that every resource is a file or directory.
 
 ```json
 {
-  "schema_version": 1,
-  "resources": [
-    { "path": "/workspace/packages", "resource_type": "directory" },
-    { "path": "/workspace/README.md", "resource_type": "file" }
+  "schema_version": 2,
+  "items": [
+    {
+      "id": "users/42",
+      "kind": "database_row",
+      "location": "db://users/42",
+      "attributes": { "table": "users", "primary_key": 42 }
+    },
+    {
+      "id": "job-17",
+      "kind": "background_job",
+      "attributes": { "state": "running" }
+    }
   ]
 }
 ```
 
-Find and list publish the resources they discover. Create publishes successfully created, replaced, already-existing, or planned resources. Copy and move publish successful or planned destination resources. Write publishes successful or planned file targets. Delete publishes an empty resource set because the deleted resources no longer exist.
+Built-in filesystem commands publish generic items too. For compatibility, filesystem output also includes a `resources` projection containing the older absolute `path` and `resource_type` fields. Version 1 filesystem output remains readable; new producers should use version 2 and `items`.
 
-A command that cannot provide this contract cannot be used as a pipeline source. Unknown output schema versions are rejected rather than guessed. The existing command-specific data field and outer response schema remain available for compatibility.
+The pipeline consumes `items` as its canonical resource sequence. Selection and ordering stages such as `where`, `take`, `skip`, `reverse`, and `sort` operate on provider-neutral descriptors. Filesystem mutation stages such as `copy`, `move`, `delete`, `create`, and `write` require a filesystem adapter path and return an actionable error when a resource has no filesystem location. Unknown resource kinds are preserved rather than coerced to files or directories.
+
+Find and list publish discovered resources. Create publishes successfully created, replaced, already-existing, or planned resources. Copy and move publish successful or planned destination resources. Write publishes successful or planned file targets. Delete publishes an empty resource set because the deleted resources no longer exist.
+
+Unknown output schema versions are rejected rather than guessed. The existing command-specific `data` field and outer response schema remain available for compatibility.
+
+## Language and execution architecture
+
+The command language parser lives in `src/language/`. It tokenizes pipeline boundaries, parses stages and `where` expressions, and performs resource-kind inference without invoking command managers. Pipeline execution lives in `src/cli/execution.rs`, where parsed stages are validated and dispatched through filesystem adapters. `src/cli/command.rs` is the Clap and process entry point that assembles application context and coordinates the two layers.
 
 ## Shell completion
 
