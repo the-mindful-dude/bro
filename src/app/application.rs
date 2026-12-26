@@ -15,6 +15,7 @@ impl Application {
     pub fn new(context: AppContext) -> Self { Self { context, engine: None } }
 
     /// Construct the CLI application with a host-supplied execution engine.
+    #[allow(dead_code)] // Host injection is exercised by tests and intended for embedding hosts.
     /// The default constructor selects Bro's provider-backed filesystem engine.
     pub fn with_execution_engine(
         context: AppContext,
