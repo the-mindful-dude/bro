@@ -67,7 +67,10 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
             out.extend(["bash".into(), "zsh".into(), "fish".into(), "powershell".into()]);
         }
         out.extend(match command { "create"|"copy"|"move"|"delete"|"find"|"list" => vec!["file".into(), "dir".into()], "config"|"env" => vec!["set".into(), "get".into(), "list".into(), "unset".into()], _ => Vec::new() });
-        out.extend(paths(current)); return out;
+        if matches!(command, "create" | "copy" | "move" | "delete" | "find" | "list" | "write") {
+            out.extend(paths(current));
+        }
+        return out;
     }
     if let Some(index) = args.iter().rposition(|v| v == "where") {
         let expr = &args[index+1..];
