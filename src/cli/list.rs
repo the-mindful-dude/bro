@@ -100,7 +100,7 @@ impl ListManager {
             context.ui.info(&message);
             report.info(message);
         }
-        report.output = Some(CommandOutput::filesystem(entries.iter().map(|entry| {
+        report.output = Some(crate::output::filesystem::output(entries.iter().map(|entry| {
             ResourceRef::new(
                 PathBuf::from(&entry.path),
                 match entry.resource_type { ResourceType::File => OutputResourceType::File, ResourceType::Directory => OutputResourceType::Directory },
