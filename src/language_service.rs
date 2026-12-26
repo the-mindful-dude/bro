@@ -298,7 +298,7 @@ impl WhereParser<'_> {
         let field = field.clone();
         self.index += 1;
 
-        let Some(operator) = self.peek() else {
+        let Some(operator) = self.peek().cloned() else {
             return Err(Diagnostic::error(
                 "PARSE_WHERE_EXPECTED_OPERATOR",
                 "where predicate is missing an operator",
