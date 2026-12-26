@@ -133,8 +133,15 @@ mod tests {
     }
 
     #[test]
-    fn text_only_traversal_errors_receive_recovery_guidance() {\n        assert!(format_message("Could not read directory: Permission denied").contains("permissions"));\n        assert!(format_message("Could not inspect path: No such file or directory").contains("bro list <PARENT>"));\n    }\n\n    #[test]\n    fn already_actionable_messages_are_not_decorated_twice() {
-        let message = "failure\nhelp: already fixed";
+    fn text_only_traversal_errors_receive_recovery_guidance() {
+        assert!(format_message("Could not read directory: Permission denied").contains("permissions"));
+        assert!(format_message("Could not inspect path: No such file or directory").contains("bro list <PARENT>"));
+    }
+
+    #[test]
+    fn already_actionable_messages_are_not_decorated_twice() {
+        let message = "failure
+help: already fixed";
         assert_eq!(format_message(message), message);
     }
 }
