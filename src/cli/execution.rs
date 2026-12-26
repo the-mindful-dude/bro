@@ -11,7 +11,7 @@ use super::r#move::MoveManager;
 use super::write::WriteManager;
 use crate::app::{application::Application, context::AppContext};
 use crate::language::{PipelineStage, SortDirection, SortField};
-use crate::output::{contract::{ResourceDescriptor, ResourceType}, report::{CommandReport, MessageLevel}};
+use crate::output::{contract::ResourceDescriptor, filesystem::ResourceType, report::{CommandReport, MessageLevel}};
 use std::path::PathBuf;
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
