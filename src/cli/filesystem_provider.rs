@@ -328,7 +328,7 @@ fn media_type_for_path(path: &Path) -> String {
     match path.extension().and_then(std::ffi::OsStr::to_str)
         .map(str::to_ascii_lowercase).as_deref()
     {
-        Some("txt" | "md" | "rs" | "ts" | "tsx" | "js" | "jsx" | "json" | "toml" | "yaml" | "yml" | "xml" | "csv" | "html" | "css" | "sql" | "sh") => "text/plain",
+        Some("txt" | "md" | "rs" | "ts" | "tsx" | "js" | "jsx" | "toml" | "yaml" | "yml" | "xml" | "csv" | "css" | "sql" | "sh") => "text/plain",
         Some("html" | "htm") => "text/html",
         Some("json") => "application/json",
         Some("png") => "image/png",
@@ -642,4 +642,81 @@ mod tests {
         });
         assert!(registry.preview(&plan).unwrap_err().to_string().contains("does not support 'read'"));
     }
+    #[test]
+    fn filesystem_read_returns_binary_payload_without_polluting_resource_attributes() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let path = temp.path().join("asset.bin");
+        let bytes = vec![0, 255, 10, 13, 128];
+        std::fs::write(&path, &bytes)?;
+        let (registry, provider) = registry(context(temp.path().to_path_buf(), false));
+        let resource = resource(&path, "file").with_attribute("purpose", "fixture");
+        let mut plan = ExecutionPlan::new();
+        plan.push(plan_operation(
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Read).with_inputs([resource.clone()]),
+        )?);
+        let results = registry.execute(&plan)?;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].output, vec![resource.clone()]);
+        assert_eq!(results[0].payloads.len(), 1);
+        assert_eq!(results[0].payloads[0].resource_id, resource.id);
+        assert_eq!(results[0].payloads[0].bytes, bytes);
+        assert_eq!(results[0].payloads[0].media_type.as_deref(), Some("application/octet-stream"));
+        assert_eq!(results[0].output[0].attributes["purpose"], "fixture");
+        Ok(())
+    }
+
+    #[test]
+    fn filesystem_read_enforces_explicit_byte_limit() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let path = temp.path().join("large.txt");
+        std::fs::write(&path, b"12345")?;
+        let (registry, provider) = registry(context(temp.path().to_path_buf(), false));
+        let request = OperationRequest::new(OperationKind::Read)
+            .with_inputs([resource(&path, "file")])
+            .with_parameter("max_bytes", 4);
+        let mut plan = ExecutionPlan::new();
+        plan.push(plan_operation(provider.as_ref(), request)?);
+        let error = registry.execute(&plan).unwrap_err();
+        assert!(format!("{error:#}").contains("max_bytes 4"));
+        Ok(())
+    }
+
+    #[test]
+    fn filesystem_read_preflight_rejects_directories_and_empty_requests() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let directory = temp.path().join("folder");
+        std::fs::create_dir(&directory)?;
+        let (registry, provider) = registry(context(temp.path().to_path_buf(), false));
+        for request in [
+            OperationRequest::new(OperationKind::Read),
+            OperationRequest::new(OperationKind::Read).with_inputs([resource(&directory, "directory")]),
+        ] {
+            let mut plan = ExecutionPlan::new();
+            plan.push(plan_operation(provider.as_ref(), request)?);
+            assert!(registry.preview(&plan).is_err());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn filesystem_read_refuses_symbolic_links() -> anyhow::Result<()> {
+        use std::os::unix::fs::symlink;
+        let temp = tempdir()?;
+        let target = temp.path().join("target.txt");
+        let link = temp.path().join("link.txt");
+        std::fs::write(&target, "secret")?;
+        symlink(&target, &link)?;
+        let (registry, provider) = registry(context(temp.path().to_path_buf(), false));
+        let mut plan = ExecutionPlan::new();
+        plan.push(plan_operation(
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Read).with_inputs([resource(&link, "file")]),
+        )?);
+        let error = registry.execute(&plan).unwrap_err();
+        assert!(format!("{error:#}").contains("symbolic-link"));
+        Ok(())
+    }
+
 }
