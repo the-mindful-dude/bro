@@ -259,6 +259,7 @@ fn execute_pipeline_stage(
                 .context("expected a provider-backed filesystem stage")?;
             let mut plan = ExecutionPlan::new();
             plan.push(PlannedOperation { provider: "filesystem".into(), request });
+            engine.preview(&plan)?;
             let results = engine.execute(&plan)?;
             anyhow::ensure!(results.len() == 1,
                 "filesystem provider returned an unexpected number of execution results");
