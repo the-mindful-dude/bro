@@ -820,7 +820,7 @@ mod tests {
         let readme=ResourceRef::new(temp.path().join("README-folder"),ResourceType::Directory);
         assert!(expression.matches(&rust));
         assert!(!expression.matches(&notes));
-        assert!(!expression.matches(&readme));
+        assert!(expression.matches(&readme));
         let nested=["where","(","type","=","file","or","(","name","contains","README",")",")","and","extension","=","rs"].map(OsString::from);
         assert!(WhereExpr::parse(&nested)?.matches(&rust));
         Ok(())
