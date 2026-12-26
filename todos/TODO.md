@@ -54,10 +54,10 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Introduce a structured execution plan that separates validation/planning from side effects.
 - [x] Validate provider capabilities and resource compatibility before any mutation.
 - [x] Produce structured, provider-resolved dry-run plan previews without invoking providers or performing mutations.
-- [ ] Move filesystem path conversion and filesystem-only semantics into the filesystem adapter.
+- [x] Move filesystem path conversion and filesystem-only semantics into the CLI filesystem adapter; generic resource descriptors remain opaque.
 - [x] Add a duplicate-safe public provider registry for embedding consumers.
 - [x] Validate provider execution results for descriptor integrity, provider ownership, and duplicate identities.
-- [ ] Adapt existing filesystem managers without weakening copy/move/delete safety, rollback, or recovery behavior.
+- [x] Adapt existing create/copy/move/delete/write managers behind the filesystem provider without duplicating or weakening their safety, rollback, dry-run, and recovery behavior. Discover/read are not yet provider operations.
 - [ ] Preserve resource identity, provider, kind, opaque location, and attributes through pipeline transformations.
 - [ ] Define mixed-provider selection and operation semantics explicitly.
 - [x] Add fake-provider tests for capability checks, preflight, typed execution results, registry collisions, and provider-output integrity.
@@ -70,11 +70,11 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 **Tracking issue:** [#6 — Integrate the language and provider core with CLI compatibility, docs, and end-to-end tests](https://github.com/the-mindful-dude/bro/issues/6)
 
 - [ ] Route CLI interpretation through the shared grammar and semantic rules.
-- [ ] Route CLI pipeline validation/execution through shared plans and provider interfaces.
+- [x] Route provider-backed CLI pipeline mutations through shared execution plans and the provider registry; pure selection/transformation stages remain in the language execution layer.
 - [ ] Preserve command syntax, shorthand inference, explicit file/dir restrictions, `where`, configuration precedence, and output formats.
-- [ ] Add end-to-end parse → analyze → plan → execute tests using both fake and filesystem providers.
+- [ ] Expand end-to-end parse → analyze → plan → execute coverage; filesystem provider lifecycle and CLI pipeline mutation paths now have integration-style tests.
 - [ ] Add compatibility tests for the current output schema and existing consumers.
-- [ ] Document the library API, grammar/spans, language-service API, provider capabilities, execution planning, and filesystem adapter.
+- [x] Document the library API, grammar/spans, language-service API, provider capabilities, execution planning, and current filesystem adapter boundaries.
 - [ ] Update README and architecture documentation for future Tauri/TypeScript integration without implementing the desktop UI here.
 - [ ] Ensure CI checks all targets, integration tests, formatting, Clippy with warnings denied, and documentation tests.
 - [ ] Verify the completed work remains on `dev`; do not merge or push changes to `main`.
