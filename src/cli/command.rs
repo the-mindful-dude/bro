@@ -245,7 +245,7 @@ mod tests {
     use super::*;
     use crate::output::contract::{CommandOutput, ResourceDescriptor, ResourceRef};
     use crate::language::{CompareOperator, MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, parse_age, parse_size};
-    use crate::cli::execution::resources_from_report;
+    use crate::cli::execution::{resources_from_report, selection_report};
 
     #[test]
     fn restore_accepts_an_inferred_or_explicit_destination() {
@@ -312,7 +312,7 @@ mod tests {
         let stage = PipelineStage::parse(&["where", "type", "=", "file"].map(OsString::from)).unwrap();
         assert!(matches!(stage, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Kind(ref kind))) if kind == "file"));
         assert_eq!(stage.known_output_types(Some(vec!["file".to_owned(), "directory".to_owned()])), Some(vec!["file".to_owned()]));
-        assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
+        assert_eq!(stage.known_output_types(Some(vec!["directory".to_owned()])), Some(Vec::new()));
         assert_eq!(stage.known_output_types(None), Some(vec!["file".to_owned()]));
     }
 
@@ -457,7 +457,7 @@ mod tests {
         let selected = resources.iter().filter(|resource| by_name.matches(&resource.descriptor())).collect::<Vec<_>>();
         assert_eq!(selected.len(), 2);
         let by_path = WherePredicate::Path(MatchOperator::Contains, "/docs/".to_string());
-        let selected = resources.iter().filter(|resource| by_path.matches(resource)).collect::<Vec<_>>();
+        let selected = resources.iter().filter(|resource| by_path.matches(&resource.descriptor())).collect::<Vec<_>>();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].path, PathBuf::from("/workspace/docs/readme.md"));
     }
