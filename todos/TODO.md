@@ -1,0 +1,82 @@
+# Bro Core, Language Service, and Provider Architecture Roadmap
+
+This roadmap tracks the work required to make Bro a reusable language/runtime with a provider-neutral resource model and an editor-ready language service. Work is developed on `dev`; `main` is not modified.
+
+## Phase 1 — Reusable Rust library boundary
+
+**Tracking issue:** [#2 — Expose Bro as a reusable Rust library with stable core APIs](https://github.com/the-mindful-dude/bro/issues/2)
+
+- [ ] Add `src/lib.rs` and configure the package to expose a library while retaining the existing CLI binary.
+- [ ] Define deliberate public exports for language, diagnostics, resource contracts, provider interfaces, and execution planning.
+- [ ] Keep Clap, terminal rendering, interactive prompts, process exit handling, and CLI orchestration outside the public core API.
+- [ ] Review visibility and public error types; document API stability expectations.
+- [ ] Preserve the current command-output schema and serialized resource compatibility.
+- [ ] Add external-consumer integration tests that import the crate through its public API.
+- [ ] Add crate-level documentation and a minimal embedding example.
+
+## Phase 2 — Source-text language front end
+
+**Tracking issue:** [#3 — Implement a source-text lexer, syntax tree, and span-aware parser](https://github.com/the-mindful-dude/bro/issues/3)
+
+- [ ] Implement a UTF-8 source lexer with byte-based token spans.
+- [ ] Define AST nodes for commands, arguments, predicates, boolean expressions, and pipeline stages.
+- [ ] Parse source buffers directly instead of requiring shell-tokenized `OsString` input.
+- [ ] Preserve quoting, escapes, parentheses, pipeline separators, and `where` boolean precedence.
+- [ ] Add parser recovery for incomplete commands and malformed pipeline stages.
+- [ ] Define structured diagnostics with stable codes, severity, primary spans, related spans, and help.
+- [ ] Provide checked source-offset and line/column conversion helpers.
+- [ ] Keep the existing CLI parser working as a compatibility adapter over shared grammar/semantics.
+- [ ] Add tests for partial input, malformed input, Unicode offsets, quoting, escapes, precedence, and recovery.
+
+## Phase 3 — Editor-ready language service
+
+**Tracking issue:** [#4 — Build an editor-ready Bro language service for analysis, completion, and hover](https://github.com/the-mindful-dude/bro/issues/4)
+
+- [ ] Implement a public `LanguageService` over the source parser and semantic model.
+- [ ] Implement source-aware syntax and semantic analysis diagnostics.
+- [ ] Implement contextual completion for commands, subcommands, arguments, flags, pipeline stages, `where` fields, operators, and known values.
+- [ ] Return completion kinds, replacement ranges, and deterministic candidate ordering.
+- [ ] Implement hover/quick-info for commands, arguments, predicates, operators, and pipeline stages.
+- [ ] Support incomplete source as a normal editor state.
+- [ ] Bounds-check cursor offsets and consistently use UTF-8 byte positions.
+- [ ] Add fixture/golden tests for analysis, completion, hover, malformed source, partial source, and Unicode.
+- [ ] Keep transport and UI concerns out of the core service API.
+
+## Phase 4 — Provider-neutral execution and planning
+
+**Tracking issue:** [#5 — Introduce provider-neutral execution, capability discovery, and execution plans](https://github.com/the-mindful-dude/bro/issues/5)
+
+- [ ] Define provider identity, capability discovery, resource resolution, and operation contracts.
+- [ ] Model pipeline operations with opaque resource references rather than filesystem paths.
+- [ ] Introduce a structured execution plan that separates validation/planning from side effects.
+- [ ] Validate provider capabilities and resource compatibility before any mutation.
+- [ ] Produce structured dry-run plans without performing mutations.
+- [ ] Move filesystem path conversion and filesystem-only semantics into the filesystem adapter.
+- [ ] Adapt existing filesystem managers without weakening copy/move/delete safety, rollback, or recovery behavior.
+- [ ] Preserve resource identity, provider, kind, opaque location, and attributes through pipeline transformations.
+- [ ] Define mixed-provider selection and operation semantics explicitly.
+- [ ] Add a fake in-memory provider and tests for selection, capability checks, preflight, and at least one mutation.
+
+## Phase 5 — CLI integration, compatibility, documentation, and end-to-end verification
+
+**Tracking issue:** [#6 — Integrate the language and provider core with CLI compatibility, docs, and end-to-end tests](https://github.com/the-mindful-dude/bro/issues/6)
+
+- [ ] Route CLI interpretation through the shared grammar and semantic rules.
+- [ ] Route CLI pipeline validation/execution through shared plans and provider interfaces.
+- [ ] Preserve command syntax, shorthand inference, explicit file/dir restrictions, `where`, configuration precedence, and output formats.
+- [ ] Add end-to-end parse → analyze → plan → execute tests using both fake and filesystem providers.
+- [ ] Add compatibility tests for the current output schema and existing consumers.
+- [ ] Document the library API, grammar/spans, language-service API, provider capabilities, execution planning, and filesystem adapter.
+- [ ] Update README and architecture documentation for future Tauri/TypeScript integration without implementing the desktop UI here.
+- [ ] Ensure CI checks all targets, integration tests, formatting, Clippy with warnings denied, and documentation tests.
+- [ ] Verify the completed work remains on `dev`; do not merge or push changes to `main`.
+
+---
+
+## Delivery rules
+
+- Complete meaningful implementation slices; do not mark a phase complete based only on scaffolding or tests.
+- Keep each checklist item linked to its tracking issue above.
+- Update this file as work lands, and close issue checklist items only when their acceptance criteria are met.
+- Run the full relevant test and CI suite after substantive changes.
+- Preserve existing CLI behavior unless a separately reviewed compatibility change is explicitly approved.
