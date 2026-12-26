@@ -259,6 +259,28 @@ mod tests {
     }
 
     #[test]
+    fn glob_exclusions_apply_to_recursive_listing() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir_all(temp.path().join("src/cache"))?;
+        fs::write(temp.path().join("src/main.rs"), "main")?;
+        fs::write(temp.path().join("src/cache/trace.log"), "trace")?;
+        fs::write(temp.path().join("src/generated.generated.ts"), "generated")?;
+        let report = ListManager.execute(
+            &context(
+                temp.path().to_path_buf(),
+                true,
+                false,
+                vec!["**/cache/**".into(), "*.log".into(), "src/**/*.generated.ts".into()],
+                false,
+            ),
+            ListArgs { action: Some(ListCommands::File { path: None }), path: None },
+        )?;
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        assert!(report.data.as_ref().unwrap()["entries"][0]["path"].as_str().unwrap().ends_with("src/main.rs"));
+        Ok(())
+    }
+
+    #[test]
     fn directory_verbose_counts_are_direct_only() -> anyhow::Result<()> {
         let temp = tempdir()?;
         fs::create_dir_all(temp.path().join("outer/inner"))?;
