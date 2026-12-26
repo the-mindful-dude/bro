@@ -2,13 +2,26 @@ use crate::cli::{command::Commands, find::FindManager, list::ListManager, restor
 use crate::output::report::CommandReport;
 use crate::utils::diagnostics::format_message;
 use crate::cli::filesystem_provider::FilesystemProvider;
-use bro::provider::{ExecutionPlan, OperationRequest, ProviderRegistry, plan_operation};
+use bro::provider::{ExecutionPlan, OperationRequest, PlannedOperation};
+use bro::execution::{ExecutionEngine, ProviderExecutionEngine};
 use std::sync::Arc;
 use super::context::AppContext;
 
-pub struct Application { context: AppContext }
+pub struct Application {
+    context: AppContext,
+    engine: Option<Arc<dyn ExecutionEngine>>,
+}
 impl Application {
-    pub fn new(context: AppContext) -> Self { Self { context } }
+    pub fn new(context: AppContext) -> Self { Self { context, engine: None } }
+
+    /// Construct the CLI application with a host-supplied execution engine.
+    /// The default constructor selects Bro's provider-backed filesystem engine.
+    pub fn with_execution_engine(
+        context: AppContext,
+        engine: Arc<dyn ExecutionEngine>,
+    ) -> Self {
+        Self { context, engine: Some(engine) }
+    }
     pub fn execute(&self, command: Commands) -> anyhow::Result<CommandReport> {
         match command {
             Commands::Create(args) => self.execute_provider(args.into_provider_request(&self.context)?),
@@ -33,24 +46,33 @@ impl Application {
     /// Execute a top-level filesystem mutation through the same provider
     /// registry used by pipeline stages and embedded library consumers.
     fn execute_provider(&self, request: OperationRequest) -> anyhow::Result<CommandReport> {
-        let filesystem = Arc::new(FilesystemProvider::new(clone_context(&self.context)));
-        let mut providers = ProviderRegistry::new();
-        providers.register(filesystem.clone())?;
-        let planned = match plan_operation(filesystem.as_ref(), request) {
-            Ok(planned) => planned,
-            Err(error) => return Ok(CommandReport::failure(format_message(&format!("{error:#}")))),
+        let engine: Arc<dyn ExecutionEngine> = if let Some(engine) = &self.engine {
+            engine.clone()
+        } else {
+            let filesystem = Arc::new(FilesystemProvider::new(clone_context(&self.context)));
+            let mut engine = ProviderExecutionEngine::empty();
+            engine.register_provider(filesystem)?;
+            Arc::new(engine)
         };
         let mut plan = ExecutionPlan::new();
-        plan.push(planned);
-        if let Err(error) = providers.preview(&plan) {
+        plan.push(PlannedOperation { provider: "filesystem".into(), request });
+        if let Err(error) = engine.preview(&plan) {
             return Ok(CommandReport::failure(format_message(&format!("{error:#}"))));
         }
-        let results = match providers.execute(&plan) {
+        let results = match engine.execute(&plan) {
             Ok(results) => results,
             Err(error) => return Ok(CommandReport::failure(format_message(&format!("{error:#}")))),
         };
-        anyhow::ensure!(results.len() == 1, "filesystem provider returned an unexpected number of execution results");
-        FilesystemProvider::report_from_execution(&results[0])
+        anyhow::ensure!(results.len() == 1,
+            "execution engine '{}' returned {} results for a one-step plan",
+            engine.id(), results.len());
+        if results[0].metadata.is_some() {
+            FilesystemProvider::report_from_execution(&results[0])
+        } else {
+            let mut report = CommandReport::empty();
+            report.output = Some(crate::output::contract::CommandOutput::new(results[0].output.clone()));
+            Ok(report)
+        }
     }
 }
 
