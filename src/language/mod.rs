@@ -173,7 +173,7 @@ impl WhereParser<'_>{
   if value.is_empty()||value=="("||value==")"{bail!("where predicate value cannot be empty or a parenthesis")}
   self.index+=3;
   let predicate=match field.as_str(){
-   "type" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Kind(value),
+   "type" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Kind(normalize_kind(&value)),
    "name"|"path"=>{let op=if matches!(operator.as_str(),"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(&operator).context("name/path operators: =, contains, starts-with, ends-with")?};if field=="name"{WherePredicate::Name(op,value)}else{WherePredicate::Path(op,value)}},
    "extension" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Extension(value.trim_start_matches('.').into()),
    "size"=>WherePredicate::Size(CompareOperator::parse(&operator).context("size operators: =, >, >=, <, <=")?,parse_size(&value)?),
@@ -183,6 +183,13 @@ impl WhereParser<'_>{
   Ok(WhereExpr::Predicate(predicate))
  }
 }
+fn normalize_kind(value: &str) -> String {
+    match value {
+        "dir" => "directory".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
 pub(crate) fn parse_age(raw:&str)->anyhow::Result<std::time::Duration>{
  let value=raw.trim();
  let split=value.find(|ch:char|!ch.is_ascii_digit()).unwrap_or(value.len());
@@ -230,10 +237,11 @@ impl PipelineStage {
             ("delete", 2) => {
                 let kind = tokens[1].to_str().context("delete resource kind must be valid UTF-8")?;
                 if kind.trim().is_empty() { bail!("delete resource kind cannot be empty"); }
-                Ok(Self::Delete(Some(kind.to_owned())))
+                Ok(Self::Delete(Some(normalize_kind(kind))))
             }
             ("create", 3) => {
-                let kind = tokens[1].to_str().context("create resource kind must be valid UTF-8")?.to_owned();
+                let raw_kind = tokens[1].to_str().context("create resource kind must be valid UTF-8")?;
+                let kind = normalize_kind(raw_kind);
                 if kind.trim().is_empty() { bail!("create resource kind cannot be empty"); }
                 let name = PathBuf::from(tokens[2].clone());
                 if name.is_absolute() || name.components().count() != 1 || !matches!(name.components().next(), Some(Component::Normal(_))) {
