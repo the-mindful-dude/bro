@@ -28,12 +28,18 @@ mod output_contract;
 #[path = "utils/diagnostics.rs"]
 mod diagnostic_impl;
 
+#[path = "language_service.rs"]
+pub mod language;
+
 /// Provider-neutral resource and typed command-output contracts.
 pub mod resource {
     pub use crate::output_contract::{
         COMMAND_OUTPUT_SCHEMA_VERSION, CommandOutput, ResourceDescriptor, ResourceKind,
     };
 }
+
+/// Provider capability, planning, and execution contracts.
+pub mod provider;
 
 /// Actionable diagnostic formatting shared by CLI and embedded consumers.
 pub mod diagnostics {
