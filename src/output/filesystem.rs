@@ -97,8 +97,10 @@ impl From<ResourceRef> for ResourceDescriptor {
     }
 }
 
-impl CommandOutput {
-    pub fn filesystem(resources: impl IntoIterator<Item = ResourceRef>) -> Self {
-        Self::new(resources.into_iter().map(|resource| resource.descriptor()))
-    }
+/// Adapt filesystem command results to the provider-neutral output contract.
+///
+/// This adapter is deliberately separate from `CommandOutput`: generic
+/// consumers never need to know that filesystem resources exist.
+pub fn output(resources: impl IntoIterator<Item = ResourceRef>) -> CommandOutput {
+    CommandOutput::new(resources.into_iter().map(|resource| resource.descriptor()))
 }
