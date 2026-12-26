@@ -127,6 +127,9 @@ mod tests {
         let root = temp.path();
         let app = Application::new(context(root.to_path_buf(), false, false));
 
+        let make_directory = Cli::try_parse_from(["bro", "create", "dir", "nested/"])?;
+        let Commands::Create(make_directory) = make_directory.command else { unreachable!() };
+        assert_eq!(app.execute(Commands::Create(make_directory))?.exit_code, 0);
         let create = Cli::try_parse_from(["bro", "create", "file", "notes.txt", "nested/data.json"])?;
         let Commands::Create(create) = create.command else { unreachable!() };
         let created = app.execute(Commands::Create(create))?;
