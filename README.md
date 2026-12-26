@@ -111,3 +111,10 @@ Bro's public Rust API exposes a target-neutral composition model through `bro::l
 The core does not require a particular runtime, provider registry, or execution engine. Rust, Go, C, and other language toolchains can be integrated behind independently selected compiler backends. Cross-language calls require explicit interoperability contracts; Bro does not assume that different languages share an ABI or memory model.
 
 See [core architecture](docs/architecture.md) for the language/compiler/runtime separation and current limitations.
+
+
+## Stable language, replaceable implementation
+
+Bro is being designed so a program's source language and semantic contract can remain stable while its compiler implementation changes. The public compiler registry selects a backend per component language, so a host can independently replace its Rust, Go, C, or custom compiler without rewriting unrelated components.
+
+This is not permission for backends to change program meaning. A replacement must satisfy the language semantic version, declared features, and component interface contracts. Bro is building toward conformance suites and versioned compatibility rules to make that requirement testable. Linking and execution remain host responsibilities; Bro does not require one universal runtime.
