@@ -650,6 +650,39 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn provider_parameter_preflight_rejects_later_stage_before_initial_copy_mutates() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+
+        let temp = tempdir()?;
+        std::fs::write(temp.path().join("source.txt"), "source")?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(),
+            config_path: None,
+            config: ConfigFile::default(),
+            env: Default::default(),
+            verbose: false,
+            quiet: true,
+            force: false,
+            recursive: false,
+            yes: false,
+            json: false,
+            dry_run: false,
+            excludes: vec![],
+            exclude_defaults: false,
+            ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "copy", "source.txt", "copied.txt"])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["create", "unsupported-kind", "child"].map(OsString::from))?,
+        ];
+
+        assert!(execute_pipeline(&context, first, stages).is_err());
+        assert!(!temp.path().join("copied.txt").exists());
+        Ok(())
+    }
+
 }
 
 
