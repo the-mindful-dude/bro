@@ -284,10 +284,15 @@ mod tests {
                 .with_parameter("kind", "file"),
         )?;
         assert!(!moved_path.exists());
-        assert_eq!(deleted.len(), 1);
-        let recovery_path = PathBuf::from(deleted[0].location.as_deref().unwrap());
-        assert!(recovery_path.exists());
-        assert!(recovery_path.file_name().unwrap().to_string_lossy().starts_with(".bro-trash-"));
+        // Delete intentionally emits no live resource output: its detailed
+        // recovery location remains in the command report's data contract.
+        assert!(deleted.is_empty());
+        let recovery_entries = std::fs::read_dir(root)?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".bro-trash-"))
+            .collect::<Vec<_>>();
+        assert_eq!(recovery_entries.len(), 1);
+        assert!(recovery_entries[0].path().exists());
         Ok(())
     }
 
