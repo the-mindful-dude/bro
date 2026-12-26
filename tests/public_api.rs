@@ -172,6 +172,56 @@ fn public_provider_registry_executes_validated_steps_and_rejects_foreign_output(
 }
 
 #[test]
+fn public_provider_api_exposes_opaque_resource_payloads() -> anyhow::Result<()> {
+    use bro::provider::{
+        ExecutionPlan, OperationKind, OperationRequest, PlannedOperation,
+        ProviderCapabilities, ProviderExecutionOutput, ProviderRegistry,
+        ResourcePayload, ResourceProvider,
+    };
+    use std::sync::Arc;
+
+    struct BlobProvider;
+    impl ResourceProvider for BlobProvider {
+        fn id(&self) -> &str { "blob" }
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities::new([OperationKind::Read])
+        }
+        fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+            Ok(operation.request.inputs.clone())
+        }
+        fn execute_with_data(
+            &self,
+            operation: &PlannedOperation,
+        ) -> anyhow::Result<ProviderExecutionOutput> {
+            Ok(ProviderExecutionOutput {
+                resources: operation.request.inputs.clone(),
+                payloads: vec![
+                    ResourcePayload::new("objects/1", vec![0, 255, 10])?
+                        .with_media_type("application/octet-stream")?,
+                ],
+            })
+        }
+    }
+
+    let resource = ResourceDescriptor::new("objects/1", "blob", Some("blob://objects/1"))?
+        .with_provider("blob");
+    let mut registry = ProviderRegistry::new();
+    registry.register(Arc::new(BlobProvider))?;
+    let mut plan = ExecutionPlan::new();
+    plan.push(PlannedOperation {
+        provider: "blob".to_owned(),
+        request: OperationRequest::new(OperationKind::Read).with_inputs([resource]),
+    });
+
+    let results = registry.execute(&plan)?;
+    assert_eq!(results[0].payloads[0].bytes, vec![0, 255, 10]);
+    assert_eq!(results[0].payloads[0].media_type.as_deref(), Some("application/octet-stream"));
+    let encoded = serde_json::to_value(&results[0].payloads)?;
+    assert_eq!(encoded[0]["bytes"], serde_json::json!([0, 255, 10]));
+    Ok(())
+}
+
+#[test]
 fn resource_validation_rejects_empty_mutated_locations() -> anyhow::Result<()> {
     let mut resource = ResourceDescriptor::new("item/1", "item", Some("memory://item/1"))?;
     resource.location = Some("  ".to_owned());
