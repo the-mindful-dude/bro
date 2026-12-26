@@ -474,6 +474,62 @@ mod tests {
     }
 
     #[test]
+    fn discover_provider_returns_sorted_typed_resources_and_honors_filters() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("nested"))?;
+        std::fs::write(root.join("zeta.txt"), "z")?;
+        std::fs::write(root.join("alpha.log"), "a")?;
+        std::fs::write(root.join("nested/beta.txt"), "b")?;
+
+        let mut ctx = context(root.to_path_buf(), false);
+        ctx.excludes = vec!["*.log".to_owned()];
+        let (registry, provider) = registry(ctx);
+        let output = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Discover)
+                .with_parameter("root", root.to_string_lossy().into_owned())
+                .with_parameter("recursive", true)
+                .with_parameter("kind", "file"),
+        )?;
+
+        let locations = output.iter().map(|resource| resource.location.as_deref().unwrap()).collect::<Vec<_>>();
+        assert_eq!(locations, vec![
+            root.join("nested/beta.txt").to_string_lossy().as_ref(),
+            root.join("zeta.txt").to_string_lossy().as_ref(),
+        ]);
+        assert!(output.iter().all(|resource| resource.kind.as_str() == "file"));
+        assert!(output.iter().all(|resource| resource.provider.as_deref() == Some("filesystem")));
+        Ok(())
+    }
+
+    #[test]
+    fn discover_provider_does_not_follow_symlinks_or_descend_without_recursive_flag() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested)?;
+        std::fs::write(nested.join("inside.txt"), "inside")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&nested, root.join("linked"))?;
+        }
+        let (registry, provider) = registry(context(root.to_path_buf(), false));
+        let output = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Discover)
+                .with_parameter("root", root.to_string_lossy().into_owned()),
+        )?;
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].kind.as_str(), "directory");
+        assert_eq!(output[0].location.as_deref(), Some(nested.to_string_lossy().as_ref()));
+        Ok(())
+    }
+
+    #[test]
     fn provider_preflight_rejects_invalid_operation_parameters_without_io() {
         let temp = tempdir().unwrap();
         let (registry, _) = registry(context(temp.path().to_path_buf(), false));
