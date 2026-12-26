@@ -93,6 +93,14 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
             out.extend(paths(current));
         }
     }
+    if args.last().is_some_and(|value| value == "and") {
+        out.extend(STAGES.iter().map(|value| (*value).into()));
+        out.extend(FIELDS.iter().map(|value| (*value).into()));
+        return out;
+    }
+    if (command == "config" || command == "env") && args.first().is_some_and(|value| value == "set") && args.len() >= 2 {
+        out.extend(["true".into(), "false".into(), "null".into()]);
+    }
     match args.last().map(String::as_str) {
         Some("copy"|"move") => out.push("to".into()),
         Some("sort") => out.extend(["name".into(),"path".into()]),
@@ -106,7 +114,7 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         Some("name"|"path") => out.extend(["=".into(),"contains".into(),"starts-with".into(),"ends-with".into()]),
         Some("type"|"extension") => out.push("=".into()),
         Some("size"|"modified") => out.extend(["=".into(),">".into(),">=".into(),"<".into(),"<=".into()]),
-        _ => { out.extend(STAGES.iter().map(|v| (*v).into())); out.extend(paths(current)); }
+        _ => { out.extend(paths(current)); }
     }
     out
 }
