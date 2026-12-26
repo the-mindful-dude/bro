@@ -39,7 +39,7 @@ impl AppContext {
         let name = path.file_name().map(|value| value.to_string_lossy());
         let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
         if self.excludes.iter().any(|raw| {
-            let pattern = raw.replace('\\\\', "/");
+            let pattern = raw.replace('\\', "/");
             if pattern.contains('/') {
                 glob_matches(&pattern, &relative)
                     || relative.match_indices('/').any(|(index, _)| glob_matches(&pattern, &relative[index + 1..]))
