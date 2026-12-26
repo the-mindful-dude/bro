@@ -54,3 +54,10 @@ After preflight, each resource is moved independently. If an external process ch
 - `--permanent` deletion has no recovery path.
 - A non-empty directory is not accepted without `--recursive`.
 - Deletion does not follow symbolic links to their targets.
+
+
+## Recovery lifecycle
+
+Each recovery name now includes the original basename after its unique process/time/sequence prefix. This allows recovery listings to show the original name without sidecar metadata that could become detached from the quarantined resource. Older recovery entries remain restorable and purgeable, but their original name is not available from the filename.
+
+Use `bro recover list [DIR]` to inspect entries recursively, including resource type, approximate size, age and original basename when available. Use `bro recover purge [DIR] --older-than 30d --yes` to permanently remove entries older than the selected age. Use `--all --yes` to purge every recovery entry under the selected directory. Purge supports `--dry-run`; it never runs implicitly during delete or startup.
