@@ -32,16 +32,19 @@ impl AppContext {
         if path.is_absolute() { path.to_path_buf() } else { self.cwd.join(path) }
     }
 
-    /// Match exclusions by basename, or by a root-relative path when a separator is supplied.
+    /// Match configured exclusion patterns against a basename or root-relative path.
+    /// Supports shell-style *, ?, and ** wildcards. A path pattern may match at
+    /// any directory boundary, preserving the previous suffix matching behavior.
     pub fn is_excluded(&self, root: &Path, path: &Path) -> bool {
         let name = path.file_name().map(|value| value.to_string_lossy());
-        let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
-        if self.excludes.iter().any(|pattern| {
-            let pattern = pattern.replace('\\', "/");
+        let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\\\', "/");
+        if self.excludes.iter().any(|raw| {
+            let pattern = raw.replace('\\\\', "/");
             if pattern.contains('/') {
-                relative == pattern || relative.ends_with(&format!("/{pattern}"))
+                glob_matches(&pattern, &relative)
+                    || relative.match_indices('/').any(|(index, _)| glob_matches(&pattern, &relative[index + 1..]))
             } else {
-                name.as_deref() == Some(pattern.as_str())
+                name.as_deref().is_some_and(|value| glob_matches(&pattern, value))
             }
         }) { return true; }
         if self.exclude_defaults {
@@ -53,5 +56,81 @@ impl AppContext {
             if name.as_deref().is_some_and(|value| DEFAULTS.contains(&value)) { return true; }
         }
         false
+    }
+}
+
+
+/// Match a path/name against a small, dependency-free glob syntax:
+/// * matches zero or more non-separator characters, ? matches one,
+/// ** matches across separators, and **/ also matches zero directories.
+fn glob_matches(pattern: &str, value: &str) -> bool {
+    fn visit(
+        pattern: &[char],
+        value: &[char],
+        pi: usize,
+        vi: usize,
+        memo: &mut std::collections::HashMap<(usize, usize), bool>,
+    ) -> bool {
+        if let Some(result) = memo.get(&(pi, vi)) { return *result; }
+        let result = if pi == pattern.len() {
+            vi == value.len()
+        } else {
+            match pattern[pi] {
+                '*' if pattern.get(pi + 1) == Some(&'*') => {
+                    let after = if pattern.get(pi + 2) == Some(&'/') { pi + 3 } else { pi + 2 };
+                    visit(pattern, value, after, vi, memo)
+                        || (vi < value.len() && visit(pattern, value, pi, vi + 1, memo))
+                }
+                '*' => {
+                    visit(pattern, value, pi + 1, vi, memo)
+                        || (vi < value.len() && value[vi] != '/' && visit(pattern, value, pi, vi + 1, memo))
+                }
+                '?' => vi < value.len() && value[vi] != '/' && visit(pattern, value, pi + 1, vi + 1, memo),
+                expected => vi < value.len() && expected == value[vi] && visit(pattern, value, pi + 1, vi + 1, memo),
+            }
+        };
+        memo.insert((pi, vi), result);
+        result
+    }
+    visit(
+        &pattern.chars().collect::<Vec<_>>(),
+        &value.chars().collect::<Vec<_>>(),
+        0,
+        0,
+        &mut std::collections::HashMap::new(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::glob_matches;
+
+    #[test]
+    fn glob_matches_basename_wildcards() {
+        assert!(glob_matches("*.log", "server.log"));
+        assert!(glob_matches("report-?.csv", "report-1.csv"));
+        assert!(!glob_matches("*.log", "server.log.old"));
+        assert!(!glob_matches("*.log", "nested/server.log"));
+    }
+
+    #[test]
+    fn glob_double_star_matches_nested_paths_and_zero_directories() {
+        assert!(glob_matches("**/*.log", "server.log"));
+        assert!(glob_matches("**/*.log", "logs/2026/server.log"));
+        assert!(glob_matches("src/**/*.ts", "src/app.ts"));
+        assert!(glob_matches("src/**/*.ts", "src/features/app.ts"));
+        assert!(!glob_matches("src/**/*.ts", "tests/app.ts"));
+    }
+
+    #[test]
+    fn glob_question_and_star_do_not_cross_directory_boundaries() {
+        assert!(glob_matches("src/?odule/*.rs", "src/module/main.rs"));
+        assert!(!glob_matches("src/*/*.rs", "src/deep/nested/main.rs"));
+    }
+
+    #[test]
+    fn glob_matching_handles_unicode_paths() {
+        assert!(glob_matches("*.txt", "résumé.txt"));
+        assert!(glob_matches("資料-?.md", "資料-a.md"));
     }
 }
