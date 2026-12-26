@@ -178,3 +178,42 @@ fn resource_validation_rejects_empty_mutated_locations() -> anyhow::Result<()> {
     assert!(resource.validate().is_err());
     Ok(())
 }
+
+#[test]
+fn public_memory_provider_runs_resource_operations_through_the_registry() -> anyhow::Result<()> {
+    use bro::provider::{
+        memory::MemoryProvider, plan_operation, ExecutionPlan, OperationKind, OperationRequest,
+        ProviderRegistry, ResourceProvider,
+    };
+    use std::sync::Arc;
+
+    let provider = Arc::new(MemoryProvider::new());
+    let mut registry = ProviderRegistry::new();
+    registry.register(provider.clone())?;
+
+    let descriptor = ResourceDescriptor::new(
+        "tasks/42", "task", Some("memory://tasks/42"),
+    )?.with_attribute("status", "queued");
+    let create = plan_operation(provider.as_ref(), OperationRequest::new(OperationKind::Create)
+        .with_parameter("resource", serde_json::to_value(&descriptor)?))?;
+    let mut plan = ExecutionPlan::new();
+    plan.push(create);
+    let created = registry.execute(&plan)?;
+    assert_eq!(created[0].output[0].provider.as_deref(), Some("memory"));
+
+    let write = plan_operation(provider.as_ref(), OperationRequest::new(OperationKind::Write)
+        .with_inputs(created[0].output.clone())
+        .with_parameter("attributes", serde_json::json!({"status":"running"})))?;
+    let mut plan = ExecutionPlan::new();
+    plan.push(write);
+    let updated = registry.execute(&plan)?;
+    assert_eq!(updated[0].output[0].attributes["status"], "running");
+
+    let discover = plan_operation(provider.as_ref(), OperationRequest::new(OperationKind::Discover))?;
+    let mut plan = ExecutionPlan::new();
+    plan.push(discover);
+    let discovered = registry.execute(&plan)?;
+    assert_eq!(discovered[0].output.len(), 1);
+    assert_eq!(discovered[0].output[0].id, "tasks/42");
+    Ok(())
+}
