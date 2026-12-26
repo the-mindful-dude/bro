@@ -103,20 +103,40 @@ impl ResourceProvider for FilesystemProvider {
                     anyhow::ensure!(ResourceType::parse(kind).is_some(),
                         "unsupported filesystem delete kind '{kind}'");
                 }
+                if let Some(permanent) = operation.request.parameters.get("permanent") {
+                    anyhow::ensure!(permanent.is_boolean(),
+                        "filesystem delete permanent parameter must be a boolean");
+                }
             }
             OperationKind::Create => {
-                let kind = Self::string_parameter(operation, "kind")?;
-                anyhow::ensure!(ResourceType::parse(kind).is_some(),
-                    "unsupported filesystem create kind '{kind}'");
-                let name = Self::string_parameter(operation, "name")?;
-                let path = Path::new(name);
-                anyhow::ensure!(
-                    !name.trim().is_empty()
-                        && !path.is_absolute()
-                        && path.components().count() == 1
-                        && matches!(path.components().next(), Some(Component::Normal(_))),
-                    "filesystem create name must be one child name, not a path: '{name}'"
-                );
+                if let Some(targets) = operation.request.parameters.get("targets") {
+                    let targets = targets.as_array().context("filesystem create targets must be an array")?;
+                    anyhow::ensure!(!targets.is_empty(), "filesystem create requires at least one target");
+                    for target in targets {
+                        let target = target.as_str().context("filesystem create targets must contain only strings")?;
+                        let path = Path::new(target);
+                        anyhow::ensure!(path.is_absolute() && path.file_name().is_some(),
+                            "filesystem create target must be an absolute path with a file name: '{target}'");
+                    }
+                    if let Some(kind) = operation.request.parameters.get("kind") {
+                        let kind = kind.as_str().context("filesystem create kind must be a string")?;
+                        anyhow::ensure!(ResourceType::parse(kind).is_some(),
+                            "unsupported filesystem create kind '{kind}'");
+                    }
+                } else {
+                    let kind = Self::string_parameter(operation, "kind")?;
+                    anyhow::ensure!(ResourceType::parse(kind).is_some(),
+                        "unsupported filesystem create kind '{kind}'");
+                    let name = Self::string_parameter(operation, "name")?;
+                    let path = Path::new(name);
+                    anyhow::ensure!(
+                        !name.trim().is_empty()
+                            && !path.is_absolute()
+                            && path.components().count() == 1
+                            && matches!(path.components().next(), Some(Component::Normal(_))),
+                        "filesystem create name must be one child name, not a path: '{name}'"
+                    );
+                }
             }
             OperationKind::Write => {
                 let _ = Self::string_parameter(operation, "content")?;
@@ -317,15 +337,39 @@ impl FilesystemProvider {
                     .map(|kind| ResourceType::parse(kind)
                         .with_context(|| format!("unsupported filesystem delete kind '{kind}'")))
                     .transpose()?;
-                DeleteManager.execute_pipeline(&self.context, paths, expected)?
+                let permanent = operation.request.parameters.get("permanent")
+                    .and_then(Value::as_bool).unwrap_or(false);
+                let expected = expected.map(|kind| match kind {
+                    ResourceType::File => crate::output::filesystem::ResourceType::File,
+                    ResourceType::Directory => crate::output::filesystem::ResourceType::Directory,
+                });
+                DeleteManager.execute_provider(&self.context, paths, expected, permanent)?
             }
             OperationKind::Create => {
-                let kind = Self::string_parameter(operation, "kind")?;
-                let resource_type = ResourceType::parse(kind)
-                    .with_context(|| format!("unsupported filesystem create kind '{kind}'"))?;
-                let name = Self::string_parameter(operation, "name")?;
-                let targets = paths.into_iter().map(|path| path.join(name)).collect();
-                CreateManager.execute_pipeline(&self.context, targets, resource_type)?
+                if let Some(targets) = operation.request.parameters.get("targets") {
+                    let targets = targets.as_array().context("filesystem create targets must be an array")?
+                        .iter().map(|target| {
+                            let target = target.as_str().context("filesystem create target must be a string")?;
+                            Ok(PathBuf::from(target))
+                        }).collect::<anyhow::Result<Vec<_>>>()?;
+                    let expected = operation.request.parameters.get("kind")
+                        .and_then(Value::as_str)
+                        .map(|kind| ResourceType::parse(kind)
+                            .with_context(|| format!("unsupported filesystem create kind '{kind}'")))
+                        .transpose()?
+                        .map(|kind| match kind {
+                            ResourceType::File => crate::output::filesystem::ResourceType::File,
+                            ResourceType::Directory => crate::output::filesystem::ResourceType::Directory,
+                        });
+                    CreateManager.execute_provider_targets(&self.context, targets, expected)?
+                } else {
+                    let kind = Self::string_parameter(operation, "kind")?;
+                    let resource_type = ResourceType::parse(kind)
+                        .with_context(|| format!("unsupported filesystem create kind '{kind}'"))?;
+                    let name = Self::string_parameter(operation, "name")?;
+                    let targets = paths.into_iter().map(|path| path.join(name)).collect();
+                    CreateManager.execute_pipeline(&self.context, targets, resource_type)?
+                }
             }
             OperationKind::Write => {
                 let content = Self::string_parameter(operation, "content")?.to_owned();
