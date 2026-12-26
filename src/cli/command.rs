@@ -102,6 +102,53 @@ impl MatchOperator {
     }
 }
 
+
+#[derive(Debug, Clone, Copy)]
+enum SortField {
+    Name,
+    Path,
+}
+
+impl SortField {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "name" => Some(Self::Name),
+            "path" => Some(Self::Path),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Path => "path",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SortDirection {
+    Ascending,
+    Descending,
+}
+
+impl SortDirection {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "asc" => Some(Self::Ascending),
+            "desc" => Some(Self::Descending),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ascending => "ascending",
+            Self::Descending => "descending",
+        }
+    }
+}
+
 #[derive(Debug)]
 enum KeepPredicate {
     Type(ResourceType),
@@ -131,6 +178,7 @@ enum PipelineStage {
     Take(usize),
     Skip(usize),
     Reverse,
+    Sort(SortField, SortDirection),
 }
 
 impl PipelineStage {
@@ -171,6 +219,17 @@ impl PipelineStage {
                 Ok(Self::Skip(count))
             }
             ("reverse", 1) => Ok(Self::Reverse),
+            ("sort", 2) | ("sort", 3) => {
+                let field = tokens[1].to_str().and_then(SortField::parse)
+                    .context("sort field must be 'name' or 'path'")?;
+                let direction = if tokens.len() == 3 {
+                    tokens[2].to_str().and_then(SortDirection::parse)
+                        .context("sort direction must be 'asc' or 'desc'")?
+                } else {
+                    SortDirection::Ascending
+                };
+                Ok(Self::Sort(field, direction))
+            }
             ("keep", 2) => {
                 let kind = tokens[1].to_str().and_then(ResourceType::parse)
                     .context("keep type filter accepts only 'file' or 'dir'")?;
@@ -189,12 +248,12 @@ impl PipelineStage {
                 };
                 Ok(Self::Keep(predicate))
             }
-            _ => bail!("invalid pipeline stage. Use 'and keep file|dir', 'and keep name|path contains|equals|starts-with|ends-with VALUE', 'and take COUNT', 'and skip COUNT', 'and reverse', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
+            _ => bail!("invalid pipeline stage. Use 'and keep file|dir', 'and keep name|path contains|equals|starts-with|ends-with VALUE', 'and take COUNT', 'and skip COUNT', 'and reverse', 'and sort name|path [asc|desc]', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
         }
     }
 
     fn name(&self) -> &'static str {
-        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Keep(_) => "keep", Self::Take(_) => "take", Self::Skip(_) => "skip", Self::Reverse => "reverse" }
+        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Keep(_) => "keep", Self::Take(_) => "take", Self::Skip(_) => "skip", Self::Reverse => "reverse", Self::Sort(_, _) => "sort" }
     }
 
     fn required_input(&self) -> Option<ResourceType> {
@@ -203,7 +262,7 @@ impl PipelineStage {
             Self::Write(_) => Some(ResourceType::File),
             Self::Delete(Some(kind)) => Some(*kind),
             Self::CopyTo(_) | Self::MoveTo(_) | Self::Delete(None) | Self::Keep(_)
-            | Self::Take(_) | Self::Skip(_) | Self::Reverse => None,
+            | Self::Take(_) | Self::Skip(_) | Self::Reverse | Self::Sort(_, _) => None,
         }
     }
 
@@ -218,7 +277,7 @@ impl PipelineStage {
                 None => vec![*kind],
             }),
             Self::Keep(KeepPredicate::Name(_, _) | KeepPredicate::Path(_, _))
-            | Self::Take(_) | Self::Skip(_) | Self::Reverse => input,
+            | Self::Take(_) | Self::Skip(_) | Self::Reverse | Self::Sort(_, _) => input,
         }
     }
 }
@@ -273,7 +332,7 @@ fn split_pipeline(raw: &[OsString]) -> anyhow::Result<Vec<Vec<OsString>>> {
             matches!(previous.to_str(), Some("--cwd" | "--config" | "--exclude" | "-e"))
         });
         let next_is_stage = raw.get(index + 1).is_some_and(|next| {
-            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write" | "keep" | "take" | "skip" | "reverse"))
+            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write" | "keep" | "take" | "skip" | "reverse" | "sort"))
         });
         if token == "and" && !is_option_value && next_is_stage {
             if segments.last().is_some_and(Vec::is_empty) { bail!("'and' must separate two commands"); }
@@ -417,6 +476,25 @@ fn execute_pipeline_stage(
             let mut selected = resources.to_vec();
             selected.reverse();
             Ok(selection_report("reverse", "reversed resource order".to_string(), selected))
+        }
+        PipelineStage::Sort(field, direction) => {
+            let mut selected = resources.to_vec();
+            selected.sort_by(|left, right| {
+                let ordering = match field {
+                    SortField::Name => left.path.file_name().unwrap_or_default().to_string_lossy()
+                        .cmp(&right.path.file_name().unwrap_or_default().to_string_lossy()),
+                    SortField::Path => left.path.to_string_lossy().cmp(&right.path.to_string_lossy()),
+                };
+                match direction {
+                    SortDirection::Ascending => ordering,
+                    SortDirection::Descending => ordering.reverse(),
+                }
+            });
+            Ok(selection_report(
+                "sort",
+                format!("sorted by {} {}", field.label(), direction.label()),
+                selected,
+            ))
         }
         PipelineStage::CopyTo(destination) => CopyManager.execute_pipeline(
             context,
@@ -568,6 +646,15 @@ mod tests {
     }
 
     #[test]
+    fn parses_sort_fields_and_directions() -> anyhow::Result<()> {
+        assert!(matches!(PipelineStage::parse(&["sort", "name"].map(OsString::from))?, PipelineStage::Sort(SortField::Name, SortDirection::Ascending)));
+        assert!(matches!(PipelineStage::parse(&["sort", "path", "desc"].map(OsString::from))?, PipelineStage::Sort(SortField::Path, SortDirection::Descending)));
+        assert!(PipelineStage::parse(&["sort", "size"].map(OsString::from)).is_err());
+        assert!(PipelineStage::parse(&["sort", "name", "sideways"].map(OsString::from)).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn sequence_stages_select_and_reorder_resources_before_writing() -> anyhow::Result<()> {
         use crate::utils::ui::Ui;
         use tempfile::tempdir;
@@ -584,6 +671,7 @@ mod tests {
         let stages = vec![
             PipelineStage::parse(&["keep", "file"].map(OsString::from))?,
             PipelineStage::parse(&["skip", "1"].map(OsString::from))?,
+            PipelineStage::parse(&["sort", "name", "desc"].map(OsString::from))?,
             PipelineStage::parse(&["take", "1"].map(OsString::from))?,
             PipelineStage::parse(&["reverse"].map(OsString::from))?,
             PipelineStage::parse(&["write", "file", "updated"].map(OsString::from))?,
@@ -591,9 +679,38 @@ mod tests {
         let report = execute_pipeline(&context, first, stages)?;
         assert_eq!(report.exit_code, 0);
         assert_eq!(std::fs::read_to_string(temp.path().join("alpha.txt"))?, "old");
-        assert_eq!(std::fs::read_to_string(temp.path().join("beta.txt"))?, "updated");
-        assert_eq!(std::fs::read_to_string(temp.path().join("gamma.txt"))?, "old");
+        assert_eq!(std::fs::read_to_string(temp.path().join("beta.txt"))?, "old");
+        assert_eq!(std::fs::read_to_string(temp.path().join("gamma.txt"))?, "updated");
         assert_eq!(report.output.as_ref().unwrap().resources.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn reverse_stage_reorders_resources_consumed_by_copy() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        for name in ["alpha.txt", "beta.txt", "gamma.txt"] {
+            std::fs::write(temp.path().join(name), name)?;
+        }
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            force: false, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "list", "."])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["keep", "file"].map(OsString::from))?,
+            PipelineStage::parse(&["skip", "1"].map(OsString::from))?,
+            PipelineStage::parse(&["reverse"].map(OsString::from))?,
+            PipelineStage::parse(&["copy", "to", "backup/"].map(OsString::from))?,
+        ];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 0);
+        let copied = &report.output.as_ref().unwrap().resources;
+        assert_eq!(copied.iter().map(|item| item.path.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>(), ["gamma.txt", "beta.txt"]);
+        assert_eq!(std::fs::read_to_string(temp.path().join("backup/gamma.txt"))?, "gamma.txt");
+        assert_eq!(std::fs::read_to_string(temp.path().join("backup/beta.txt"))?, "beta.txt");
         Ok(())
     }
 
