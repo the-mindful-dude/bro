@@ -19,7 +19,7 @@ bro restore "$RECOVERY_PATH" --dry-run
 
 For current recovery entries, omitting `DESTINATION` restores the resource to its original sibling path. The original basename is encoded in the recovery filename, so this works for files, directories and symbolic links. Supply an explicit destination to choose a different path. The destination parent must already exist, and the destination itself must not exist.
 
-Older recovery entries created before original basenames were encoded do not contain enough information to infer their original path. For those entries, provide `DESTINATION` explicitly.
+Older recovery entries created before original basenames were encoded do not contain enough information to infer their original path. Their timestamp is still available for age-based retention purge. For restore, provide `DESTINATION` explicitly.
 
 ## Behavior and safety
 
