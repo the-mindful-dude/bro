@@ -40,7 +40,7 @@ bro list . -r where path contains /docs/ and name contains README
 
 ## Command pipelines
 
-Use the reserved word `and` to connect commands. Each stage receives the previous stage's structured filesystem results, not its terminal text. The initial command must produce structured resources.
+A `where` clause can follow the initial command directly and uses `and` / `or` to combine predicates. `and` has SQL-style precedence over `or`. To run a filesystem action after a filter, use `and` before the action, for example `where type = file and copy to backup/`. Each action stage receives the previous stage's structured filesystem results, not its terminal text. The initial command must produce structured resources.
 
 ```bash
 bro find dir packages/ ~/Desktop/projects/ and copy to new-packages/
@@ -67,7 +67,7 @@ Pipeline stages currently support:
 
 Selection stages preserve resource types and operate on the ordered typed result sequence. `where` evaluates predicates against resource type, name, path, extension, and file size. Boolean `and` binds more tightly than `or`. `take`, `skip`, and `reverse` do not mutate the filesystem; they only change which resources, and in what order, are passed to the next stage.
 
-A pipeline runs left to right. All stage syntax is validated before execution. Where the initial command and preceding stages expose statically known resource types, bro validates the complete type chain before the first command runs. Any remaining dynamic type compatibility is checked before the affected stage performs work. If a stage reports any failure, later stages are not run. Earlier successful items are not rolled back, so a failed multi-item stage can leave its successful changes in place. If a stage receives no resources, later stages are skipped without making changes. In `--dry-run` mode, planned resources are passed through the same typed contract, allowing later stages to be validated and previewed without creating intermediate files or directories. Global options may appear anywhere in the pipeline and apply to the entire pipeline. `and` is reserved as a stage separator; use an explicit path such as `./and` for a path with that name.
+A pipeline runs left to right. All stage syntax is validated before execution. Where the initial command and preceding stages expose statically known resource types, bro validates the complete type chain before the first command runs. Any remaining dynamic type compatibility is checked before the affected stage performs work. If a stage reports any failure, later stages are not run. Earlier successful items are not rolled back, so a failed multi-item stage can leave its successful changes in place. If a stage receives no resources, later stages are skipped without making changes. In `--dry-run` mode, planned resources are passed through the same typed contract, allowing later stages to be validated and previewed without creating intermediate files or directories. Global options may appear anywhere in the pipeline and apply to the entire pipeline. Within a `where` clause, `and` and `or` are boolean connectors. Outside a `where` clause, `and` followed by a pipeline action starts the next stage. The word `where` is reserved to start a filter clause; use an explicit path such as `./where` for a path with that name.
 
 Pipeline JSON output uses the standard response envelope. Its `data.stages` array contains each stage's status, command-specific data, and typed output. `data.result` contains the last executed stage's command-specific data.
 
