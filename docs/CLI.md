@@ -55,6 +55,7 @@ Pipeline stages currently support:
 - `take COUNT`: keep only the first COUNT resources in the current result order. Zero selects no resources.
 - `skip COUNT`: discard the first COUNT resources and pass the remainder onward. Counts must be non-negative integers.
 - `reverse`: reverse the current resource order. This affects later stages such as multi-source copy and move.
+- `sort name [asc|desc]` or `sort path [asc|desc]`: sort resources by their final path component or full resolved path. The default direction is ascending; matching is case-sensitive.
 - `copy to DESTINATION` and `move to DESTINATION`: consume file or directory paths.
 - `delete`, `delete file`, or `delete dir`: consume paths, optionally enforcing a resource type.
 - `create file NAME` or `create dir NAME`: create a child with that name inside each input directory. NAME must be a single path component.
