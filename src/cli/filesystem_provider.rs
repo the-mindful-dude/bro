@@ -166,3 +166,188 @@ pub(crate) fn request_for_stage(
     };
     Ok(Some(request.with_inputs(resources.iter().cloned())))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        config::ConfigFile,
+        provider::{ExecutionPlan, OperationRequest, ProviderRegistry, plan_operation},
+        utils::ui::Ui,
+    };
+    use serde_json::Map;
+    use std::sync::Arc;
+    use tempfile::tempdir;
+
+    fn context(cwd: PathBuf, dry_run: bool) -> AppContext {
+        AppContext {
+            cwd,
+            config_path: None,
+            config: ConfigFile::default(),
+            env: Map::new(),
+            verbose: false,
+            quiet: true,
+            force: false,
+            recursive: true,
+            yes: true,
+            json: true,
+            dry_run,
+            excludes: Vec::new(),
+            exclude_defaults: false,
+            ui: Ui::new(true, false),
+        }
+    }
+
+    fn resource(path: &std::path::Path, kind: &str) -> ResourceDescriptor {
+        ResourceDescriptor::new(
+            path.to_string_lossy().into_owned(),
+            kind,
+            Some(path.to_string_lossy().into_owned()),
+        ).unwrap().with_provider("filesystem")
+    }
+
+    fn execute(
+        registry: &ProviderRegistry,
+        provider: &dyn ResourceProvider,
+        request: OperationRequest,
+    ) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        let mut plan = ExecutionPlan::new();
+        plan.push(plan_operation(provider, request)?);
+        let mut results = registry.execute(&plan)?;
+        Ok(results.pop().expect("one step was planned").output)
+    }
+
+    fn registry(context: AppContext) -> (ProviderRegistry, Arc<FilesystemProvider>) {
+        let provider = Arc::new(FilesystemProvider::new(context));
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone()).unwrap();
+        (registry, provider)
+    }
+
+    #[test]
+    fn registry_executes_create_write_copy_move_and_reversible_delete() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        let source_dir = root.join("source");
+        let copies = root.join("copies");
+        std::fs::create_dir_all(&source_dir)?;
+        std::fs::create_dir_all(&copies)?;
+        let (registry, provider) = registry(context(root.to_path_buf(), false));
+
+        let created = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Create)
+                .with_inputs([resource(&source_dir, "directory")])
+                .with_parameter("kind", "file")
+                .with_parameter("name", "note.txt"),
+        )?;
+        assert_eq!(created.len(), 1);
+        let created_path = PathBuf::from(created[0].location.as_deref().unwrap());
+        assert!(created_path.is_file());
+
+        let written = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Write)
+                .with_inputs(created.clone())
+                .with_parameter("content", "provider-backed content"),
+        )?;
+        assert_eq!(std::fs::read_to_string(&created_path)?, "provider-backed content");
+
+        let copied = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Copy)
+                .with_inputs(written)
+                .with_parameter("destination", copies.to_string_lossy().into_owned()),
+        )?;
+        let copied_path = PathBuf::from(copied[0].location.as_deref().unwrap());
+        assert_eq!(std::fs::read_to_string(&copied_path)?, "provider-backed content");
+
+        let moved_path = root.join("moved.txt");
+        let moved = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Move)
+                .with_inputs(copied)
+                .with_parameter("destination", moved_path.to_string_lossy().into_owned()),
+        )?;
+        assert!(!copied_path.exists());
+        assert_eq!(moved[0].location.as_deref(), Some(moved_path.to_string_lossy().as_ref()));
+
+        let deleted = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Delete)
+                .with_inputs(moved)
+                .with_parameter("kind", "file"),
+        )?;
+        assert!(!moved_path.exists());
+        assert_eq!(deleted.len(), 1);
+        let recovery_path = PathBuf::from(deleted[0].location.as_deref().unwrap());
+        assert!(recovery_path.exists());
+        assert!(recovery_path.file_name().unwrap().to_string_lossy().starts_with(".bro-trash-"));
+        Ok(())
+    }
+
+    #[test]
+    fn provider_dry_run_returns_planned_resources_without_mutating_filesystem() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        let source = root.join("source.txt");
+        let destination = root.join("destination.txt");
+        std::fs::write(&source, "unchanged")?;
+        let (registry, provider) = registry(context(root.to_path_buf(), true));
+
+        let output = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Copy)
+                .with_inputs([resource(&source, "file")])
+                .with_parameter("destination", destination.to_string_lossy().into_owned()),
+        )?;
+
+        assert_eq!(std::fs::read_to_string(&source)?, "unchanged");
+        assert!(!destination.exists());
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].location.as_deref(), Some(destination.to_string_lossy().as_ref()));
+        Ok(())
+    }
+
+    #[test]
+    fn provider_rejects_foreign_and_relative_resources_before_manager_dispatch() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let (registry, provider) = registry(context(temp.path().to_path_buf(), false));
+        let foreign = ResourceDescriptor::new("db/1", "row", Some("db://1"))?
+            .with_provider("postgres");
+        let error = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Delete).with_inputs([foreign]),
+        ).unwrap_err();
+        assert!(error.to_string().contains("belongs to provider"));
+
+        let relative = ResourceDescriptor::new("relative", "file", Some("relative/file"))?
+            .with_provider("filesystem");
+        let error = execute(
+            &registry,
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Delete).with_inputs([relative]),
+        ).unwrap_err();
+        assert!(error.to_string().contains("non-absolute location"));
+        Ok(())
+    }
+
+    #[test]
+    fn provider_preflight_rejects_unsupported_read_before_any_execution() {
+        let temp = tempdir().unwrap();
+        let (registry, _) = registry(context(temp.path().to_path_buf(), false));
+        let mut plan = ExecutionPlan::new();
+        plan.push(crate::provider::PlannedOperation {
+            provider: "filesystem".to_owned(),
+            request: OperationRequest::new(OperationKind::Read),
+        });
+        assert!(registry.preview(&plan).unwrap_err().to_string().contains("does not support 'read'"));
+    }
+}
