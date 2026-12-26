@@ -52,6 +52,8 @@ Providers own the interpretation of their parameters and locators, as well as tr
 
 The provider contract includes an optional side-effect-free `validate` hook. `plan_operation` and registry preflight invoke it before execution, allowing adapters to reject provider-specific parameters before any pipeline command mutates resources. The registry validates every planned provider, capability, and request before executing the first step.
 
+Provider results separate resource descriptors from opaque content. `ResourcePayload` associates raw bytes and an optional media type with a resource identity; content is not stored in generic descriptor attributes. The additive `execute_with_data` hook preserves compatibility with descriptor-only providers, while the registry verifies that every payload refers to a resource returned by the same operation and rejects duplicate or orphan payloads. Hosts should choose an appropriate transport encoding for byte payloads rather than treating them as ordinary metadata.
+
 ## Desktop IDE direction
 
 A future Tauri application should call these library APIs through a narrow Rust command/IPC bridge. The TypeScript editor should render diagnostics, completion candidates, hover content, and source ranges returned by Rust. It should not duplicate Bro's parser or provider semantics. No desktop UI or Tauri dependency belongs in this core crate.
@@ -88,7 +90,9 @@ The CLI registers a concrete `FilesystemProvider` for provider-backed pipeline m
 
 Before the first pipeline command runs, the CLI constructs a provider plan for all provider-backed stages and asks the registry to preview it. The adapter's side-effect-free validation hook checks operation parameters and resource ownership during this preflight. At execution time, each stage is planned again with its actual preceding-stage output and executed through the registry. The adapter retains and returns the original command report so per-item statuses, byte counts, recovery metadata, and diagnostics remain part of the CLI response.
 
-Pure language transformations (`where`, `take`, `skip`, `reverse`, and `sort`) remain provider-neutral and operate directly on resource descriptors. The filesystem adapter supports `discover` plus create, copy, move, delete, and write. Provider-level `read` is not yet exposed. Initial CLI discovery commands still produce typed filesystem descriptors that feed the provider-backed stages.
+Pure language transformations (`where`, `take`, `skip`, `reverse`, and `sort`) remain provider-neutral and operate directly on resource descriptors. The filesystem adapter supports `discover`, `read`, create, copy, move, delete, and write. Read accepts regular file resources and returns opaque bytes with a best-effort media type. It refuses directories and symbolic links, and applies a configurable `max_bytes` limit (16 MiB by default) to bound memory use. The read result preserves the original resource descriptors and returns content separately as provider payloads. Initial CLI discovery commands still produce typed filesystem descriptors that feed the provider-backed stages.
+
+The current read implementation buffers each requested file in memory. A future streaming/blob interface is required for very large resources and high-throughput providers; hosts should not assume that the current payload API is a streaming contract.
 
 
 Filesystem discovery requests require an absolute `root` parameter and accept optional `recursive` (boolean) and `kind` (`file` or `directory`) parameters. If `recursive` is omitted, the provider uses the CLI context's recursive setting. Configured exclusions are applied relative to the discovery root; symbolic links and non-file/non-directory entries are skipped rather than followed.
