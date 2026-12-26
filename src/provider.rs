@@ -196,7 +196,7 @@ impl ResourcePayload {
 }
 
 /// Provider execution output separates resource metadata from opaque content.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProviderExecutionOutput {
     #[serde(default)]
     pub resources: Vec<ResourceDescriptor>,
