@@ -173,7 +173,7 @@ mod tests {
             &ctx,
             RestoreArgs {
                 recovery_path: recovery.file_name().unwrap().into(),
-                destination: PathBuf::from("cache"),
+                destination: Some(PathBuf::from("cache")),
             },
         )?;
         assert_eq!(fs::read_to_string(original.join("nested/state"))?, "state");
