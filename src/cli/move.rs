@@ -1,5 +1,6 @@
 use crate::app::context::AppContext;
 use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::CommandReport};
+use crate::utils::diagnostics::format_error;
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -71,7 +72,7 @@ impl MoveManager {
                     items.push(Item { source: source.display().to_string(), resource_type: Some(kind), destination: Some(target.display().to_string()), status, error: None });
                 }
                 Err(e) => {
-                    failed += 1; let message = format!("{e:#}");
+                    failed += 1; let message = format_error(&e);
                     report.error(format!("Could not move {}: {message}", source.display()));
                     items.push(Item { source: source.display().to_string(), resource_type: expected, destination: None, status: Status::Failed, error: Some(message) });
                 }
