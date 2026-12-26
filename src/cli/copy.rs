@@ -163,6 +163,9 @@ impl CopyManager {
             }
         }
 
+        // Validate the complete batch before creating or replacing any destination.
+        preflight_copy_batch(context, &sources, &destination, multiple_sources, expected_type)?;
+
         let mut report = CommandReport::empty();
         let mut items = Vec::with_capacity(sources.len());
         let mut succeeded = 0usize;
@@ -464,6 +467,64 @@ impl CopyManager {
             error: None,
         })
     }
+}
+
+
+fn preflight_copy_batch(
+    context: &AppContext,
+    sources: &[PathBuf],
+    destination: &Path,
+    multiple_sources: bool,
+    expected_type: Option<CopyResourceType>,
+) -> anyhow::Result<()> {
+    let mut destinations: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
+    for input in sources {
+        let source = context.resolve_path(input);
+        let kind = detect_resource_type(&source)
+            .with_context(|| format!("could not inspect source '{}'", source.display()))?;
+        if let Some(expected) = expected_type {
+            if kind != expected {
+                bail!("expected a {} source, but '{}' is a {}", expected.label(), source.display(), kind.label());
+            }
+        }
+        let name = source.file_name().context("source path does not have a name")?;
+        let target = if multiple_sources || is_directory_destination(destination) {
+            destination.join(name)
+        } else {
+            destination.to_path_buf()
+        };
+        reject_symlink_destination(&target)?;
+        let canonical_source = fs::canonicalize(&source)?;
+        let canonical_target = canonicalize_candidate(&target)?;
+        if canonical_source == canonical_target {
+            bail!("source and destination resolve to the same path: {}", source.display());
+        }
+        if kind == CopyResourceType::Directory
+            && (canonical_target == canonical_source || canonical_target.starts_with(&canonical_source))
+        {
+            bail!("cannot copy a directory into itself or one of its descendants: {}", target.display());
+        }
+        if let Some(previous) = destinations.insert(canonical_target.clone(), source.clone()) {
+            bail!(
+                "batch sources '{}' and '{}' resolve to the same destination '{}'",
+                previous.display(), source.display(), target.display()
+            );
+        }
+        match fs::symlink_metadata(&target) {
+            Ok(metadata) if kind == CopyResourceType::File
+                && (metadata.file_type().is_symlink() || !metadata.is_file()) =>
+                bail!("destination is not a regular file: {}", target.display()),
+            Ok(metadata) if kind == CopyResourceType::Directory
+                && (metadata.file_type().is_symlink() || !metadata.is_dir()) =>
+                bail!("destination exists and is not a directory: {}", target.display()),
+            Ok(_) if kind == CopyResourceType::File && !context.force =>
+                bail!("destination already exists; use --force to replace it: {}", target.display()),
+            Ok(_) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 fn detect_resource_type(path: &Path) -> anyhow::Result<CopyResourceType> {
