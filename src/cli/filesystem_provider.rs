@@ -697,6 +697,26 @@ mod tests {
     }
 
     #[test]
+    fn filesystem_read_limit_applies_to_the_entire_batch() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let first = temp.path().join("first.txt");
+        let second = temp.path().join("second.txt");
+        std::fs::write(&first, b"123")?;
+        std::fs::write(&second, b"456")?;
+        let (registry, provider) = registry(context(temp.path().to_path_buf(), false));
+        let mut plan = ExecutionPlan::new();
+        plan.push(plan_operation(
+            provider.as_ref(),
+            OperationRequest::new(OperationKind::Read)
+                .with_inputs([resource(&first, "file"), resource(&second, "file")])
+                .with_parameter("max_bytes", 5),
+        )?);
+        let error = registry.execute(&plan).unwrap_err();
+        assert!(format!("{error:#}").contains("max_bytes 5"));
+        Ok(())
+    }
+
+    #[test]
     fn filesystem_read_preflight_rejects_directories_and_empty_requests() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let directory = temp.path().join("folder");
