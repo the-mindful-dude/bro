@@ -194,11 +194,12 @@ fn preflight_delete_batch(
     }
 
     for (index, plan) in plans.iter().enumerate() {
-        if plan.kind != DeleteResourceType::Directory { continue; }
         for other in plans.iter().skip(index + 1) {
-            if other.identity.starts_with(&plan.identity) {
+            let overlaps = (plan.kind == DeleteResourceType::Directory && other.identity.starts_with(&plan.identity))
+                || (other.kind == DeleteResourceType::Directory && plan.identity.starts_with(&other.identity));
+            if overlaps {
                 bail!(
-                    "delete batch contains overlapping paths: '{}' contains '{}'",
+                    "delete batch contains overlapping paths: '{}' and '{}'",
                     plan.path.display(),
                     other.path.display()
                 );
@@ -310,6 +311,13 @@ mod tests {
         assert!(source.exists());
         assert_eq!(report.data.as_ref().unwrap()["items"][0]["status"], "planned");
         Ok(())
+    }
+
+    #[test]
+    fn parses_explicit_permanent_delete_flag() {
+        use clap::Parser;
+        let parsed = crate::cli::command::Cli::try_parse_from(["bro", "delete", "--permanent", "file", "old.txt"]);
+        assert!(parsed.is_ok());
     }
 
     #[test]
