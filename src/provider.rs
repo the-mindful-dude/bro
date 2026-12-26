@@ -186,6 +186,41 @@ pub fn plan_operation(
     Ok(PlannedOperation { provider: provider_id.to_owned(), request })
 }
 
+/// Validated provider collection. Registration rejects ambiguous identities,
+/// so plan resolution cannot silently depend on insertion order.
+#[derive(Default, Clone)]
+pub struct ProviderRegistry {
+    providers: HashMap<String, Arc<dyn ResourceProvider>>,
+}
+
+impl ProviderRegistry {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn register(&mut self, provider: Arc<dyn ResourceProvider>) -> anyhow::Result<()> {
+        let id = provider.id().trim();
+        anyhow::ensure!(!id.is_empty(), "provider identifier cannot be empty");
+        anyhow::ensure!(
+            !self.providers.contains_key(id),
+            "provider '{}' is already registered",
+            id
+        );
+        self.providers.insert(id.to_owned(), provider);
+        Ok(())
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Arc<dyn ResourceProvider>> {
+        self.providers.get(id)
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.providers.keys().map(String::as_str)
+    }
+
+    pub fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+        execute_plan(plan, &self.providers)
+    }
+}
+
 /// Execute a plan after validating every step. No provider is called if any
 /// provider is missing or any requested capability is unsupported.
 pub fn execute_plan(
@@ -220,6 +255,23 @@ pub fn execute_plan(
         let provider = providers.get(&step.provider).expect("provider preflight completed");
         let output = provider.execute(step)
             .with_context(|| format!("provider '{}' failed execution plan step {}", step.provider, index + 1))?;
+        let mut identities = BTreeSet::new();
+        for resource in &output {
+            resource.validate().with_context(|| format!(
+                "provider '{}' returned an invalid resource from execution plan step {}",
+                step.provider, index + 1
+            ))?;
+            anyhow::ensure!(
+                resource.provider.as_deref() == Some(step.provider.as_str()),
+                "provider '{}' returned resource '{}' owned by provider {:?} in execution plan step {}",
+                step.provider, resource.id, resource.provider, index + 1
+            );
+            anyhow::ensure!(
+                identities.insert(resource.id.as_str()),
+                "provider '{}' returned duplicate resource identity '{}' in execution plan step {}",
+                step.provider, resource.id, index + 1
+            );
+        }
         results.push(ExecutionStepResult {
             step_index: index,
             provider: step.provider.clone(),
@@ -251,6 +303,61 @@ mod tests {
 
     fn provider(id: &'static str, operations: &[OperationKind], calls: Arc<AtomicUsize>) -> FakeProvider {
         FakeProvider { id, capabilities: ProviderCapabilities::new(operations.iter().copied()), calls }
+    }
+
+    #[test]
+    fn registry_rejects_duplicate_provider_ids() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut registry = ProviderRegistry::new();
+        registry.register(Arc::new(provider("queue", &[OperationKind::Read], calls.clone()))).unwrap();
+        let error = registry.register(Arc::new(provider("queue", &[OperationKind::Write], calls))).unwrap_err();
+        assert!(error.to_string().contains("already registered"));
+        assert_eq!(registry.ids().collect::<Vec<_>>(), vec!["queue"]);
+    }
+
+    #[test]
+    fn execution_rejects_provider_output_owned_by_another_provider() -> anyhow::Result<()> {
+        struct MisbehavingProvider;
+        impl ResourceProvider for MisbehavingProvider {
+            fn id(&self) -> &str { "queue" }
+            fn capabilities(&self) -> ProviderCapabilities {
+                ProviderCapabilities::new([OperationKind::Read])
+            }
+            fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+                Ok(vec![ResourceDescriptor::new("user/1", "row", Some("db://user/1"))?
+                    .with_provider("postgres")])
+            }
+        }
+        let provider: Arc<dyn ResourceProvider> = Arc::new(MisbehavingProvider);
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation { provider: "queue".into(), request: OperationRequest::new(OperationKind::Read) });
+        let registry = HashMap::from([("queue".into(), provider)]);
+        let error = execute_plan(&plan, &registry).unwrap_err();
+        assert!(error.to_string().contains("owned by provider"));
+        Ok(())
+    }
+
+    #[test]
+    fn execution_rejects_duplicate_resource_identities_from_provider() -> anyhow::Result<()> {
+        struct DuplicateProvider;
+        impl ResourceProvider for DuplicateProvider {
+            fn id(&self) -> &str { "queue" }
+            fn capabilities(&self) -> ProviderCapabilities {
+                ProviderCapabilities::new([OperationKind::Read])
+            }
+            fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+                let resource = ResourceDescriptor::new("job/1", "job", Some("queue://1"))?
+                    .with_provider("queue");
+                Ok(vec![resource.clone(), resource])
+            }
+        }
+        let provider: Arc<dyn ResourceProvider> = Arc::new(DuplicateProvider);
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation { provider: "queue".into(), request: OperationRequest::new(OperationKind::Read) });
+        let registry = HashMap::from([("queue".into(), provider)]);
+        let error = execute_plan(&plan, &registry).unwrap_err();
+        assert!(error.to_string().contains("duplicate resource identity"));
+        Ok(())
     }
 
     #[test]
