@@ -956,22 +956,20 @@ impl LanguageService {
         } else if matches!(
             last,
             Some("=" | "==" | "!=" | ">" | ">=" | "<" | "<=" | "contains" | "starts-with" | "ends-with")
-        ) {
-            if predicate_tokens.len() >= 2 {
-                let field = predicate_tokens[predicate_tokens.len() - 2].value.as_str();
-                let values = if field == "type" {
-                    context.resource_kinds.iter().collect::<Vec<_>>()
-                } else if let Some(name) = field.strip_prefix("attribute.") {
-                    context.attribute_values.get(name).into_iter().flatten().collect::<Vec<_>>()
-                } else {
-                    Vec::new()
-                };
-                suggestions.extend(values.into_iter().map(|value| (
-                    value.clone(),
-                    format!("Provider-supplied value for '{field}'."),
-                    CompletionKind::Value,
-                )));
-            }
+        ) && predicate_tokens.len() >= 2 {
+            let field = predicate_tokens[predicate_tokens.len() - 2].value.as_str();
+            let values = if field == "type" {
+                context.resource_kinds.iter().collect::<Vec<_>>()
+            } else if let Some(name) = field.strip_prefix("attribute.") {
+                context.attribute_values.get(name).into_iter().flatten().collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            suggestions.extend(values.into_iter().map(|value| (
+                value.clone(),
+                format!("Provider-supplied value for '{field}'."),
+                CompletionKind::Value,
+            )));
         }
 
         for (label, detail, kind) in suggestions {
