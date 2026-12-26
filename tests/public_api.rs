@@ -77,10 +77,9 @@ fn public_source_parser_handles_incomplete_editor_input() {
 #[test]
 fn public_provider_api_preflights_before_executing_any_step() -> anyhow::Result<()> {
     use bro::provider::{
-        execute_plan, ExecutionPlan, OperationKind, OperationRequest, PlannedOperation,
-        ProviderCapabilities, ResourceProvider,
+        ExecutionPlan, OperationKind, OperationRequest, PlannedOperation,
+        ProviderCapabilities, ProviderRegistry, ResourceProvider,
     };
-    use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -110,9 +109,10 @@ fn public_provider_api_preflights_before_executing_any_step() -> anyhow::Result<
         provider: "memory".to_owned(),
         request: OperationRequest::new(OperationKind::Delete),
     });
-    let providers = HashMap::from([("memory".to_owned(), provider)]);
+    let mut providers = ProviderRegistry::new();
+    providers.register(provider)?;
 
-    assert!(execute_plan(&plan, &providers).is_err());
+    assert!(providers.execute(&plan).is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
@@ -137,4 +137,44 @@ fn language_service_analysis_accepts_partial_source() {
     assert!(document.diagnostics.iter().any(|diagnostic| {
         diagnostic.code == "PARSE_TRAILING_PIPELINE_SEPARATOR"
     }));
+}
+
+#[test]
+fn public_provider_registry_executes_validated_steps_and_rejects_foreign_output() -> anyhow::Result<()> {
+    use bro::provider::{
+        ExecutionPlan, OperationKind, OperationRequest, PlannedOperation,
+        ProviderCapabilities, ProviderRegistry, ResourceProvider,
+    };
+    use std::sync::Arc;
+
+    struct Provider;
+    impl ResourceProvider for Provider {
+        fn id(&self) -> &str { "memory" }
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities::new([OperationKind::Read])
+        }
+        fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+            Ok(vec![ResourceDescriptor::new("item/1", "item", Some("memory://item/1"))?
+                .with_provider("foreign")])
+        }
+    }
+
+    let mut registry = ProviderRegistry::new();
+    registry.register(Arc::new(Provider))?;
+    let mut plan = ExecutionPlan::new();
+    plan.push(PlannedOperation {
+        provider: "memory".to_owned(),
+        request: OperationRequest::new(OperationKind::Read),
+    });
+    let error = registry.execute(&plan).unwrap_err();
+    assert!(error.to_string().contains("owned by provider"));
+    Ok(())
+}
+
+#[test]
+fn resource_validation_rejects_empty_mutated_locations() -> anyhow::Result<()> {
+    let mut resource = ResourceDescriptor::new("item/1", "item", Some("memory://item/1"))?;
+    resource.location = Some("  ".to_owned());
+    assert!(resource.validate().is_err());
+    Ok(())
 }
