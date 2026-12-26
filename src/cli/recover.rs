@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(planned.data.unwrap()["planned"], 1);
         assert!(recovery.exists());
         ctx.dry_run = false;
-        let purged = RecoverManager.execute(&ctx, args(RecoverAction::Purge { path: ".".into(), older_than: None, all: true }))?;
+        let purged = RecoverManager.execute(&ctx, args(RecoverAction::Purge { path: ".".into(), older_than: None, all: true, retention: false }))?;
         assert_eq!(purged.data.unwrap()["removed"], 1);
         assert!(!recovery.exists());
         Ok(())
