@@ -1,4 +1,10 @@
 use super::*;
+use super::super::completion;
+use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
+use crate::cli::execution::{execute_config_command, execute_env_command, execute_pipeline};
+use clap::Parser;
+use std::ffi::OsString;
+use std::path::PathBuf;
 use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, default_config_path};
 use crate::output::{report::CommandReport, response::CommandResponse};
