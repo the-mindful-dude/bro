@@ -10,9 +10,8 @@ use super::recover::RecoverArgs;
 use super::write::WriteArgs;
 use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, default_config_path, parse_typed_value};
-use crate::output::{contract::{ResourceRef, ResourceType}, report::{CommandReport, MessageLevel}, response::CommandResponse};
+use crate::output::{contract::ResourceType, report::CommandReport, response::CommandResponse};
 use crate::utils::{diagnostics::format_error, time::unix_timestamp_ms, ui::Ui};
-use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -94,6 +93,7 @@ impl Commands {
 
 
 use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
+
 use super::execution::execute_pipeline;
 
 pub(crate) fn run_cli() -> ExitCode {
