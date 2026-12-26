@@ -59,13 +59,32 @@ impl MemoryProvider {
             .with_context(|| format!("memory provider parameter '{name}' must be a string"))
     }
 
+    fn validate_inputs(operation: &PlannedOperation) -> anyhow::Result<()> {
+        let mut identities = std::collections::BTreeSet::new();
+        for resource in &operation.request.inputs {
+            resource.validate()?;
+            anyhow::ensure!(
+                resource.provider.as_deref() == Some(MEMORY_PROVIDER_ID),
+                "memory provider cannot operate on resource '{}' owned by provider {:?}",
+                resource.id,
+                resource.provider
+            );
+            anyhow::ensure!(
+                identities.insert(resource.id.as_str()),
+                "memory provider received duplicate input resource '{}'",
+                resource.id
+            );
+        }
+        Ok(())
+    }
+
     fn require_inputs(operation: &PlannedOperation) -> anyhow::Result<()> {
         anyhow::ensure!(
             !operation.request.inputs.is_empty(),
             "memory provider '{}' operation requires at least one input resource",
             operation.request.kind.as_str()
         );
-        Ok(())
+        Self::validate_inputs(operation)
     }
 
     fn create(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
@@ -218,6 +237,7 @@ impl ResourceProvider for MemoryProvider {
             "memory provider received operation assigned to '{}'",
             operation.provider
         );
+        Self::validate_inputs(operation)?;
         match operation.request.kind {
             OperationKind::Discover => {
                 anyhow::ensure!(operation.request.inputs.is_empty(), "memory discover does not accept input resources");
