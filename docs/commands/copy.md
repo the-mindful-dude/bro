@@ -45,3 +45,12 @@ bro validates every source, inferred resource type, resolved destination, and de
 Directory-to-directory copies may merge into an existing directory. File replacement requires `--force`. A batch with two files named `shared.txt` from different source directories is rejected rather than allowing the later item to overwrite the earlier one.
 
 A preflight check prevents known conflicts from causing partial batches; it cannot prevent filesystem changes made concurrently by another process after preflight.
+
+
+## Transactional destination updates
+
+Copies are built in a temporary sibling path on the destination filesystem. A file destination is replaced only after its staged file is complete. Directory copies build a complete staged tree first, including existing destination contents, then swap that tree into place. This preserves the existing merge behavior: unrelated destination files remain, and source files replace conflicts only when `--force` is supplied.
+
+If staging or merging fails, the live destination is left unchanged and bro removes the incomplete staging tree. If the final rename fails, bro attempts to restore the previous destination from its temporary backup. If automatic restoration or backup cleanup also fails, the error names the backup path and explains what to inspect.
+
+Directory staging temporarily needs space for both the existing destination tree and the staged replacement. Keep sufficient free space available for large directory merges. Temporary `.bro-copy-stage-*` or `.bro-copy-backup-*` paths can remain if the process is forcibly terminated; inspect their contents before removing them. The rename-based commit is local-filesystem atomic where the filesystem provides atomic same-filesystem renames, but it is not a crash-durable transaction against power loss or concurrent external filesystem changes.
