@@ -114,8 +114,8 @@ impl KeepPredicate {
         match self {
             Self::Type(kind) => resource.resource_type == *kind,
             Self::Name(operator, expected) => resource.path.file_name()
-                .is_some_and(|name| operator.matches(&name.to_string_lossy(), expected)),
-            Self::Path(operator, expected) => operator.matches(&resource.path.to_string_lossy(), expected),
+                .is_some_and(|name| operator.matches(name.to_string_lossy().as_ref(), expected)),
+            Self::Path(operator, expected) => operator.matches(resource.path.to_string_lossy().as_ref(), expected),
         }
     }
 }
