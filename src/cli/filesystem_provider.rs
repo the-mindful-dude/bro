@@ -250,7 +250,8 @@ impl ResourceProvider for FilesystemProvider {
                     anyhow::ensure!(case_insensitive.is_boolean(),
                         "filesystem search case_insensitive parameter must be a boolean");
                 }
-            }        }
+            }
+        }
         Ok(())
     }
 
