@@ -57,7 +57,9 @@ pub(crate) enum Commands {
     List(ListArgs),
     /// Write UTF-8 content to one or more files.
     Write(WriteArgs),
+    #[command(subcommand)]
     Config(ConfigCommand),
+    #[command(subcommand)]
     Env(EnvCommand),
 }
 
@@ -364,7 +366,7 @@ pub(crate) fn run_cli() -> ExitCode {
                     excludes.extend(cli.excludes.clone());
                     ui = Ui::new(quiet || cli.json, verbose);
                     let context = AppContext {
-                        cwd: cwd.clone(), config_path: config_path.clone(), config: configuration.clone(), env: configuration.env.clone(),
+                        cwd: cwd.clone(), config_path: Some(config_path.clone()), config: configuration.clone(), env: configuration.env.clone(),
                         verbose, quiet, force: cli.force || configuration.bool_setting("force"),
                         recursive: cli.recursive || configuration.bool_setting("recursive"),
                         yes: cli.yes || configuration.bool_setting("yes"), json: cli.json, dry_run: cli.dry_run,
@@ -819,7 +821,7 @@ mod tests {
             std::fs::write(temp.path().join(name), "old")?;
         }
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: true, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -850,7 +852,7 @@ mod tests {
             std::fs::write(temp.path().join(name), name)?;
         }
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: false, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -898,7 +900,7 @@ mod tests {
         std::fs::create_dir(temp.path().join("folder"))?;
         std::fs::write(temp.path().join("note.txt"), "old")?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: true, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -933,7 +935,7 @@ mod tests {
         let temp = tempdir()?;
         std::fs::create_dir(temp.path().join("docs"))?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: true, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -956,7 +958,7 @@ mod tests {
         std::fs::create_dir_all(temp.path().join("packages/nested"))?;
         std::fs::write(temp.path().join("packages/nested/file.txt"), "payload")?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: false, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -975,7 +977,7 @@ mod tests {
         let temp = tempdir()?;
         std::fs::create_dir(temp.path().join("docs"))?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: true, recursive: false, yes: false, json: false, dry_run: true,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -1003,7 +1005,7 @@ mod tests {
         use tempfile::tempdir;
         let temp = tempdir()?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: false, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -1021,7 +1023,7 @@ mod tests {
         std::fs::create_dir(temp.path().join("docs"))?;
         std::fs::write(temp.path().join("docs/notes.txt"), "needle")?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: false, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -1055,7 +1057,7 @@ mod tests {
         std::fs::create_dir(temp.path().join("docs"))?;
         std::fs::write(temp.path().join("docs/README.md"), "preserve")?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: None, config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: false, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
