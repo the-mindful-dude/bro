@@ -100,3 +100,4 @@ See the [CLI reference](docs/CLI.md) for complete syntax and behavior.
 - [Complete CLI reference](docs/CLI.md)
 - [Command-by-command documentation](docs/commands/README.md)
 - [Shell completion guide](docs/commands/completions.md)
+- [Core architecture and library API](docs/architecture.md)
