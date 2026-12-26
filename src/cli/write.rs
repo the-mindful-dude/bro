@@ -42,6 +42,21 @@ impl WriteArgs {
     }
 }
 
+impl WriteArgs {
+    pub(crate) fn into_provider_request(self, context: &AppContext) -> anyhow::Result<bro::provider::OperationRequest> {
+        let inputs = self.paths.into_iter().map(|input| {
+            let path = context.resolve_path(input);
+            Ok(bro::resource::ResourceDescriptor::new(
+                path.to_string_lossy().into_owned(), "file", Some(path.to_string_lossy().into_owned())
+            )?.with_provider("filesystem"))
+        }).collect::<anyhow::Result<Vec<_>>>()?;
+        anyhow::ensure!(!inputs.is_empty(), "provide at least one file path to write");
+        Ok(bro::provider::OperationRequest::new(bro::provider::OperationKind::Write)
+            .with_inputs(inputs)
+            .with_parameter("content", self.content))
+    }
+}
+
 pub(crate) struct WriteManager;
 
 impl WriteManager {
