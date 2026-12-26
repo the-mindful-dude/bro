@@ -1,4 +1,5 @@
 use crate::app::context::AppContext;
+use crate::utils::diagnostics::format_error;
 use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::CommandReport};
 use anyhow::{Context, bail};
 use clap::Args;
@@ -95,7 +96,7 @@ impl WriteManager {
                 }
                 Err(error) => {
                     failed += 1;
-                    let message = format!("{error:#}");
+                    let message = format_error(&error);
                     report.error(format!("Could not write {}: {message}", path.display()));
                     items.push(WriteItem { path: path.display().to_string(), status: WriteStatus::Failed, bytes_written: 0, error: Some(message) });
                 }
