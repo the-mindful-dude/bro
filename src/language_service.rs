@@ -684,7 +684,7 @@ pub fn offset_at_line_column(source: &str, line: usize, column: usize) -> usize 
     let mut current_line = 0usize;
     for (index, byte) in source.bytes().enumerate() {
         if current_line == line { break; }
-        if byte == b'\\n' {
+        if byte == b'\n' {
             current_line += 1;
             line_start = index + 1;
         }
@@ -693,7 +693,7 @@ pub fn offset_at_line_column(source: &str, line: usize, column: usize) -> usize 
         return source.len();
     }
     let line_end = source[line_start..]
-        .find('\\n')
+        .find('\n')
         .map(|relative| line_start + relative)
         .unwrap_or(source.len());
     let mut offset = line_start + column.min(line_end - line_start);
