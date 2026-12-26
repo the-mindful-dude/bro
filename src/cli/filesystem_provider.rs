@@ -196,7 +196,7 @@ impl FilesystemProvider {
                 };
                 let Some(resource_type) = resource_type else { continue; };
                 if expected.is_none_or(|kind| kind == resource_type) {
-                    discovered.push(ResourceRef::new(&path, resource_type));
+                    discovered.push(ResourceRef::new(path.clone(), resource_type));
                 }
                 if recursive && resource_type == ResourceType::Directory {
                     pending.push(path);
@@ -209,7 +209,7 @@ impl FilesystemProvider {
         let mut report = CommandReport::empty();
         report.info(format!("Discovered {} filesystem resource(s)", output.items.len()));
         report.data = Some(json!({
-            "root": root,
+            "root": root.display().to_string(),
             "recursive": recursive,
             "total": output.items.len(),
             "items": output.items.iter().map(|resource| json!({
