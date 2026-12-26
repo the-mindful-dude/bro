@@ -149,9 +149,10 @@ fn commit_staged_using(
                 );
             }
         }
-        return Err(error).map_err(anyhow::Error::from).map_err(|error| {
-            anyhow::anyhow!("could not install staged copy at '{}': {error}", destination.display())
-        });
+        return Err(anyhow::anyhow!(
+            "could not install staged copy at '{}': {error}",
+            destination.display()
+        ));
     }
 
     if let Some(backup_path) = backup {
