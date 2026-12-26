@@ -56,7 +56,7 @@ fn tokenize(line: &str) -> (Vec<String>, String, bool) {
 }
 
 fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
-    const COMMANDS: &[&str] = &["create", "copy", "move", "delete", "find", "list", "write", "config", "env", "completions"];
+    const COMMANDS: &[&str] = &["create", "copy", "move", "delete", "restore", "find", "list", "write", "config", "env", "completions"];
     const FLAGS: &[&str] = &["--force", "-f", "--permanent", "--recursive", "-r", "--verbose", "-v", "--quiet", "-q", "--yes", "-y", "--json", "--dry-run", "--exclude", "-e", "--exclude-defaults", "--cwd", "--config", "--to", "-t", "--auto", "--content", "--help", "-h", "--version", "-V"];
     const FIELDS: &[&str] = &["type", "name", "path", "extension", "size", "modified"];
     const STAGES: &[&str] = &["where", "copy", "move", "delete", "create", "write", "take", "skip", "reverse", "sort"];
@@ -81,8 +81,8 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         if command == "completions" {
             out.extend(["bash".into(), "zsh".into(), "fish".into(), "powershell".into()]);
         }
-        out.extend(match command { "create"|"copy"|"move"|"delete"|"find"|"list" => vec!["file".into(), "dir".into()], "config"|"env" => vec!["set".into(), "get".into(), "list".into(), "unset".into()], _ => Vec::new() });
-        if matches!(command, "create" | "copy" | "move" | "delete" | "find" | "list" | "write") {
+        out.extend(match command { "create"|"copy"|"move"|"delete"|"restore"|"find"|"list" => vec!["file".into(), "dir".into()], "config"|"env" => vec!["set".into(), "get".into(), "list".into(), "unset".into()], _ => Vec::new() });
+        if matches!(command, "create" | "copy" | "move" | "delete" | "restore" | "find" | "list" | "write") {
             out.extend(paths(current));
         }
         return out;
