@@ -120,7 +120,7 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
     let mut provider_preflight = ExecutionPlan::new();
     for stage in &stages {
         if let Some(request) = request_for_stage(stage, &[])? {
-            provider_preflight.push(PlannedOperation { provider: filesystem.id().to_owned(), request });
+            provider_preflight.push(PlannedOperation { provider: "filesystem".into(), request });
         }
     }
     engine.preview(&provider_preflight)?;
