@@ -1,4 +1,6 @@
 use crate::config::ConfigFile;
+use crate::config::ConfigFile;
+use serde_json::{Map, Value};
 use crate::utils::ui::Ui;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +24,8 @@ pub struct AppContext {
 }
 
 impl AppContext {
+    pub fn env_value(&self, name: &str) -> Option<&Value> { self.env.get(name) }
+
     pub fn resolve_path(&self, path: impl AsRef<Path>) -> PathBuf {
         let path = path.as_ref();
         if path.is_absolute() { path.to_path_buf() } else { self.cwd.join(path) }
