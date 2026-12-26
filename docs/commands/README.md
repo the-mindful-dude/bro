@@ -11,6 +11,7 @@ This directory contains dedicated documentation for every top-level command, nes
 | `move` | Move files and directories | [move.md](move.md) |
 | `delete` | Delete files and directories with recovery | [delete.md](delete.md) |
 | `restore` | Restore a quarantined deletion | [restore.md](restore.md) |
+| `recover` | Inspect and purge quarantined deletions | [recover.md](recover.md) |
 | `find` | Search names and file content | [find.md](find.md) |
 | `list` | List directory contents | [list.md](list.md) |
 | `write` | Write UTF-8 content | [write.md](write.md) |
