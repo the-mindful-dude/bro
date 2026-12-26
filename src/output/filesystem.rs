@@ -76,6 +76,21 @@ impl ResourceRef {
     }
 }
 
+impl From<ResourceRef> for ResourceDescriptor {
+    fn from(resource: ResourceRef) -> Self {
+        resource.descriptor()
+    }
+}
+
+/// Adapt filesystem command results to the provider-neutral output contract.
+///
+/// This adapter is deliberately separate from `CommandOutput`: generic
+/// consumers never need to know that filesystem resources exist.
+pub fn output(resources: impl IntoIterator<Item = ResourceRef>) -> CommandOutput {
+    CommandOutput::new(resources.into_iter().map(|resource| resource.descriptor()))
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,18 +104,4 @@ mod tests {
         assert!(!resource.attributes.contains_key("path"));
         assert_eq!(resource.attributes.get("name").and_then(Value::as_str), Some("main.rs"));
     }
-}
-
-impl From<ResourceRef> for ResourceDescriptor {
-    fn from(resource: ResourceRef) -> Self {
-        resource.descriptor()
-    }
-}
-
-/// Adapt filesystem command results to the provider-neutral output contract.
-///
-/// This adapter is deliberately separate from `CommandOutput`: generic
-/// consumers never need to know that filesystem resources exist.
-pub fn output(resources: impl IntoIterator<Item = ResourceRef>) -> CommandOutput {
-    CommandOutput::new(resources.into_iter().map(|resource| resource.descriptor()))
 }
