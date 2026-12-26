@@ -92,12 +92,13 @@ impl CompareOperator {
  pub(crate) fn matches(self,a:u64,b:u64)->bool{match self{Self::Equal=>a==b,Self::Greater=>a>b,Self::GreaterEqual=>a>=b,Self::Less=>a<b,Self::LessEqual=>a<=b}}
 }
 #[derive(Debug)]
-pub(crate) enum WherePredicate { Kind(String), Name(MatchOperator,String), Path(MatchOperator,String), Extension(String), Size(CompareOperator,u64), Modified(CompareOperator,std::time::Duration) }
+pub(crate) enum WherePredicate { Kind(String), Name(MatchOperator,String), Path(MatchOperator,String), Attribute(String,MatchOperator,String), Extension(String), Size(CompareOperator,u64), Modified(CompareOperator,std::time::Duration) }
 impl WherePredicate {
  pub(crate) fn matches(&self,r:&ResourceDescriptor)->bool{match self{
   Self::Kind(kind)=>r.kind.as_str()==kind,
   Self::Name(op,v)=>r.attributes.get("name").and_then(|value|value.as_str()).is_some_and(|actual|op.matches(actual,v)),
   Self::Path(op,v)=>r.location.as_deref().is_some_and(|actual|op.matches(actual,v)),
+  Self::Attribute(key,op,v)=>r.attributes.get(key).and_then(|value|value.as_str()).is_some_and(|actual|op.matches(actual,v)),
   Self::Extension(v)=>r.attributes.get("extension").and_then(|value|value.as_str()).is_some_and(|actual|actual==v.trim_start_matches('.')),
   Self::Size(op,v)=>r.attributes.get("size_bytes").and_then(|value|value.as_u64()).is_some_and(|actual|op.matches(actual,*v)),
   Self::Modified(op,age)=>r.attributes.get("modified_age_seconds").and_then(|value|value.as_u64()).is_some_and(|actual| {
@@ -174,11 +175,17 @@ impl WhereParser<'_>{
   self.index+=3;
   let predicate=match field.as_str(){
    "type" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Kind(normalize_kind(&value)),
-   "name"|"path"=>{let op=if matches!(operator.as_str(),"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(&operator).context("name/path operators: =, contains, starts-with, ends-with")?};if field=="name"{WherePredicate::Name(op,value)}else{WherePredicate::Path(op,value)}},
+   "name"|"path"|"location"=>{let op=if matches!(operator.as_str(),"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(&operator).context("name/location operators: =, contains, starts-with, ends-with")?};if field=="name"{WherePredicate::Name(op,value)}else{WherePredicate::Path(op,value)}},
+   _ if field.starts_with("attribute.")=>{
+    let key=field.trim_start_matches("attribute.");
+    if key.is_empty(){bail!("attribute predicate requires a key, for example attribute.status = active")}
+    let op=if matches!(operator.as_str(),"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(&operator).context("attribute operators: =, contains, starts-with, ends-with")?};
+    WherePredicate::Attribute(key.to_owned(),op,value)
+   },
    "extension" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Extension(value.trim_start_matches('.').into()),
    "size"=>WherePredicate::Size(CompareOperator::parse(&operator).context("size operators: =, >, >=, <, <=")?,parse_size(&value)?),
    "modified"=>WherePredicate::Modified(CompareOperator::parse(&operator).context("modified operators: =, >, >=, <, <=")?,parse_age(&value)?),
-   _=>bail!("unsupported where predicate '{field} {operator}'. Fields: type, name, path, extension, size, modified"),
+   _=>bail!("unsupported where predicate '{field} {operator}'. Fields: type, name, location, attribute.KEY, extension, size, modified"),
   };
   Ok(WhereExpr::Predicate(predicate))
  }
