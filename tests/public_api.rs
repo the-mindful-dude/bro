@@ -116,3 +116,25 @@ fn public_provider_api_preflights_before_executing_any_step() -> anyhow::Result<
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     Ok(())
 }
+
+#[test]
+fn language_service_exposes_completion_replacement_ranges_and_hover() {
+    let service = bro::language::LanguageService;
+    let source = "where type = fi";
+    let completion = service.complete(source, source.len());
+    let file = completion.iter().find(|item| item.label == "file").unwrap();
+    assert_eq!(file.replace_range, bro::language::TextRange::new(13, 15));
+
+    let hover_source = "where location contains queue://jobs";
+    let hover = service.hover(hover_source, 7).unwrap();
+    assert!(hover.contents.contains("opaque provider-owned location"));
+}
+
+#[test]
+fn language_service_analysis_accepts_partial_source() {
+    let service = bro::language::LanguageService;
+    let document = service.analyze("find file src/ and");
+    assert!(document.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == "PARSE_TRAILING_PIPELINE_SEPARATOR"
+    }));
+}
