@@ -19,7 +19,7 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 **Tracking issue:** [#3 — Implement a source-text lexer, syntax tree, and span-aware parser](https://github.com/the-mindful-dude/bro/issues/3)
 
 - [x] Implement a UTF-8 source lexer with byte-based token spans.
-- [ ] Define the initial span-aware pipeline-stage syntax tree; expand it into command-specific AST nodes, predicates, and boolean expressions.
+- [x] Define a span-aware pipeline-stage syntax tree and a structured predicate/boolean AST for `where`; command-specific AST nodes remain open.
 - [x] Parse source buffers directly instead of requiring shell-tokenized `OsString` input (initial pipeline-stage parser).
 - [x] Preserve quoting, escapes, parentheses, pipeline separators, and `where` boolean precedence in the source lexer/parser.
 - [x] Add parser recovery and structured diagnostics for empty/incomplete input and malformed pipeline stages.
