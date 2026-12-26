@@ -6,7 +6,7 @@ use super::list::ListArgs;
 use super::r#move::MoveArgs;
 use super::write::WriteArgs;
 use crate::app::{application::Application, context::AppContext};
-use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::{CommandReport, MessageLevel}, response::CommandResponse};
+use crate::output::{contract::{ResourceRef, ResourceType}, report::{CommandReport, MessageLevel}, response::CommandResponse};
 use crate::utils::{time::unix_timestamp_ms, ui::Ui};
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
@@ -320,6 +320,7 @@ impl PipelineContextClone for AppContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output::contract::CommandOutput;
 
     #[test]
     fn pipeline_consumes_typed_output_instead_of_json_shape() -> anyhow::Result<()> {

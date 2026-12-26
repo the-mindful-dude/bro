@@ -149,12 +149,12 @@ impl CreateManager {
             });
         }
 
-        report.output = Some(CommandOutput::filesystem(items.iter().filter_map(|item| {
-            (!matches!(&item.status, CreateStatus::Failed)).then(|| ResourceRef::new(
+        report.output = Some(CommandOutput::filesystem(items.iter()
+            .filter(|item| !matches!(&item.status, CreateStatus::Failed))
+            .map(|item| ResourceRef::new(
                 PathBuf::from(&item.path),
                 match item.resource_type { ResourceType::File => OutputResourceType::File, ResourceType::Directory => OutputResourceType::Directory },
-            ))
-        })));
+            ))));
         report.data = Some(serde_json::to_value(CreateData {
             total: items.len(),
             succeeded,
