@@ -1,14 +1,17 @@
 # delete
 
-Delete files or directories. Shorthand inspects each existing path; typed forms enforce a resource type.
+Remove files or directories from their original location. By default, bro moves each resource to a hidden sibling recovery path instead of destroying it.
 
 ## Syntax
 
 ```bash
 bro delete PATH...
+bro delete --permanent PATH...
 bro delete file PATH...
-bro delete dir PATH...
+bro delete dir PATH... --recursive
 ```
+
+Use `--permanent` before the optional resource subcommand to bypass recovery and destroy resources. It cannot be undone.
 
 ## Examples
 
@@ -16,20 +19,38 @@ bro delete dir PATH...
 bro delete old-notes.txt
 bro delete file old-a.txt old-b.txt
 bro delete dir cache/ --recursive
+bro delete --permanent file generated.tmp
 bro list . -r where name ends-with .tmp and delete
 ```
 
+## Recovery behavior
+
+A normal delete renames each resource to a unique hidden sibling path named `.bro-trash-*`. This is a same-filesystem rename, so the complete file, directory tree, or symbolic link is retained without copying its contents. The command report and JSON data include the exact `recovery_path`.
+
+Restore a resource with the existing move command, using the reported path:
+
+```bash
+bro move .bro-trash-123-0-old-notes.txt old-notes.txt
+```
+
+Choose a destination that does not already exist. For a recovery directory, the same command restores its entire tree. Do not remove a `.bro-trash-*` path until you are certain it is no longer needed.
+
+## Batch safety
+
+bro validates every input before changing any of them. Missing paths, type mismatches, duplicate paths, overlapping directory/file targets, attempts to delete the current working directory or one of its parents, and non-empty directories without `--recursive` reject the whole batch before the first resource is moved.
+
+After preflight, each resource is moved independently. If an external process changes the filesystem between preflight and the rename, a later item can still fail after earlier items have been moved; their recovery paths are included in the report.
+
 ## Where it applies
 
-- Accepts multiple paths.
-- Shorthand determines the existing resource type.
-- Empty directories can be removed without recursion.
-- `--recursive` permits removal of non-empty directories.
-- Symbolic links are removed as links, not followed.
-- Pipeline `and delete [file|dir]` consumes the preceding typed results.
+- Accepts multiple paths and infers type in shorthand mode.
+- Explicit `file` and `dir` forms enforce resource type.
+- Empty directories can be removed without recursion; non-empty directories require `--recursive`.
+- Symbolic links are moved as links, not followed.
+- Pipeline `and delete [file|dir]` uses recoverable deletion too.
 
 ## Where it does not apply
 
-- A non-empty directory is not removed without `--recursive`.
-- Explicit `file` rejects directories; explicit `dir` rejects files.
-- It does not provide a recovery/trash mechanism.
+- `--permanent` deletion has no recovery path.
+- A non-empty directory is not accepted without `--recursive`.
+- Deletion does not follow symbolic links to their targets.
