@@ -298,6 +298,25 @@ mod tests {
     }
 
     #[test]
+    fn glob_exclusions_skip_matching_files_and_prune_matching_directories() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir_all(temp.path().join("src/cache/nested"))?;
+        fs::write(temp.path().join("src/app.ts"), "app")?;
+        fs::write(temp.path().join("src/app.generated.ts"), "generated")?;
+        fs::write(temp.path().join("src/cache/nested/trace.log"), "trace")?;
+        let report = FindManager.execute(
+            &context(temp.path().to_path_buf(), vec!["src/**/*.generated.ts".into(), "**/cache/**".into(), "*.log".into()], false),
+            FindArgs {
+                action: Some(FindCommands::File { query: None, search_from: None, auto: false }),
+                query: None, search_from: None, auto: false,
+            },
+        )?;
+        assert_eq!(report.data.as_ref().unwrap()["total"], 1);
+        assert!(report.data.as_ref().unwrap()["matches"][0]["path"].as_str().unwrap().ends_with("src/app.ts"));
+        Ok(())
+    }
+
+    #[test]
     fn default_exclusions_are_applied_to_find() -> anyhow::Result<()> {
         let temp = tempdir()?;
         fs::create_dir(temp.path().join("node_modules"))?;
