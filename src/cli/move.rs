@@ -177,4 +177,27 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn move_conflicts_include_safe_recovery_guidance_and_preserve_both_files() -> anyhow::Result<()> {
+        let t = tempdir()?;
+        fs::write(t.path().join("source.txt"), "source")?;
+        fs::write(t.path().join("destination.txt"), "destination")?;
+        let report = MoveManager.execute(
+            &ctx(t.path().to_path_buf()),
+            MoveArgs {
+                action: None,
+                paths: vec!["source.txt".into(), "destination.txt".into()],
+                to: None,
+            },
+        )?;
+        assert_eq!(report.exit_code, 1);
+        let errors = report.stderr().join("\\n");
+        assert!(errors.contains("help:"));
+        assert!(errors.contains("--force"));
+        assert_eq!(fs::read_to_string(t.path().join("source.txt"))?, "source");
+        assert_eq!(fs::read_to_string(t.path().join("destination.txt"))?, "destination");
+        Ok(())
+    }
+
 }
