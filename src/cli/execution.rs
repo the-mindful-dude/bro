@@ -107,16 +107,35 @@ pub(crate) fn execute_env_command(action: EnvCommand, config: &mut ConfigFile, p
     report
 }
 
-pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineStage>) -> anyhow::Result<CommandReport> {
+pub(crate) fn execute_pipeline(
+    context: &AppContext,
+    first: Commands,
+    stages: Vec<PipelineStage>,
+) -> anyhow::Result<CommandReport> {
+    execute_pipeline_with_engine(context, first, stages, None)
+}
+
+pub(crate) fn execute_pipeline_with_engine(
+    context: &AppContext,
+    first: Commands,
+    stages: Vec<PipelineStage>,
+    supplied_engine: Option<Arc<dyn ExecutionEngine>>,
+) -> anyhow::Result<CommandReport> {
     validate_pipeline_plan(&first, &stages)?;
+    let uses_default_engine = supplied_engine.is_none();
 
     // Resolve every provider-backed stage before the first command can mutate
     // resources. The preview uses empty inputs because pipeline outputs are
     // data-dependent; actual ownership and resource validation is repeated
     // against each stage's live inputs immediately before execution.
-    let filesystem = Arc::new(FilesystemProvider::new(context.clone_for_pipeline()));
-    let mut engine = ProviderExecutionEngine::empty();
-    engine.register_provider(filesystem.clone())?;
+    let engine: Arc<dyn ExecutionEngine> = if let Some(engine) = supplied_engine {
+        engine
+    } else {
+        let filesystem = Arc::new(FilesystemProvider::new(context.clone_for_pipeline()));
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(filesystem)?;
+        Arc::new(engine)
+    };
     let mut provider_preflight = ExecutionPlan::new();
     for stage in &stages {
         if let Some(request) = request_for_stage(stage, &[])? {
@@ -127,7 +146,11 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
 
     let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
     let first_name = first.name().to_string();
-    let current = Application::new(context.clone_for_pipeline()).execute(first)?;
+    let current = if uses_default_engine {
+        Application::new(context.clone_for_pipeline()).execute(first)?
+    } else {
+        Application::with_execution_engine(context.clone_for_pipeline(), engine.clone()).execute(first)?
+    };
     let mut resources = resources_from_report(&current, &first_name)?;
     let mut final_output = current.output.clone();
     reports.push((first_name, current));
@@ -141,7 +164,7 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
             continue;
         }
         validate_stage_input(&stage, &resources)?;
-        let report = execute_pipeline_stage(&engine, &stage, &resources)?;
+        let report = execute_pipeline_stage(engine.as_ref(), uses_default_engine, &stage, &resources)?;
         let stage_name = stage.name().to_string();
         resources = resources_from_report(&report, &stage_name)?;
         final_output = report.output.clone();
@@ -189,6 +212,7 @@ fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceDescriptor])
 
 fn execute_pipeline_stage(
     engine: &dyn ExecutionEngine,
+    use_cli_report_metadata: bool,
     stage: &PipelineStage,
     resources: &[ResourceDescriptor],
 ) -> anyhow::Result<CommandReport> {
@@ -237,9 +261,16 @@ fn execute_pipeline_stage(
             let results = engine.execute(&plan)?;
             anyhow::ensure!(results.len() == 1,
                 "filesystem provider returned an unexpected number of execution results");
-            // The provider returns its structured command metadata alongside
-            // typed resources; no out-of-band mutable report channel is needed.
-            FilesystemProvider::report_from_execution(&results[0])
+            // The default adapter preserves the CLI report contract. A host
+            // engine owns its metadata and is never forced through that schema.
+            if use_cli_report_metadata {
+                FilesystemProvider::report_from_execution(&results[0])
+            } else {
+                let mut report = CommandReport::empty();
+                report.output = Some(crate::output::contract::CommandOutput::new(results[0].output.clone()));
+                report.data = results[0].metadata.clone();
+                Ok(report)
+            }
         },
     }
 }
