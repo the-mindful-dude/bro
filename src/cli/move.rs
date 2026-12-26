@@ -29,6 +29,36 @@ struct Item { source: String, resource_type: Option<Kind>, destination: Option<S
 #[derive(Debug, Serialize)]
 struct Data { resource_type: String, total: usize, succeeded: usize, failed: usize, items: Vec<Item> }
 
+impl MoveArgs {
+    pub(crate) fn into_provider_request(self, context: &AppContext) -> anyhow::Result<bro::provider::OperationRequest> {
+        let (sources, destination) = match self.action {
+            Some(MoveCommands::File { sources, to }) => (sources, to),
+            Some(MoveCommands::Dir { source, to }) => (vec![source], to),
+            None => match self.to {
+                Some(destination) if !self.paths.is_empty() => (self.paths, destination),
+                Some(_) => anyhow::bail!("provide at least one source path before --to"),
+                None if self.paths.len() == 2 => {
+                    let mut paths = self.paths.into_iter();
+                    (vec![paths.next().expect("length checked")], paths.next().expect("length checked"))
+                }
+                None => anyhow::bail!("use 'bro move <SOURCE> <DESTINATION>' for one source, or provide --to/-t when moving multiple sources"),
+            },
+        };
+        let inputs = sources.into_iter().map(|source| {
+            let path = context.resolve_path(source);
+            let metadata = fs::symlink_metadata(&path)
+                .with_context(|| format!("could not inspect source '{}'", path.display()))?;
+            let kind = if metadata.file_type().is_dir() { "directory" } else { "file" };
+            Ok(bro::resource::ResourceDescriptor::new(
+                path.to_string_lossy().into_owned(), kind, Some(path.to_string_lossy().into_owned())
+            )?.with_provider("filesystem"))
+        }).collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(bro::provider::OperationRequest::new(bro::provider::OperationKind::Move)
+            .with_inputs(inputs)
+            .with_parameter("destination", context.resolve_path(destination).to_string_lossy().into_owned()))
+    }
+}
+
 pub(crate) struct MoveManager;
 impl MoveManager {
     pub(crate) fn execute(&self, ctx: &AppContext, args: MoveArgs) -> anyhow::Result<CommandReport> {
