@@ -7,12 +7,7 @@ use super::r#move::MoveArgs;
 use super::restore::RestoreArgs;
 use super::recover::RecoverArgs;
 use super::write::WriteArgs;
-use crate::app::context::AppContext;
-use crate::config::ConfigFile;
-use crate::output::report::CommandReport;
-use crate::utils::ui::Ui;
 use clap::{Parser, Subcommand};
-use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -94,6 +89,11 @@ pub(crate) use runner::run_cli;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::context::AppContext;
+    use crate::config::ConfigFile;
+    use crate::output::report::CommandReport;
+    use crate::utils::ui::Ui;
+    use std::ffi::OsString;
     use crate::output::contract::{CommandOutput, ResourceDescriptor};
     use crate::output::filesystem::{ResourceRef, ResourceType};
     use serde_json::{Value, json};
@@ -659,6 +659,7 @@ mod tests {
 mod cli_parse_tests {
     use super::*;
     use crate::language::{hoist_global_options, split_pipeline};
+    use std::ffi::OsString;
     #[test] fn parses_shorthand_create() { assert!(Cli::try_parse_from(["bro", "create", "main.ts", "packages/"]).is_ok()); }
     #[test] fn parses_shorthand_copy() { assert!(Cli::try_parse_from(["bro", "copy", "src/", "resource/"]).is_ok()); }
     #[test] fn parses_multiple_copy_sources() { assert!(Cli::try_parse_from(["bro", "copy", "src/", "packages/", "-t", "project/"]).is_ok()); }
