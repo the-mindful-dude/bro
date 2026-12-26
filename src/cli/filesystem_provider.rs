@@ -96,6 +96,11 @@ impl ResourceProvider for FilesystemProvider {
                 let destination = Self::string_parameter(operation, "destination")?;
                 anyhow::ensure!(!destination.trim().is_empty(),
                     "filesystem {} destination cannot be empty", operation.request.kind.as_str());
+                if let Some(kind) = operation.request.parameters.get("kind") {
+                    let kind = kind.as_str().context("filesystem operation kind must be a string")?;
+                    anyhow::ensure!(ResourceType::parse(kind).is_some(),
+                        "unsupported filesystem {} kind '{kind}'", operation.request.kind.as_str());
+                }
             }
             OperationKind::Delete => {
                 if let Some(kind) = operation.request.parameters.get("kind") {
@@ -325,11 +330,21 @@ impl FilesystemProvider {
         let report = match operation.request.kind {
             OperationKind::Copy => {
                 let destination = PathBuf::from(Self::string_parameter(operation, "destination")?);
-                CopyManager.execute_pipeline(&self.context, paths, destination)?
+                let expected = operation.request.parameters.get("kind")
+                    .and_then(Value::as_str)
+                    .map(|kind| ResourceType::parse(kind)
+                        .with_context(|| format!("unsupported filesystem copy kind '{kind}'")))
+                    .transpose()?;
+                CopyManager.execute_provider(&self.context, paths, destination, expected)?
             }
             OperationKind::Move => {
                 let destination = PathBuf::from(Self::string_parameter(operation, "destination")?);
-                MoveManager.execute_pipeline(&self.context, paths, destination)?
+                let expected = operation.request.parameters.get("kind")
+                    .and_then(Value::as_str)
+                    .map(|kind| ResourceType::parse(kind)
+                        .with_context(|| format!("unsupported filesystem move kind '{kind}'")))
+                    .transpose()?;
+                MoveManager.execute_provider(&self.context, paths, destination, expected)?
             }
             OperationKind::Delete => {
                 let expected = operation.request.parameters.get("kind")
