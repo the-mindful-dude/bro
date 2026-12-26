@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn reverse_stage_changes_resource_order_and_take_zero_selects_nothing() -> anyhow::Result<()> {
-        let resources = vec![
+        let resources = [
             ResourceRef::new("/workspace/a", ResourceType::File),
             ResourceRef::new("/workspace/b", ResourceType::File),
             ResourceRef::new("/workspace/c", ResourceType::File),
