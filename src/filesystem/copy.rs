@@ -1,4 +1,4 @@
-use fs_extra::{dir, file};
+use fs_extra::file;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -103,15 +103,85 @@ fn copy_directory_contents(
     overwrite: bool,
     on_progress: &mut impl FnMut(u64, u64),
 ) -> anyhow::Result<u64> {
-    let mut options = dir::CopyOptions::new();
-    options.overwrite = overwrite;
-    options.copy_inside = true;
-    options.content_only = true;
+    let metadata = fs::symlink_metadata(source)?;
+    let mut total_copied = 0u64;
 
-    Ok(dir::copy_with_progress(source, destination, &options, |progress| {
+    if metadata.file_type().is_symlink() {
+        if fs::symlink_metadata(destination).is_ok() {
+            if !overwrite {
+                anyhow::bail!("destination already exists: {}", destination.display());
+            }
+            remove_any(destination)?;
+        }
+        let target = fs::read_link(source)?;
+        create_symlink(&target, source, destination)?;
+        return Ok(0);
+    }
+
+    if metadata.is_dir() {
+        match fs::symlink_metadata(destination) {
+            Ok(existing) if existing.is_dir() => {}
+            Ok(_) if overwrite => {
+                remove_any(destination)?;
+                fs::create_dir_all(destination)?;
+            }
+            Ok(_) => anyhow::bail!("destination type conflicts with source directory: {}", destination.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir_all(destination)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            let source_child = entry.path();
+            let destination_child = destination.join(entry.file_name());
+            total_copied += copy_directory_contents(
+                &source_child,
+                &destination_child,
+                overwrite,
+                on_progress,
+            )?;
+        }
+        fs::set_permissions(destination, metadata.permissions())?;
+        return Ok(total_copied);
+    }
+
+    match fs::symlink_metadata(destination) {
+        Ok(existing) if existing.is_file() && !existing.file_type().is_symlink() => {
+            if !overwrite {
+                anyhow::bail!("destination already exists: {}", destination.display());
+            }
+            fs::remove_file(destination)?;
+        }
+        Ok(_) if overwrite => remove_any(destination)?,
+        Ok(_) => anyhow::bail!("destination type conflicts with source file: {}", destination.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    let mut options = file::CopyOptions::new();
+    options.overwrite = false;
+    total_copied += file::copy_with_progress(source, destination, &options, |progress| {
         on_progress(progress.copied_bytes, progress.total_bytes);
-        dir::TransitProcessResult::ContinueOrAbort
-    })?)
+    })?;
+    Ok(total_copied)
+}
+
+#[cfg(unix)]
+fn create_symlink(target: &Path, _source: &Path, destination: &Path) -> anyhow::Result<()> {
+    std::os::unix::fs::symlink(target, destination)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn create_symlink(target: &Path, source: &Path, destination: &Path) -> anyhow::Result<()> {
+    if fs::metadata(source).is_ok_and(|metadata| metadata.is_dir()) {
+        std::os::windows::fs::symlink_dir(target, destination)?;
+    } else {
+        std::os::windows::fs::symlink_file(target, destination)?;
+    }
+    Ok(())
 }
 
 fn commit_staged(staged: &Path, destination: &Path) -> anyhow::Result<()> {
