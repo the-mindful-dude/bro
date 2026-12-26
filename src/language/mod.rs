@@ -95,26 +95,31 @@ impl CompareOperator {
 #[derive(Debug)]
 pub(crate) enum WherePredicate { Kind(String), Name(MatchOperator,String), Path(MatchOperator,String), Attribute(String,MatchOperator,String), Extension(String), Size(CompareOperator,u64), Modified(CompareOperator,std::time::Duration) }
 
+impl WherePredicate {
+ fn to_core(&self) -> CoreWherePredicate {
+  let (field, operator, value) = match self {
+   Self::Kind(kind) => ("type".to_owned(), "=".to_owned(), kind.clone()),
+   Self::Name(op, value) => ("name".to_owned(), op.label().to_owned(), value.clone()),
+   Self::Path(op, value) => ("location".to_owned(), op.label().to_owned(), value.clone()),
+   Self::Attribute(key, op, value) => (format!("attribute.{key}"), op.label().to_owned(), value.clone()),
+   Self::Extension(value) => ("extension".to_owned(), "=".to_owned(), value.clone()),
+   Self::Size(op, value) => ("size".to_owned(), op.label().to_owned(), value.to_string()),
+   Self::Modified(op, value) => ("modified".to_owned(), op.label().to_owned(), format!("{}s", value.as_secs())),
+  };
+  CoreWherePredicate { field, operator, value, range: CoreTextRange::default() }
+ }
+
+ pub(crate) fn matches(&self, resource: &ResourceDescriptor) -> bool {
+  CoreWhereExpression::Predicate(self.to_core()).matches(resource)
+ }
+}
 
 #[derive(Debug)]
 pub(crate) enum WhereExpr { Predicate(WherePredicate), And(Box<WhereExpr>,Box<WhereExpr>), Or(Box<WhereExpr>,Box<WhereExpr>) }
 impl WhereExpr {
  fn to_core(&self) -> CoreWhereExpression {
   match self {
-   Self::Predicate(predicate) => {
-    let (field, operator, value) = match predicate {
-     WherePredicate::Kind(kind) => ("type".to_owned(), "=".to_owned(), kind.clone()),
-     WherePredicate::Name(op, value) => ("name".to_owned(), op.label().to_owned(), value.clone()),
-     WherePredicate::Path(op, value) => ("location".to_owned(), op.label().to_owned(), value.clone()),
-     WherePredicate::Attribute(key, op, value) => (format!("attribute.{key}"), op.label().to_owned(), value.clone()),
-     WherePredicate::Extension(value) => ("extension".to_owned(), "=".to_owned(), value.clone()),
-     WherePredicate::Size(op, value) => ("size".to_owned(), op.label().to_owned(), value.to_string()),
-     WherePredicate::Modified(op, value) => ("modified".to_owned(), op.label().to_owned(), format!("{}s", value.as_secs())),
-    };
-    CoreWhereExpression::Predicate(CoreWherePredicate {
-     field, operator, value, range: CoreTextRange::default(),
-    })
-   }
+   Self::Predicate(predicate) => CoreWhereExpression::Predicate(predicate.to_core()),
    Self::And(left, right) => CoreWhereExpression::And {
     left: Box::new(left.to_core()), right: Box::new(right.to_core()), range: CoreTextRange::default(),
    },
