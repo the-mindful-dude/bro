@@ -11,7 +11,8 @@ use super::r#move::MoveManager;
 use super::write::WriteManager;
 use crate::app::{application::Application, context::AppContext};
 use crate::language::{PipelineStage, SortDirection, SortField};
-use crate::output::{contract::{ResourceRef, ResourceType}, report::{CommandReport, MessageLevel}};
+use crate::output::{contract::{ResourceDescriptor, ResourceType}, report::{CommandReport, MessageLevel}};
+use std::path::PathBuf;
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
@@ -82,7 +83,7 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
     Ok(combined)
 }
 
-fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceRef]) -> anyhow::Result<()> {
+fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceDescriptor]) -> anyhow::Result<()> {
     let expected = match stage {
         PipelineStage::Create(_, _) => Some("directory"),
         PipelineStage::Write(_) => Some("file"),
@@ -90,8 +91,8 @@ fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceRef]) -> any
         _ => None,
     };
     if let Some(expected) = expected {
-        if let Some(resource) = resources.iter().find(|resource| resource.resource_type.label() != expected) {
-            bail!("{} stage requires {} input, but previous output contains {}: {}", stage.name(), expected, resource.resource_type.label(), resource.path.display());
+        if let Some(resource) = resources.iter().find(|resource| resource.kind.as_str() != expected) {
+            bail!("{} stage requires {} input, but previous output contains {} ({})", stage.name(), expected, resource.kind.as_str(), resource.location.as_deref().unwrap_or(&resource.id));
         }
     }
     Ok(())
@@ -100,11 +101,11 @@ fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceRef]) -> any
 fn execute_pipeline_stage(
     context: &AppContext,
     stage: &PipelineStage,
-    resources: &[ResourceRef],
+    resources: &[ResourceDescriptor],
 ) -> anyhow::Result<CommandReport> {
     match stage {
         PipelineStage::Where(expression) => {
-            let selected = resources.iter().filter(|resource| expression.matches(&resource.descriptor())).cloned().collect::<Vec<_>>();
+            let selected = resources.iter().filter(|resource| expression.matches(resource)).cloned().collect::<Vec<_>>();
             Ok(selection_report("where", "filtered resources using predicates".to_string(), selected))
         }
         PipelineStage::Take(count) => Ok(selection_report(
@@ -122,9 +123,10 @@ fn execute_pipeline_stage(
             let mut selected = resources.to_vec();
             selected.sort_by(|left, right| {
                 let ordering = match field {
-                    SortField::Name => left.path.file_name().unwrap_or_default().to_string_lossy()
-                        .cmp(&right.path.file_name().unwrap_or_default().to_string_lossy()),
-                    SortField::Path => left.path.to_string_lossy().cmp(&right.path.to_string_lossy()),
+                    SortField::Name => left.attributes.get("name").and_then(Value::as_str).unwrap_or(&left.id)
+                        .cmp(right.attributes.get("name").and_then(Value::as_str).unwrap_or(&right.id)),
+                    SortField::Path => left.location.as_deref().unwrap_or(&left.id)
+                        .cmp(right.location.as_deref().unwrap_or(&right.id)),
                 };
                 match direction {
                     SortDirection::Ascending => ordering,
@@ -138,35 +140,29 @@ fn execute_pipeline_stage(
             ))
         }
         PipelineStage::CopyTo(destination) => CopyManager.execute_pipeline(
-            context,
-            resources.iter().map(|resource| resource.path.clone()).collect(),
-            destination.clone(),
+            context, filesystem_paths(resources)?, destination.clone(),
         ),
         PipelineStage::MoveTo(destination) => MoveManager.execute_pipeline(
-            context,
-            resources.iter().map(|resource| resource.path.clone()).collect(),
-            destination.clone(),
+            context, filesystem_paths(resources)?, destination.clone(),
         ),
         PipelineStage::Delete(kind) => DeleteManager.execute_pipeline(
             context,
-            resources.iter().map(|resource| resource.path.clone()).collect(),
+            filesystem_paths(resources)?,
             kind.as_deref().map(|value| ResourceType::parse(value).context("filesystem delete stages support only file and directory resources")).transpose()?,
         ),
         PipelineStage::Create(kind, name) => CreateManager.execute_pipeline(
             context,
-            resources.iter().map(|resource| resource.path.join(name)).collect(),
+            filesystem_paths(resources)?.into_iter().map(|path| path.join(name)).collect(),
             ResourceType::parse(kind).context("filesystem create stages support only file and directory resources")?,
         ),
         PipelineStage::Write(content) => WriteManager.execute_pipeline(
-            context,
-            resources.iter().map(|resource| resource.path.clone()).collect(),
-            content.clone(),
+            context, filesystem_paths(resources)?, content.clone(),
         ),
     }
 }
 
 
-fn selection_report(operation: &str, description: String, resources: Vec<ResourceRef>) -> CommandReport {
+fn selection_report(operation: &str, description: String, resources: Vec<ResourceDescriptor>) -> CommandReport {
     let mut report = CommandReport::empty();
     report.info(format!("{}: {} resource(s)", description, resources.len()));
     report.data = Some(json!({
@@ -175,20 +171,37 @@ fn selection_report(operation: &str, description: String, resources: Vec<Resourc
         "filter": if operation == "where" { Some(description.clone()) } else { None },
         "selection": description,
         "items": resources.iter().map(|resource| json!({
-            "path": resource.path,
-            "resource_type": resource.resource_type.label(),
+            "id": resource.id,
+            "kind": resource.kind.as_str(),
+            "location": resource.location,
+            "attributes": resource.attributes,
         })).collect::<Vec<_>>(),
     }));
-    report.output = Some(crate::output::contract::CommandOutput::filesystem(resources));
+    report.output = Some(crate::output::contract::CommandOutput::new(resources));
     report
 }
 
-pub(crate) fn resources_from_report(report: &CommandReport, command: &str) -> anyhow::Result<Vec<ResourceRef>> {
+fn filesystem_paths(resources: &[ResourceDescriptor]) -> anyhow::Result<Vec<PathBuf>> {
+    resources.iter().map(|resource| {
+        let path = resource.attributes.get("filesystem_path").and_then(Value::as_str)
+            .with_context(|| format!("pipeline stage requires a filesystem resource, but '{}' ({}) has no filesystem path", resource.id, resource.kind.as_str()))?;
+        let path = PathBuf::from(path);
+        anyhow::ensure!(path.is_absolute(), "filesystem resource '{}' has a non-absolute path: {}", resource.id, path.display());
+        Ok(path)
+    }).collect()
+}
+
+pub(crate) fn resources_from_report(report: &CommandReport, command: &str) -> anyhow::Result<Vec<ResourceDescriptor>> {
     let output = report.output.as_ref().with_context(|| {
-        format!("command '{command}' did not provide the required typed filesystem output contract")
+        format!("command '{command}' did not provide the required typed output contract")
     })?;
     output.validate().with_context(|| format!("invalid output from command '{command}'"))?;
-    Ok(output.resources.clone())
+    if !output.items.is_empty() || output.resources.is_empty() {
+        return Ok(output.items.clone());
+    }
+    // Version 1 output and early version 2 producers may only publish the
+    // filesystem compatibility projection. Normalize it once at the boundary.
+    Ok(output.resources.iter().map(|resource| resource.descriptor()).collect())
 }
 
 trait PipelineContextClone {
