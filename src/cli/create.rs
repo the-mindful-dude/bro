@@ -173,7 +173,7 @@ impl CreateManager {
             });
         }
 
-        report.output = Some(CommandOutput::filesystem(items.iter()
+        report.output = Some(crate::output::filesystem::output(items.iter()
             .filter(|item| !matches!(&item.status, CreateStatus::Failed))
             .map(|item| ResourceRef::new(
                 PathBuf::from(&item.path),
