@@ -1,7 +1,7 @@
 //! Pipeline command execution.
 //!
 //! This module consumes the syntax tree produced by `crate::language` and
-//! coordinates provider-backed pipeline execution and pure language transformations. Parsing and tokenization do not live here.
+//! coordinates engine-backed pipeline execution and pure language transformations. Parsing and tokenization do not live here.
 
 use super::command::{Commands, ConfigCommand, EnvCommand};
 use super::filesystem_provider::{FilesystemProvider, request_for_stage};
