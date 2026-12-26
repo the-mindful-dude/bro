@@ -138,7 +138,10 @@ impl PipelineStage {
             Self::Delete(_) => Some(Vec::new()),
             Self::Create(kind, _) => Some(vec![*kind]),
             Self::Write(_) => Some(vec![ResourceType::File]),
-            Self::Keep(kind) => Some(input.unwrap_or_default().into_iter().filter(|actual| actual == kind).collect()),
+            Self::Keep(kind) => Some(match input {
+                Some(types) => types.into_iter().filter(|actual| actual == kind).collect(),
+                None => vec![*kind],
+            }),
         }
     }
 }
@@ -423,6 +426,7 @@ mod tests {
         assert!(matches!(stage, PipelineStage::Keep(ResourceType::File)));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::File, ResourceType::Directory])), Some(vec![ResourceType::File]));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
+        assert_eq!(stage.known_output_types(None), Some(vec![ResourceType::File]));
     }
 
     #[test]
