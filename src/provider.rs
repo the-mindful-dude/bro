@@ -145,7 +145,7 @@ impl ExecutionPlan {
     }
 }
 
-/// Side-effect-free, provider-resolved representation of an execution plan.
+/// Side-effect-free, engine-resolved representation of an execution plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionPlanPreview {
     pub version: u32,
