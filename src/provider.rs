@@ -324,7 +324,7 @@ mod tests {
                 OperationRequest::new(kind).with_inputs([resource.clone()]),
             )?);
         }
-        let registry = HashMap::from([("queue".to_owned(), queue as Arc<dyn ResourceProvider>)]);
+        let registry = HashMap::from([("queue".to_owned(), queue)]);
         let results = execute_plan(&plan, &registry)?;
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].step_index, 0);
