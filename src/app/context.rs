@@ -37,6 +37,9 @@ impl AppContext {
     /// any directory boundary, preserving the previous suffix matching behavior.
     pub fn is_excluded(&self, root: &Path, path: &Path) -> bool {
         let name = path.file_name().map(|value| value.to_string_lossy());
+        if name.as_deref().is_some_and(|value| value.starts_with(".bro-trash-")) {
+            return true;
+        }
         let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
         if self.excludes.iter().any(|raw| {
             let pattern = raw.replace('\\', "/");
@@ -186,6 +189,15 @@ mod exclusion_tests {
         assert!(ctx.is_excluded(root, &root.join("nested/cache")));
         assert!(!ctx.is_excluded(root, &root.join("src/app.ts")));
         assert!(!ctx.is_excluded(root, &root.join("tests/app.generated.ts")));
+    }
+
+    #[test]
+    fn bro_recovery_entries_are_always_excluded_from_discovery() {
+        let root = Path::new("/workspace/project");
+        let ctx = context(&[], false);
+        assert!(ctx.is_excluded(root, &root.join(".bro-trash-123-456-0")));
+        assert!(ctx.is_excluded(root, &root.join("nested/.bro-trash-123-456-0")));
+        assert!(!ctx.is_excluded(root, &root.join("ordinary-file.txt")));
     }
 
     #[test]
