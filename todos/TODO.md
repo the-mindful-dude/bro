@@ -54,10 +54,12 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Validate provider capabilities and resource compatibility before any mutation.
 - [ ] Produce structured dry-run plans without performing mutations.
 - [ ] Move filesystem path conversion and filesystem-only semantics into the filesystem adapter.
+- [x] Add a duplicate-safe public provider registry for embedding consumers.
+- [x] Validate provider execution results for descriptor integrity, provider ownership, and duplicate identities.
 - [ ] Adapt existing filesystem managers without weakening copy/move/delete safety, rollback, or recovery behavior.
 - [ ] Preserve resource identity, provider, kind, opaque location, and attributes through pipeline transformations.
 - [ ] Define mixed-provider selection and operation semantics explicitly.
-- [x] Add fake-provider tests for capability checks, preflight, and typed execution results. (The full in-memory provider adapter and selection/mutation integration remain open.)
+- [x] Add fake-provider tests for capability checks, preflight, typed execution results, registry collisions, and provider-output integrity. (A concrete in-memory provider and selection/mutation integration remain open.)
 
 ## Phase 5 — CLI integration, compatibility, documentation, and end-to-end verification
 
