@@ -495,7 +495,7 @@ fn validate_where_semantics(expression: &WhereExpression, diagnostics: &mut Vec<
             let known = matches!(
                 field,
                 "type" | "name" | "location" | "path" | "extension" | "size" | "modified"
-            ) || (field.starts_with("attribute.") && field.len() > "attribute.".len());
+            ) || field.starts_with("attribute.");
             if !known {
                 diagnostics.push(Diagnostic::error(
                     "SEM_UNKNOWN_WHERE_FIELD",
@@ -1101,6 +1101,14 @@ mod semantic_analysis_tests {
             "find job . where attribute.status = running and size >= 2MiB and modified > 7d",
         );
         assert!(document.diagnostics.is_empty(), "{:?}", document.diagnostics);
+    }
+
+    #[test]
+    fn analyze_reports_empty_provider_attribute_key() {
+        let document = LanguageService.analyze("find job . where attribute. = active");
+        assert!(document.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "SEM_EMPTY_ATTRIBUTE_KEY"
+        }));
     }
 
     #[test]
