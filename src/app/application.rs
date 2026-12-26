@@ -18,7 +18,11 @@ impl Application {
             Commands::Recover(args) => RecoverManager.execute(&self.context, args),
             Commands::Move(args) => self.execute_provider(args.into_provider_request(&self.context)?),
             Commands::Find(args) => FindManager.execute(&self.context, args),
-            Commands::List(args) => ListManager.execute(&self.context, args),
+            Commands::List(args) => {
+                let request = args.into_provider_request(&self.context)?;
+                let report = self.execute_provider(request)?;
+                ListManager::from_provider_report(&self.context, args, report)
+            },
             Commands::Write(args) => self.execute_provider(args.into_provider_request(&self.context)?),
             Commands::Config(_) | Commands::Env(_) => Ok(CommandReport::failure("config and env commands are handled by the CLI configuration layer")),
             Commands::Completions => Ok(CommandReport::failure("completions are handled by the CLI completion layer")),
