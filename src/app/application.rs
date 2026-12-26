@@ -37,7 +37,7 @@ impl Application {
         providers.preview(&plan)?;
         let results = providers.execute(&plan)?;
         anyhow::ensure!(results.len() == 1, "filesystem provider returned an unexpected number of execution results");
-        filesystem.take_report()
+        FilesystemProvider::report_from_execution(&results[0])
     }
 }
 
