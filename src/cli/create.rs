@@ -1,4 +1,5 @@
 use crate::app::context::AppContext;
+use crate::utils::diagnostics::format_error;
 use crate::filesystem::create::{create_new_dir, create_new_file};
 use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType as OutputResourceType}, report::CommandReport};
 
@@ -158,7 +159,7 @@ impl CreateManager {
                 }
                 Err(error) => {
                     failed += 1;
-                    let message = format!("{error:#}");
+                    let message = format_error(&error);
                     report.error(format!("Could not create {}: {message}", path.display()));
                     (CreateStatus::Failed, Some(message))
                 }
