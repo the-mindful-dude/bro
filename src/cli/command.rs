@@ -6,6 +6,7 @@ use super::find::FindArgs;
 use super::list::ListArgs;
 use super::r#move::{MoveArgs, MoveManager};
 use super::restore::RestoreArgs;
+use super::recover::RecoverArgs;
 use super::write::{WriteArgs, WriteManager};
 use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, default_config_path, parse_typed_value};
@@ -55,6 +56,8 @@ pub(crate) enum Commands {
     Move(MoveArgs),
     /// Restore a resource from a bro delete recovery path.
     Restore(RestoreArgs),
+    /// List or permanently purge quarantined resources.
+    Recover(RecoverArgs),
     /// Find files, directories, or matching file content.
     Find(FindArgs),
     /// List files or directories as a tree.
@@ -73,7 +76,7 @@ impl Commands {
     fn name(&self) -> &'static str {
         match self {
             Self::Create(_) => "create", Self::Delete(_) => "delete", Self::Copy(_) => "copy",
-            Self::Move(_) => "move", Self::Restore(_) => "restore", Self::Find(_) => "find", Self::List(_) => "list", Self::Write(_) => "write", Self::Config(_) => "config", Self::Env(_) => "env", Self::Completions => "completions",
+            Self::Move(_) => "move", Self::Restore(_) => "restore", Self::Recover(_) => "recover", Self::Find(_) => "find", Self::List(_) => "list", Self::Write(_) => "write", Self::Config(_) => "config", Self::Env(_) => "env", Self::Completions => "completions",
         }
     }
 
@@ -84,7 +87,7 @@ impl Commands {
             Self::Find(args) => args.known_output_types(),
             Self::List(args) => args.known_output_types(),
             Self::Write(args) => args.known_output_types(),
-            Self::Copy(_) | Self::Move(_) | Self::Restore(_) | Self::Config(_) | Self::Env(_) | Self::Completions => None,
+            Self::Copy(_) | Self::Move(_) | Self::Restore(_) | Self::Recover(_) | Self::Config(_) | Self::Env(_) | Self::Completions => None,
         }
     }
 }
