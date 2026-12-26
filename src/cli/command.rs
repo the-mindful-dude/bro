@@ -813,14 +813,30 @@ mod tests {
 
     #[test]
     fn modified_predicate_uses_relative_age_windows_and_extension_excludes_directories() -> anyhow::Result<()> {
-        use std::time::Duration;
+        use std::time::{Duration,SystemTime};
+        use tempfile::tempdir;
         assert!(matches!(PipelineStage::parse(&["where","modified",">","7d"].map(OsString::from))?,PipelineStage::Where(_)));
         assert_eq!(parse_age("2w")?,Duration::from_secs(1_209_600));
         assert_eq!(parse_age("24h")?,Duration::from_secs(86_400));
         assert!(parse_age("-1d").is_err());
         assert!(parse_age("2months").is_err());
+        let temp=tempdir()?;
+        let recent=temp.path().join("recent.rs");
+        let old=temp.path().join("old.rs");
+        std::fs::write(&recent,"recent")?;
+        std::fs::write(&old,"old")?;
+        let old_time=SystemTime::now()-Duration::from_secs(10*86_400);
+        std::fs::File::open(&old)?.set_times(std::fs::FileTimes::new().set_modified(old_time))?;
+        let recent_ref=ResourceRef::new(&recent,ResourceType::File);
+        let old_ref=ResourceRef::new(&old,ResourceType::File);
+        let newer=WhereExpr::parse(&["where","modified",">","7d"].map(OsString::from))?;
+        assert!(newer.matches(&recent_ref));
+        assert!(!newer.matches(&old_ref));
+        let older=WhereExpr::parse(&["where","modified","<","7d"].map(OsString::from))?;
+        assert!(!older.matches(&recent_ref));
+        assert!(older.matches(&old_ref));
         let extension=WhereExpr::parse(&["where","extension","=","rs"].map(OsString::from))?;
-        let directory=ResourceRef::new("/workspace/folder.rs",ResourceType::Directory);
+        let directory=ResourceRef::new(temp.path().join("folder.rs"),ResourceType::Directory);
         assert!(!extension.matches(&directory));
         Ok(())
     }
