@@ -28,3 +28,17 @@ bro config set retries 3
 
 - It does not validate arbitrary application-specific setting names.
 - It does not export values into the shell.
+
+
+## Recovery retention
+
+Configure a recovery retention period in days. This setting is used only when explicitly invoking `bro recover purge --retention --yes`.
+
+```bash
+bro config set recovery.retention_days 30
+bro config get recovery.retention_days
+bro recover purge --retention --yes --dry-run
+bro recover purge --retention --yes
+```
+
+The value must be a positive integer. Setting or changing it does not automatically remove recovery entries.
