@@ -298,7 +298,8 @@ fn hoist_global_options(mut segments: Vec<Vec<OsString>>) -> (Vec<Vec<OsString>>
             let is_flag = matches!(text.as_ref(), "--force" | "-f" | "--recursive" | "-r" | "--verbose" | "-v" | "--quiet" | "-q" | "--yes" | "-y" | "--json" | "--dry-run" | "--exclude-defaults");
             if takes_value {
                 globals.push(token);
-                if let Some(value) = iter.next() { globals.push(value); }            } else if is_flag || text.starts_with("--cwd=") || text.starts_with("--config=") || text.starts_with("--exclude=") {
+                if let Some(value) = iter.next() { globals.push(value); }
+            } else if is_flag || text.starts_with("--cwd=") || text.starts_with("--config=") || text.starts_with("--exclude=") {
                 globals.push(token);
             } else {
                 kept.push(token);
@@ -312,7 +313,8 @@ fn hoist_global_options(mut segments: Vec<Vec<OsString>>) -> (Vec<Vec<OsString>>
 fn validate_pipeline_plan(first: &Commands, stages: &[PipelineStage]) -> anyhow::Result<()> {
     let mut known_output = first.known_output_types();
     for stage in stages {
-        if let (Some(resources), Some(expected)) = (&known_output, stage.required_input()) {            if let Some(actual) = resources.iter().find(|actual| **actual != expected) {
+        if let (Some(resources), Some(expected)) = (&known_output, stage.required_input()) {
+            if let Some(actual) = resources.iter().find(|actual| **actual != expected) {
                 bail!(
                     "pipeline cannot run: '{}' requires {} input, but the preceding command is statically known to produce {} resources",
                     stage.name(),
@@ -646,7 +648,8 @@ mod tests {
         let args = ["copy", "to", "new-packages/"].map(OsString::from);
         assert!(matches!(PipelineStage::parse(&args).unwrap(), PipelineStage::CopyTo(_)));
     }
-    #[test] fn rejects_create_path_traversal() {        let args = ["create", "file", "../outside"].map(OsString::from);
+    #[test] fn rejects_create_path_traversal() {
+        let args = ["create", "file", "../outside"].map(OsString::from);
         assert!(PipelineStage::parse(&args).is_err());
     }
 
