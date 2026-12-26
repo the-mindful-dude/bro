@@ -1,0 +1,114 @@
+use std::io;
+
+/// Add a concrete recovery action to common filesystem and command errors.
+pub fn format_error(error: &anyhow::Error) -> String {
+    let message = format!("{error:#}");
+    let kind = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<io::Error>().map(io::Error::kind));
+    format_message_with_kind(&message, kind)
+}
+
+/// Enrich errors already converted into command report messages.
+pub fn format_message(message: &str) -> String {
+    format_message_with_kind(message, None)
+}
+
+fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> String {
+    let lower = message.to_ascii_lowercase();
+    let help = match kind {
+        Some(io::ErrorKind::NotFound) => Some(
+            "Check that the source and parent directory exist. Relative paths are resolved from bro's current working directory; use --cwd to change it. Run 'bro list <PARENT>' to inspect the directory, or create the missing resource with 'bro create file <PATH>' / 'bro create dir <PATH>'."
+        ),
+        Some(io::ErrorKind::PermissionDenied) => Some(
+            "Check read/write/execute permissions on the source and every parent directory. Choose a destination you can write to; avoid elevated privileges unless the operation is trusted and requires them."
+        ),
+        Some(io::ErrorKind::AlreadyExists) => Some(
+            "Choose a different destination, or use --force when replacing an existing resource of a compatible type is intended."
+        ),
+        Some(io::ErrorKind::NotADirectory) => Some(
+            "A path component is a file where a directory is required. Inspect the parent with 'bro list <PARENT>' and correct the destination path."
+        ),
+        Some(io::ErrorKind::IsADirectory) => Some(
+            "The path refers to a directory, but this operation expects a file. Use the matching 'dir' command or choose a file path."
+        ),
+        _ if lower.contains("cross-device") || lower.contains("cross filesystem") || lower.contains("cross-filesystem") || lower.contains("exdev") => Some(
+            "The source and destination are on different filesystems. Use 'bro copy <SOURCE> <DESTINATION>' first, verify the copy, then remove the original with 'bro delete <SOURCE>'. This keeps the original intact if copying fails."
+        ),
+        _ if lower.contains("destination already exists") => Some(
+            "Choose another destination, or add --force to replace the existing compatible resource. Use 'bro --dry-run ...' first if you want to review the planned changes."
+        ),
+        _ if lower.contains("multiple sources") && (lower.contains("directory") || lower.contains("--to")) => Some(
+            "Provide a directory destination with --to/-t, for example: 'bro copy a.txt b.txt --to backup/' or 'bro move a.txt b.txt -t archive/'."
+        ),
+        _ if lower.contains("at least one source") || lower.contains("provide at least one source") => Some(
+            "Add a source path. For example: 'bro copy src/ backup/' or 'bro move a.txt archive/a.txt'."
+        ),
+        _ if lower.contains("symbolic link") || lower.contains("symlink") => Some(
+            "bro does not follow symbolic links as ordinary destinations. Use the real target path explicitly, or choose a new non-symlink destination."
+        ),
+        _ if lower.contains("into itself") || lower.contains("descendant") => Some(
+            "Choose a destination outside the source directory. For example, copy 'src/' to 'backup/src/' rather than to 'src/backup/'."
+        ),
+        _ if lower.contains("where clause") || lower.contains("where predicate") || lower.contains("unsupported where") => Some(
+            "Check the predicate grammar. Examples: 'where type = file', 'where name contains README', and 'where size >= 10KB'. Quote '(' and ')' as separate shell arguments when grouping expressions."
+        ),
+        _ if lower.contains("pipeline stage") || lower.contains("invalid pipeline") => Some(
+            "Pipeline stages follow the initial command with 'and'. See 'bro' command help or 'docs/commands/pipeline.md' for supported stages and their argument order."
+        ),
+        _ if lower.contains("expected a file source") || lower.contains("expected a directory source") => Some(
+            "The explicit 'file' or 'dir' form restricts the source type. Use shorthand ('bro copy SOURCE DESTINATION') to infer the type, or select a source of the required type."
+        ),
+        _ if lower.contains("source and destination resolve to the same") => Some(
+            "Choose a different destination path. --force cannot make a self-copy or self-move safe."
+        ),
+        _ => None,
+    };
+
+    match help {
+        Some(help) if !message.contains("\nhelp:") => format!("{message}\nhelp: {help}"),
+        _ => message.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::anyhow;
+
+    #[test]
+    fn missing_path_errors_explain_how_to_check_or_create_the_path() {
+        let error = anyhow::Error::from(io::Error::new(io::ErrorKind::NotFound, "No such file or directory"));
+        let rendered = format_error(&error);
+        assert!(rendered.contains("help:"));
+        assert!(rendered.contains("bro list <PARENT>"));
+        assert!(rendered.contains("--cwd"));
+    }
+
+    #[test]
+    fn permission_errors_recommend_a_writable_destination() {
+        let error = anyhow::Error::from(io::Error::new(io::ErrorKind::PermissionDenied, "permission denied"));
+        assert!(format_error(&error).contains("destination you can write to"));
+    }
+
+    #[test]
+    fn conflict_and_cross_filesystem_errors_offer_safe_recovery() {
+        assert!(format_message("destination already exists").contains("--force"));
+        let cross_device = format_message("cross-filesystem moves are not supported");
+        assert!(cross_device.contains("bro copy"));
+        assert!(cross_device.contains("verify the copy"));
+        assert!(cross_device.contains("bro delete"));
+    }
+
+    #[test]
+    fn grammar_errors_include_a_relevant_example() {
+        assert!(format_message("unsupported where predicate").contains("where type = file"));
+        assert!(format_message("invalid pipeline stage").contains("docs/commands/pipeline.md"));
+    }
+
+    #[test]
+    fn already_actionable_messages_are_not_decorated_twice() {
+        let message = "failure\nhelp: already fixed";
+        assert_eq!(format_message(message), message);
+    }
+}
