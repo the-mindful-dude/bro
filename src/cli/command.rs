@@ -382,11 +382,8 @@ fn execute_pipeline_stage(
     resources: &[ResourceRef],
 ) -> anyhow::Result<CommandReport> {
     match stage {
-        PipelineStage::Keep(kind) => {
-            let kept = resources.iter().filter(|resource| match &stage {
-                PipelineStage::Keep(predicate) => predicate.matches(resource),
-                _ => false,
-            }).cloned().collect::<Vec<_>>();
+        PipelineStage::Keep(predicate) => {
+            let kept = resources.iter().filter(|resource| predicate.matches(resource)).cloned().collect::<Vec<_>>();
             let mut report = CommandReport::empty();
             let description = match stage {
                 PipelineStage::Keep(KeepPredicate::Type(kind)) => format!("{} resources", kind.label()),
@@ -397,7 +394,7 @@ fn execute_pipeline_stage(
             report.info(format!("Kept {} {description}", kept.len()));
             report.data = Some(json!({
                 "total": kept.len(),
-                "resource_type": kind.label(),
+                "filter": description,
                 "items": kept.iter().map(|resource| json!({
                     "path": resource.path,
                     "resource_type": resource.resource_type.label(),
@@ -541,7 +538,7 @@ mod tests {
         };
         let first = Cli::try_parse_from(["bro", "list", "."])?.command;
         let stages = vec![
-            PipelineStage::parse(&["keep", "file"].map(OsString::from))?,
+            PipelineStage::parse(&["keep", "name", "ends-with", ".txt"].map(OsString::from))?,
             PipelineStage::parse(&["write", "file", "updated"].map(OsString::from))?,
         ];
         let report = execute_pipeline(&context, first, stages)?;
