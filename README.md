@@ -102,6 +102,7 @@ See the [CLI reference](docs/CLI.md) for complete syntax and behavior.
 - [Shell completion guide](docs/commands/completions.md)
 - [Core architecture and library API](docs/architecture.md)
 - [Replaceable execution engines](docs/execution-engines.md)
+- [Stable language and replaceable implementations](docs/language-portability.md)
 
 
 ## Language composition
