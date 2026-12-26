@@ -1,7 +1,7 @@
 # bro
 
 <p align="center">
-  Filesystem commands that read like plain English.
+  Plain-language commands for files and other resources.
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
 
 ## A different idea for the command line
 
-bro is a filesystem management CLI written in Rust. It brings common file and directory operations into one consistent command interface.
+bro is a resource-management CLI written in Rust. Its built-in commands currently focus on files and directories, while its command language and typed output model are designed to support other resource providers.
 
 Its central principle is simple: **commands should be easy to understand, remember, and predict.** bro favors familiar words and explicit command shapes over compressed flags and abbreviations.
 
@@ -59,7 +59,7 @@ bro [global-options] <action> [resource] [arguments] [options]
 - `and` chains filesystem actions through typed results, with preflight type checks and dry-run propagation.
 - `config` manages persistent global defaults, while `env` stores typed bro-managed named values.
 
-Create, copy, move, delete, find, list, and write use a shared command interface. Filesystem commands publish a versioned typed resource output for reliable pipeline composition. Create, copy, move, delete, find, and list support shorthand forms where the resource type can be inferred, plus explicit `file` and `dir` forms where a type restriction is useful. Multiple copy or move sources use `--to` or `-t` to make the destination unambiguous.
+Create, copy, move, delete, find, list, and write use a shared command interface. Commands publish a versioned, provider-neutral resource output for reliable pipeline composition. Create, copy, move, delete, find, and list support shorthand forms where the resource type can be inferred, plus explicit `file` and `dir` forms where a type restriction is useful. Multiple copy or move sources use `--to` or `-t` to make the destination unambiguous.
 
 ## Designed for people and scripts
 
