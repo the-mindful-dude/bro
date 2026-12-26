@@ -76,15 +76,6 @@ impl DeleteArgs {
 
 pub(crate) struct DeleteManager;
 impl DeleteManager {
-    pub(crate) fn execute(&self, context: &AppContext, args: DeleteArgs) -> anyhow::Result<CommandReport> {
-        let (paths, expected) = match args.action {
-            Some(DeleteCommands::File { paths }) => (paths, Some(DeleteResourceType::File)),
-            Some(DeleteCommands::Dir { paths }) => (paths, Some(DeleteResourceType::Directory)),
-            None => (args.paths, None),
-        };
-        self.delete_many(context, paths, expected, args.permanent)
-    }
-
     pub(crate) fn execute_provider(
         &self,
         context: &AppContext,
@@ -97,19 +88,6 @@ impl DeleteManager {
             OutputResourceType::Directory => DeleteResourceType::Directory,
         });
         self.delete_many(context, paths, expected, permanent)
-    }
-
-    pub(crate) fn execute_pipeline(
-        &self,
-        context: &AppContext,
-        paths: Vec<PathBuf>,
-        expected: Option<OutputResourceType>,
-    ) -> anyhow::Result<CommandReport> {
-        let expected = expected.map(|kind| match kind {
-            OutputResourceType::File => DeleteResourceType::File,
-            OutputResourceType::Directory => DeleteResourceType::Directory,
-        });
-        self.delete_many(context, paths, expected, false)
     }
 
     fn delete_many(
