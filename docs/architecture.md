@@ -34,11 +34,11 @@ Editor and embedded clients should pass source text directly to `bro::language`;
 
 - `lex(source)` returns tokens with half-open UTF-8 byte ranges and lexical diagnostics.
 - `parse(source)` returns pipeline stages with source ranges and recoverable parse diagnostics.
-- `LanguageService::analyze(source)` returns the parsed document and diagnostics.
+- `LanguageService::analyze(source)` returns the parsed document plus semantic diagnostics for unknown commands, invalid `where` fields/operators, and malformed size/age values. `parse(source)` remains the syntax-only entry point.
 - `LanguageService::complete(source, byte_offset)` returns contextual completion candidates and replacement ranges.
 - `LanguageService::hover(source, byte_offset)` returns documentation for a recognized token.
 
-All offsets and ranges use UTF-8 byte positions. Consumers must not interpret them as UTF-16 code units. Convert offsets at the UI bridge boundary when an editor uses a different indexing convention.
+All offsets and ranges use UTF-8 byte positions. `line_column` and `offset_at_line_column` provide clamped, UTF-8-boundary-safe conversion. Consumers must not interpret these positions as UTF-16 code units; convert offsets at the UI bridge boundary when an editor uses a different indexing convention.
 
 The parser currently preserves command-stage tokens and builds a structured predicate/boolean AST for `where`; AND binds more tightly than OR, and parenthesized groups are retained. `WhereExpression::matches` evaluates against the public provider-neutral `ResourceDescriptor`, including provider-defined `attribute.KEY` values. Filesystem-only metadata predicates return no match when the provider omits that metadata. The existing CLI shell-token parser remains as a compatibility front end, but its predicate matching now delegates to the same core evaluator. The next language work is to enrich command-specific AST nodes, validate command grammar, and make diagnostics/completions semantic rather than keyword-only.
 
@@ -72,3 +72,8 @@ storage and does not replace the filesystem adapter. Provider-specific
 parameters are documented by the implementation: create accepts a serialized
 `resource`, copy/move accept `new_id` and optional `new_location`, and write
 accepts optional `attributes` and `location`.
+
+
+## Semantic diagnostics and editor positions
+
+`LanguageService::analyze` layers semantic checks over the recoverable source parser. It reports unknown command names, unknown `where` fields, field/operator category mismatches, and invalid size or age literals using stable diagnostic codes, primary byte ranges, and actionable help. It intentionally leaves incomplete expressions to parser diagnostics rather than reporting cascading semantic errors. `parse` remains available when a caller needs syntax-only parsing. Source position conversion helpers clamp out-of-range coordinates and never return offsets inside UTF-8 code points.
