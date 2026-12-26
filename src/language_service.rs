@@ -379,11 +379,18 @@ impl LanguageService {
             .filter(|token| token.range.end <= cursor && !active.is_some_and(|current| std::ptr::eq(current, *token)))
             .collect::<Vec<_>>();
         let last = previous.last().map(|token| token.value.as_str());
-        let stage_start = previous.iter().rposition(|token| {
-            is_word(token, "where") || (is_word(token, "and") && previous.iter().any(|next| {
-                next.range.start > token.range.end && PIPELINE_COMMANDS.contains(&next.value.as_str())
-            }))
-        }).unwrap_or(0);
+        let mut stage_start = 0;
+        for (index, token) in previous.iter().enumerate() {
+            if is_word(token, "where") {
+                stage_start = index;
+            } else if is_word(token, "and")
+                && previous.get(index + 1).is_some_and(|next| {
+                    PIPELINE_COMMANDS.contains(&next.value.as_str())
+                })
+            {
+                stage_start = index + 1;
+            }
+        }
         let stage_tokens = &previous[stage_start..];
         let stage_command = stage_tokens.first().map(|token| token.value.as_str()).unwrap_or_default();
 
