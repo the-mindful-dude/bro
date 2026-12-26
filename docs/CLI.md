@@ -32,9 +32,9 @@ bro list dir . -r -e node_modules -e docs
 bro find file hello . --exclude-defaults
 bro find dir packages/ ~/Desktop/projects/ and copy to new-packages/
 bro find dir docs/ . and create file README.md and write file "Hello" --force
-bro list . and keep file and copy to file-backups/
-bro find file . ./src/ and keep name ends-with .rs and copy to rust-backups/
-bro list . -r and keep path contains /docs/ and keep name contains README
+bro list . where type = file and copy to file-backups/
+bro find file . ./src/ where name ends-with .rs and copy to rust-backups/
+bro list . -r where path contains /docs/ and name contains README
 ```
 
 
@@ -49,9 +49,13 @@ bro find dir docs/ . and create file README.md and write file "Hello" --force
 
 Pipeline stages currently support:
 
-- `keep file` and `keep dir`: filter mixed results to one resource type.
-- `keep name OPERATOR VALUE`: filter by the final path component. Operators are `contains`, `equals`, `starts-with`, and `ends-with`.
-- `keep path OPERATOR VALUE`: filter by the resolved absolute path, using the same operators. Matching is case-sensitive; quote values containing spaces.
+- `where type = file|dir`: restrict the result to files or directories.
+- `where name OPERATOR VALUE`: match the final path component. Operators are `=`, `contains`, `starts-with`, and `ends-with`.
+- `where path OPERATOR VALUE`: match the resolved absolute path, using the same operators.
+- `where extension = EXT`: match a file extension, with or without the leading dot.
+- `where size COMPARISON SIZE`: compare file sizes. Comparisons are `=`, `>`, `>=`, `<`, and `<=`. Units are B, KB, MB, GB, KiB, MiB, and GiB.
+- Combine conditions with `and` and `or`. As in SQL, `and` has higher precedence than `or`; matching is case-sensitive.
+
 - `take COUNT`: keep only the first COUNT resources in the current result order. Zero selects no resources.
 - `skip COUNT`: discard the first COUNT resources and pass the remainder onward. Counts must be non-negative integers.
 - `reverse`: reverse the current resource order. This affects later stages such as multi-source copy and move.
@@ -61,7 +65,7 @@ Pipeline stages currently support:
 - `create file NAME` or `create dir NAME`: create a child with that name inside each input directory. NAME must be a single path component.
 - `write file CONTENT`: write UTF-8 content to each input file. Existing files require `--force`.
 
-Selection stages preserve resource types and operate on the ordered typed result sequence. `take`, `skip`, and `reverse` do not inspect or mutate the filesystem; they only change which resources, and in what order, are passed to the next stage.
+Selection stages preserve resource types and operate on the ordered typed result sequence. `where` evaluates predicates against resource type, name, path, extension, and file size. Boolean `and` binds more tightly than `or`. `take`, `skip`, and `reverse` do not mutate the filesystem; they only change which resources, and in what order, are passed to the next stage.
 
 A pipeline runs left to right. All stage syntax is validated before execution. Where the initial command and preceding stages expose statically known resource types, bro validates the complete type chain before the first command runs. Any remaining dynamic type compatibility is checked before the affected stage performs work. If a stage reports any failure, later stages are not run. Earlier successful items are not rolled back, so a failed multi-item stage can leave its successful changes in place. If a stage receives no resources, later stages are skipped without making changes. In `--dry-run` mode, planned resources are passed through the same typed contract, allowing later stages to be validated and previewed without creating intermediate files or directories. Global options may appear anywhere in the pipeline and apply to the entire pipeline. `and` is reserved as a stage separator; use an explicit path such as `./and` for a path with that name.
 
@@ -99,7 +103,32 @@ A command that cannot provide this contract cannot be used as a pipeline source.
 - `--json`: emit the shared JSON response envelope for all implemented commands.
 - `--dry-run`: report planned operations without changing the filesystem.
 - `--cwd <DIR>`: resolve relative paths from this directory.
-- `--config <FILE>`: select a configuration file path.
+- `--config <FILE>`: select a configuration file path instead of the global configuration file.
+## Global configuration and named values
+
+bro stores user-wide settings in `$XDG_CONFIG_HOME/bro/config.json`, or `~/.config/bro/config.json` when `XDG_CONFIG_HOME` is not set. On Windows it uses `%APPDATA%/bro/config.json`. Set `BRO_CONFIG` or pass `--config <FILE>` to select another file.
+
+```bash
+bro config set recursive true
+bro config set force false
+bro config set excludes '["node_modules", "target"]'
+bro config get recursive
+bro config list
+bro config unset force
+
+bro env set API_ENDPOINT "https://example.test"
+bro env set RETRY_LIMIT 5
+bro env set FEATURE_ENABLED true
+bro env set LABEL '"123"'
+bro env get RETRY_LIMIT
+bro env list
+bro env unset API_ENDPOINT
+```
+
+Values are parsed as JSON when valid, otherwise stored as strings. This supports booleans, numbers, null, arrays, objects, and strings. To store a numeric-looking string, pass a JSON-quoted value such as `'"123"'`. Dotted keys are supported by `config set`.
+
+The global settings `verbose`, `quiet`, `force`, `recursive`, `yes`, `exclude_defaults`, and `excludes` provide defaults for the corresponding command options. Explicit command-line flags take precedence. `bro env set` stores persistent bro-managed named values in the same file; they are exposed through `AppContext.env_value(name)` and are not exported into the parent shell process.
+
 - `-h, --help`: display help.
 - `-V, --version`: display the application version.
 
