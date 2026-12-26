@@ -189,5 +189,48 @@ mod tests {
     #[test] fn nested_commands_and_where_values_complete() { assert!(complete("bro create ",11).contains(&"file".into())); assert!(complete("bro list . where ",18).contains(&"type".into())); assert!(complete("bro list . where type = ",25).contains(&"file".into())); }
     #[test] fn pipeline_completion_understands_copy_to() { assert!(complete("bro list . where type = file and ",35).contains(&"copy".into())); assert!(complete("bro list . where type = file and copy ",41).contains(&"to".into())); }
     #[test] fn tokenizes_quotes_and_escaped_spaces() { let (words,current,_) = tokenize("bro write file 'hello world'"); assert_eq!(words,["bro","write","file"]); assert_eq!(current,"hello world"); }
-    #[test] fn scripts_exist_for_supported_shells() { for shell in ["bash","zsh","fish","powershell"] { assert!(script(shell).is_some()); } assert!(script("unknown").is_none()); }
+    #[test] fn scripts_exist_for_supported_shells() {
+        for shell in ["bash","zsh","fish","powershell"] { assert!(script(shell).is_some()); }
+        assert!(script("unknown").is_none());
+        assert!(script("bash").unwrap().contains("COMP_POINT"));
+        assert!(script("zsh").unwrap().contains("$CURSOR"));
+        assert!(script("fish").unwrap().contains("commandline"));
+        assert!(script("powershell").unwrap().contains("Register-ArgumentCompleter"));
+    }
+
+    #[test] fn offers_every_pipeline_action_and_global_option() {
+        let actions = complete("bro list . and ", 15);
+        for action in ["where","copy","move","delete","create","write","take","skip","reverse","sort"] {
+            assert!(actions.contains(&action.to_owned()), "missing pipeline action: {action}");
+        }
+        let flags = complete("bro list . --", 14);
+        for flag in ["--force","--recursive","--verbose","--quiet","--json","--dry-run","--exclude","--cwd","--config"] {
+            assert!(flags.contains(&flag.to_owned()), "missing global flag: {flag}");
+        }
+    }
+
+    #[test] fn offers_command_specific_flags_and_pipeline_keywords() {
+        assert!(complete("bro copy --", 11).contains(&"--to".to_owned()));
+        assert!(complete("bro find --", 11).contains(&"--auto".to_owned()));
+        assert!(complete("bro write --", 12).contains(&"--content".to_owned()));
+        assert!(complete("bro list . where type = file and copy ", 38).contains(&"to".to_owned()));
+    }
+
+    #[test] fn fuzzy_matching_ranks_exact_prefix_before_typo_matches() {
+        let values = rank(vec!["copy".into(),"config".into(),"move".into()], "co");
+        assert_eq!(values.first().map(String::as_str), Some("config"));
+        assert!(rank(vec!["copy".into(),"move".into()], "copu").contains(&"copy".to_owned()));
+    }
+
+    #[test] fn filesystem_completion_marks_directories_and_filters_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("alpha.txt"), "x").unwrap();
+        fs::write(temp.path().join("beta.txt"), "x").unwrap();
+        fs::create_dir(temp.path().join("assets")).unwrap();
+        let current = format!("{}/a", temp.path().display());
+        let values = paths(&current);
+        assert_eq!(values.len(), 2);
+        assert!(values.iter().any(|value| value.ends_with("alpha.txt")));
+        assert!(values.iter().any(|value| value.ends_with("assets/")));
+    }
 }
