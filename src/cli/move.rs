@@ -63,18 +63,6 @@ impl MoveArgs {
 
 pub(crate) struct MoveManager;
 impl MoveManager {
-    pub(crate) fn execute(&self, ctx: &AppContext, args: MoveArgs) -> anyhow::Result<CommandReport> {
-        match args.action {
-            Some(MoveCommands::File { sources, to }) => self.move_many(ctx, sources, to, Some(Kind::File)),
-            Some(MoveCommands::Dir { source, to }) => self.move_many(ctx, vec![source], to, Some(Kind::Directory)),
-            None => match args.to {
-                Some(to) => self.move_many(ctx, args.paths, to, None),
-                None if args.paths.len() == 2 => { let mut p = args.paths.into_iter(); let source = p.next().context("missing source path")?; let target = p.next().context("missing destination path")?; self.move_many(ctx, vec![source], target, None) }
-                None => bail!("use 'bro move <SOURCE> <DESTINATION>' for one source, or provide --to/-t when moving multiple sources"),
-            }
-        }
-    }
-
     pub(crate) fn execute_provider(
         &self,
         ctx: &AppContext,
@@ -87,10 +75,6 @@ impl MoveManager {
             ResourceType::Directory => Kind::Directory,
         });
         self.move_many(ctx, sources, destination, expected)
-    }
-
-    pub(crate) fn execute_pipeline(&self, ctx: &AppContext, sources: Vec<PathBuf>, destination: PathBuf) -> anyhow::Result<CommandReport> {
-        self.move_many(ctx, sources, destination, None)
     }
 
     fn move_many(&self, ctx: &AppContext, sources: Vec<PathBuf>, destination: PathBuf, expected: Option<Kind>) -> anyhow::Result<CommandReport> {
