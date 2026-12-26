@@ -62,6 +62,21 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("could not install staged copy") => Some(
             "The staged copy was not installed. The original destination should remain in place; inspect the staging path if the error names one, resolve the filesystem issue, and retry the copy."
         ),
+        _ if lower.contains("delete batch contains overlapping paths") => Some(
+            "A directory and one of its descendants are both selected. Keep only the parent directory when using --recursive, or select individual children without also selecting their ancestor."
+        ),
+        _ if lower.contains("same resource more than once") => Some(
+            "Remove duplicate paths from the command. Each resource can appear only once in a delete batch."
+        ),
+        _ if lower.contains("current working directory or one of its parents") || lower.contains("filesystem root") => Some(
+            "bro protects the current working directory, its parent directories, and filesystem roots. Change to a narrower directory with --cwd and select a child resource instead."
+        ),
+        _ if lower.contains("directory is not empty") => Some(
+            "Add --recursive only when you intend to move the entire directory tree. Normal deletion keeps the tree recoverable at a .bro-trash-* path; use --permanent only when irreversible removal is intended."
+        ),
+        _ if lower.contains("could not move") && lower.contains("recovery path") => Some(
+            "The resource was not moved to recovery storage. Check that its parent directory is writable and that no other process is renaming or removing the path, then retry."
+        ),
         _ if lower.contains("could not restore the previous destination") => Some(
             "The move and automatic rollback both failed. Do not delete the hidden .bro-backup-* path named in the error; inspect it and the destination, then restore the backup manually when safe."
         ),
@@ -175,6 +190,14 @@ mod tests {
         let cleanup = format_message("copy succeeded but backup could not be removed");
         assert!(cleanup.contains("new copy is already in place"));
         assert!(cleanup.contains(".bro-copy-backup-*"));
+    }
+
+    #[test]
+    fn delete_preflight_errors_explain_safe_recovery_actions() {
+        assert!(format_message("delete batch contains overlapping paths").contains("Keep only the parent directory"));
+        assert!(format_message("the delete batch contains the same resource more than once").contains("Remove duplicate paths"));
+        assert!(format_message("refusing to delete the current working directory or one of its parents").contains("Change to a narrower directory"));
+        assert!(format_message("directory is not empty").contains("--recursive"));
     }
 
     #[test]
