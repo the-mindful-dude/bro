@@ -62,6 +62,9 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("could not install staged copy") => Some(
             "The staged copy was not installed. The original destination should remain in place; inspect the staging path if the error names one, resolve the filesystem issue, and retry the copy."
         ),
+        _ if lower.contains("recovery paths cannot be deleted normally") => Some(
+            "Use 'bro restore RECOVERY_PATH DESTINATION' to recover the resource. If you intentionally want to destroy the recovery copy, pass --permanent explicitly."
+        ),
         _ if lower.contains("restore source is not a bro recovery path") => Some(
             "Use the exact recovery_path reported by a normal 'bro delete' operation. Permanently deleted resources cannot be restored."
         ),
