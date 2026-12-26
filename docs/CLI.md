@@ -255,3 +255,8 @@ Guidance is best-effort and depends on the error category bro can identify. It i
 Normal `bro delete` operations move resources to a hidden sibling path named `.bro-trash-*` instead of immediately destroying their contents. The exact recovery path is included in command data and JSON output. Recovery entries are hidden from normal `find` and `list` discovery and cannot be deleted again without the explicit `--permanent` flag. Restore the resource with `bro restore RECOVERY_PATH ORIGINAL_PATH`, provided the original destination does not already exist. Use `bro delete --permanent ...` only when irreversible removal is intended. Permanent deletion bypasses the recovery rename.
 
 Before a delete batch starts, bro checks every path, explicit resource type, duplicate and overlapping targets, the current working directory boundary, and the recursive requirement. A known invalid item rejects the entire batch before any resource is moved. Each successful item is then quarantined independently, so an external filesystem change during execution can still cause a later item to fail; successful recovery paths remain available in the report.
+
+
+## Recovery lifecycle
+
+Use `bro recover list [DIR]` to inspect quarantined resources recursively. Use `bro recover purge [DIR] --older-than 30d --yes` to permanently remove entries older than a selected age, or `bro recover purge --all --yes` to purge all entries under the selected directory. Purge is explicit, requires confirmation, and supports `--dry-run`. See [recover](commands/recover.md).
