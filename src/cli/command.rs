@@ -1,3 +1,4 @@
+use super::completion;
 use super::copy::{CopyArgs, CopyManager};
 use super::create::{CreateArgs, CreateManager};
 use super::delete::{DeleteArgs, DeleteManager};
@@ -382,6 +383,7 @@ impl PipelineStage {
 
 pub(crate) fn run_cli() -> ExitCode {
     let raw = std::env::args_os().collect::<Vec<_>>();
+    if completion::handle_internal(&raw) { return ExitCode::SUCCESS; }
     let segments = match split_pipeline(&raw) {
         Ok(segments) => segments,
         Err(error) => { eprintln!("[error] {error:#}"); return ExitCode::FAILURE; }
