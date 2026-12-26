@@ -35,7 +35,7 @@ This directory contains dedicated documentation for every top-level command, nes
 - [delete](delete-stage.md), [create](create-stage.md), [write file](write-stage.md): mutate selected resources.
 - [take](take.md), [skip](skip.md), [reverse](reverse.md), [sort](sort.md): transform the ordered result sequence.
 
-## Shared syntax
+## Diagnostics\n\n- [Error messages and recovery](errors.md): common causes, safe recovery steps, and examples.\n\n## Shared syntax
 
 The [CLI overview](../CLI.md) documents global flags, output contracts, pipeline execution, errors and all supported predicates.
 
