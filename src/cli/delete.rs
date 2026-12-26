@@ -280,6 +280,22 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_batch_is_rejected_when_child_precedes_parent() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        fs::create_dir_all(temp.path().join("tree/nested"))?;
+        fs::write(temp.path().join("tree/nested/file.txt"), "keep")?;
+        let ctx = context(temp.path().to_path_buf());
+        assert!(preflight_delete_batch(
+            &ctx,
+            vec![PathBuf::from("tree/nested/file.txt"), PathBuf::from("tree")],
+            None,
+            true,
+        ).is_err());
+        assert!(temp.path().join("tree/nested/file.txt").exists());
+        Ok(())
+    }
+
+    #[test]
     fn refuses_to_delete_working_directory_or_its_parent() -> anyhow::Result<()> {
         let temp = tempdir()?;
         fs::create_dir(temp.path().join("child"))?;
