@@ -538,6 +538,7 @@ mod tests {
         };
         let first = Cli::try_parse_from(["bro", "list", "."])?.command;
         let stages = vec![
+            PipelineStage::parse(&["keep", "file"].map(OsString::from))?,
             PipelineStage::parse(&["keep", "name", "ends-with", ".txt"].map(OsString::from))?,
             PipelineStage::parse(&["write", "file", "updated"].map(OsString::from))?,
         ];
