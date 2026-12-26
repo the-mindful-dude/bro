@@ -123,6 +123,8 @@ impl ResourceRef {
                 attributes.insert("modified_age_seconds".to_owned(), Value::from(age));
             }
         }
+        attributes.insert("path".to_owned(), Value::String(location.clone()));
+        attributes.insert("filesystem_path".to_owned(), Value::String(location.clone()));
         ResourceDescriptor {
             id: location.clone(),
             kind: ResourceKind(self.resource_type.label().to_owned()),
@@ -149,18 +151,13 @@ pub struct CommandOutput {
 
 impl CommandOutput {
     pub fn new(items: impl IntoIterator<Item = ResourceDescriptor>) -> Self {
-        Self {
-            schema_version: COMMAND_OUTPUT_SCHEMA_VERSION,
-            items: items.into_iter().collect(),
-            resources: Vec::new(),
-        }
-    }
-
-    /// Build output for a filesystem provider while also publishing the
-    /// canonical provider-neutral descriptors.
-    pub fn filesystem(resources: impl IntoIterator<Item = ResourceRef>) -> Self {
-        let resources = resources.into_iter().collect::<Vec<_>>();
-        let items = resources.iter().map(ResourceRef::descriptor).collect();
+        let items = items.into_iter().collect::<Vec<_>>();
+        let resources = items.iter().filter_map(|item| {
+            let path = item.attributes.get("filesystem_path")?.as_str()?;
+            let resource_type = ResourceType::parse(item.kind.as_str())?;
+            let path = PathBuf::from(path);
+            path.is_absolute().then_some(ResourceRef::new(path, resource_type))
+        }).collect();
         Self {
             schema_version: COMMAND_OUTPUT_SCHEMA_VERSION,
             items,
@@ -168,10 +165,16 @@ impl CommandOutput {
         }
     }
 
+    /// Build output for a filesystem provider while also publishing the
+    /// canonical provider-neutral descriptors.
+    pub fn filesystem(resources: impl IntoIterator<Item = ResourceRef>) -> Self {
+        Self::new(resources.into_iter().map(|resource| resource.descriptor()))
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.schema_version == COMMAND_OUTPUT_SCHEMA_VERSION,
-            "unsupported command output schema version {}; this bro build supports version {}",
+            self.schema_version == 1 || self.schema_version == COMMAND_OUTPUT_SCHEMA_VERSION,
+            "unsupported command output schema version {}; this bro build supports versions 1 and {}",
             self.schema_version,
             COMMAND_OUTPUT_SCHEMA_VERSION
         );
