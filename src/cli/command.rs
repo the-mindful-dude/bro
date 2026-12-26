@@ -430,10 +430,10 @@ pub(crate) fn run_cli() -> ExitCode {
                         let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
                         match stages {
                             Ok(stages) => execute_pipeline(&context, command, stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
-                            Err(error) => CommandReport::failure(format!("{error:#}")),
+                            Err(error) => CommandReport::failure(format_error(&error)),
                         }
                     } else {
-                        Application::new(context).execute(command).unwrap_or_else(|error| CommandReport::failure(format!("{error:#}")))
+                        Application::new(context).execute(command).unwrap_or_else(|error| CommandReport::failure(format_error(&error)))
                     }
                 }
             },
