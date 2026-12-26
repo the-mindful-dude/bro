@@ -73,10 +73,10 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 
 - [ ] Route CLI interpretation through the shared grammar and semantic rules.
 - [x] Route provider-backed CLI pipeline mutations through shared execution plans and the provider registry; pure selection/transformation stages remain in the language execution layer.
-- [x] Route top-level copy, move, and write commands through the provider registry using the same filesystem adapter and operation contracts as pipelines.
-- [ ] Route top-level create, delete, find, and list commands through provider-backed operation requests and shared execution plans.
+- [x] Route top-level create, copy, move, delete, and write commands through the provider registry using the same filesystem adapter and operation contracts as pipelines.
+- [ ] Route top-level find and list commands through provider-backed discovery requests and shared execution plans.
 - [ ] Preserve command syntax, shorthand inference, explicit file/dir restrictions, `where`, configuration precedence, and output formats.
-- [ ] Expand end-to-end parse → analyze → plan → execute coverage; filesystem provider lifecycle, pipeline mutation paths, and top-level copy/move/write paths now have integration-style tests.
+- [ ] Expand end-to-end parse → analyze → plan → execute coverage; filesystem provider lifecycle, pipeline mutation paths, and top-level create/copy/move/delete/write paths now have integration-style tests.
 - [ ] Add compatibility tests for the current output schema and existing consumers.
 - [x] Document the library API, grammar/spans, language-service API, provider capabilities, execution planning, and current filesystem adapter boundaries.
 - [ ] Update README and architecture documentation for future Tauri/TypeScript integration without implementing the desktop UI here.
