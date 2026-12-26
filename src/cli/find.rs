@@ -224,7 +224,7 @@ mod tests {
     use tempfile::tempdir;
 
     fn context(cwd: PathBuf, excludes: Vec<String>, exclude_defaults: bool) -> AppContext {
-        AppContext { cwd, config_path: None, verbose: false, quiet: true, force: false, recursive: false, yes: false, json: false, dry_run: false, excludes, exclude_defaults, ui: Ui::new(true, false) }
+        AppContext { cwd, config_path: None, config: crate::config::ConfigFile::default(), env: Default::default(), verbose: false, quiet: true, force: false, recursive: false, yes: false, json: false, dry_run: false, excludes, exclude_defaults, ui: Ui::new(true, false) }
     }
 
     #[test]
