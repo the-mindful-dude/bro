@@ -961,6 +961,78 @@ mod tests {
     }
 
     #[test]
+    fn where_ast_evaluates_provider_neutral_resource_attributes() -> anyhow::Result<()> {
+        let resource = ResourceDescriptor::new(
+            "jobs/critical/42",
+            "background_job",
+            Some("queue://critical/jobs/42"),
+        )?
+        .with_provider("queue")
+        .with_attribute("status", "running")
+        .with_attribute("owner", "platform-team")
+        .with_attribute("name", "critical-job");
+
+        let document = parse(
+            "find job . where type = background_job and attribute.status = running and location contains critical",
+        );
+        assert!(document.diagnostics.is_empty());
+        assert!(document.stages[1].expression.as_ref().unwrap().matches(&resource));
+
+        let wrong_status = ResourceDescriptor::new(
+            "jobs/critical/43",
+            "background_job",
+            Some("queue://critical/jobs/43"),
+        )?
+        .with_provider("queue")
+        .with_attribute("status", "queued");
+        assert!(!document.stages[1].expression.as_ref().unwrap().matches(&wrong_status));
+        Ok(())
+    }
+
+    #[test]
+    fn where_ast_evaluation_preserves_and_before_or_semantics() -> anyhow::Result<()> {
+        let document = parse(
+            "find file . where type = file or attribute.status = active and name contains report",
+        );
+        let expression = document.stages[1].expression.as_ref().unwrap();
+
+        let file = ResourceDescriptor::new("src/main.rs", "file", Some("file:///src/main.rs"))?;
+        assert!(expression.matches(&file));
+
+        let active_report = ResourceDescriptor::new("job/1", "job", Some("queue://job/1"))?
+            .with_attribute("status", "active")
+            .with_attribute("name", "monthly-report");
+        assert!(expression.matches(&active_report));
+
+        let active_other = ResourceDescriptor::new("job/2", "job", Some("queue://job/2"))?
+            .with_attribute("status", "active")
+            .with_attribute("name", "deployment");
+        assert!(!expression.matches(&active_other));
+        Ok(())
+    }
+
+    #[test]
+    fn where_ast_evaluates_provider_supplied_numeric_metadata() -> anyhow::Result<()> {
+        let resource = ResourceDescriptor::new("artifact/1", "artifact", Some("store://artifact/1"))?
+            .with_provider("object-store")
+            .with_attribute("size_bytes", 2_048)
+            .with_attribute("modified_age_seconds", 86_400);
+        let document = parse("find artifact . where size >= 1KiB and modified > 7d");
+        assert!(document.diagnostics.is_empty());
+        assert!(document.stages[1].expression.as_ref().unwrap().matches(&resource));
+        Ok(())
+    }
+
+    #[test]
+    fn filesystem_metadata_predicates_do_not_match_when_provider_omits_metadata() -> anyhow::Result<()> {
+        let resource = ResourceDescriptor::new("object/1", "remote_object", Some("remote://object/1"))?
+            .with_provider("remote");
+        let document = parse("find object . where extension = rs");
+        assert!(!document.stages[1].expression.as_ref().unwrap().matches(&resource));
+        Ok(())
+    }
+
+    #[test]
     fn language_service_hover_returns_documentation_and_source_range() {
         let service = LanguageService;
         let source = "find file src/";
