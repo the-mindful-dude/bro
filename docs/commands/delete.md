@@ -33,7 +33,7 @@ Restore a resource with the restore command, using the reported path:
 bro restore "$RECOVERY_PATH" old-notes.txt
 ```
 
-Choose a destination that does not already exist. For a recovery directory, the same command restores its entire tree. Do not remove a `.bro-trash-*` path until you are certain it is no longer needed.
+Choose a destination that does not already exist. For a recovery directory, the same command restores its entire tree. Do not remove a `.bro-trash-*` path until you are certain it is no longer needed. bro excludes these reserved recovery entries from ordinary `find` and `list` discovery; they can still be addressed directly by their reported path. A recovery path cannot be deleted normally again; use `--permanent` to explicitly destroy it.
 
 ## Batch safety
 
