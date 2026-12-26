@@ -39,6 +39,7 @@ impl Application {
         anyhow::ensure!(results.len() == 1, "filesystem provider returned an unexpected number of execution results");
         filesystem.take_report()
     }
+}
 
 fn clone_context(context: &AppContext) -> AppContext {
     AppContext {
@@ -178,5 +179,4 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("existing.txt"))?, "preserve");
         Ok(())
     }
-}
 }
