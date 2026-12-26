@@ -35,6 +35,7 @@ bro list .
 bro list file
 bro list dir . -r
 bro list dir . -r -e node_modules -e docs
+bro list . where type = file and extension = rs or name contains README
 bro list file ./src --exclude-defaults
 bro move main.ts backup.ts
 bro find dir docs/ . and create file README.md and write file "Hello" --force
@@ -53,7 +54,9 @@ bro [global-options] <action> [resource] [arguments] [options]
 - `find` searches recursively by name or file content.
 - `list` displays files and directories, or a selected resource type, in a compact tree.
 - `write` writes UTF-8 content to one or more files.
-- `and` chains commands through typed file and directory results, with preflight type checks and dry-run propagation.
+- `where` filters typed results using SQL-style predicates with `and` and `or`.
+- `and` chains filesystem actions through typed results, with preflight type checks and dry-run propagation.
+- `config` manages persistent global defaults, while `env` stores typed bro-managed named values.
 
 Create, copy, move, delete, find, list, and write use a shared command interface. Filesystem commands publish a versioned typed resource output for reliable pipeline composition. Create, copy, move, delete, find, and list support shorthand forms where the resource type can be inferred, plus explicit `file` and `dir` forms where a type restriction is useful. Multiple copy or move sources use `--to` or `-t` to make the destination unambiguous.
 
