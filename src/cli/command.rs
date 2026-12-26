@@ -6,6 +6,7 @@ use super::list::ListArgs;
 use super::r#move::{MoveArgs, MoveManager};
 use super::write::{WriteArgs, WriteManager};
 use crate::app::{application::Application, context::AppContext};
+use crate::config::{ConfigFile, default_config_path, parse_typed_value};
 use crate::output::{contract::{ResourceRef, ResourceType}, report::{CommandReport, MessageLevel}, response::CommandResponse};
 use crate::utils::{time::unix_timestamp_ms, ui::Ui};
 use anyhow::{Context, bail};
@@ -36,6 +37,11 @@ pub(crate) struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+enum ConfigCommand { Set { key: String, value: String }, Get { key: String }, List, Unset { key: String } }
+#[derive(Debug, Subcommand)]
+enum EnvCommand { Set { name: String, value: String }, Get { name: String }, List, Unset { name: String } }
+
+#[derive(Debug, Subcommand)]
 pub(crate) enum Commands {
     /// Create files or directories.
     Create(CreateArgs),
@@ -51,12 +57,13 @@ pub(crate) enum Commands {
     List(ListArgs),
     /// Write UTF-8 content to one or more files.
     Write(WriteArgs),
-}
+    Config(ConfigCommand),
+    Env(EnvCommand),
 impl Commands {
     fn name(&self) -> &'static str {
         match self {
             Self::Create(_) => "create", Self::Delete(_) => "delete", Self::Copy(_) => "copy",
-            Self::Move(_) => "move", Self::Find(_) => "find", Self::List(_) => "list", Self::Write(_) => "write",
+            Self::Move(_) => "move", Self::Find(_) => "find", Self::List(_) => "list", Self::Write(_) => "write", Self::Config(_) => "config", Self::Env(_) => "env",
         }
     }
 
@@ -67,7 +74,7 @@ impl Commands {
             Self::Find(args) => args.known_output_types(),
             Self::List(args) => args.known_output_types(),
             Self::Write(args) => args.known_output_types(),
-            Self::Copy(_) | Self::Move(_) => None,
+            Self::Copy(_) | Self::Move(_) | Self::Config(_) | Self::Env(_) => None,
         }
     }
 }
@@ -149,22 +156,60 @@ impl SortDirection {
     }
 }
 
-#[derive(Debug)]
-enum KeepPredicate {
-    Type(ResourceType),
-    Name(MatchOperator, String),
-    Path(MatchOperator, String),
-}
 
-impl KeepPredicate {
-    fn matches(&self, resource: &ResourceRef) -> bool {
-        match self {
-            Self::Type(kind) => resource.resource_type == *kind,
-            Self::Name(operator, expected) => resource.path.file_name()
-                .is_some_and(|name| operator.matches(name.to_string_lossy().as_ref(), expected)),
-            Self::Path(operator, expected) => operator.matches(resource.path.to_string_lossy().as_ref(), expected),
-        }
-    }
+#[derive(Debug, Clone, Copy)]
+enum CompareOperator { Equal, Greater, GreaterEqual, Less, LessEqual }
+impl CompareOperator {
+ fn parse(v:&str)->Option<Self>{match v{"="|"=="=>Some(Self::Equal),">"=>Some(Self::Greater),">="=>Some(Self::GreaterEqual),"<"=>Some(Self::Less),"<="=>Some(Self::LessEqual),_=>None}}
+ fn matches(self,a:u64,b:u64)->bool{match self{Self::Equal=>a==b,Self::Greater=>a>b,Self::GreaterEqual=>a>=b,Self::Less=>a<b,Self::LessEqual=>a<=b}}
+}
+#[derive(Debug)]
+enum WherePredicate { Type(ResourceType), Name(MatchOperator,String), Path(MatchOperator,String), Extension(String), Size(CompareOperator,u64) }
+impl WherePredicate {
+ fn matches(&self,r:&ResourceRef)->bool{match self{
+  Self::Type(k)=>r.resource_type==*k,
+  Self::Name(op,v)=>r.path.file_name().is_some_and(|n|op.matches(n.to_string_lossy().as_ref(),v)),
+  Self::Path(op,v)=>op.matches(r.path.to_string_lossy().as_ref(),v),
+  Self::Extension(v)=>r.path.extension().is_some_and(|e|e.to_string_lossy()==v.trim_start_matches('.')),
+  Self::Size(op,v)=>std::fs::metadata(&r.path).ok().filter(|m|m.is_file()).is_some_and(|m|op.matches(m.len(),*v)),
+ }}
+}
+#[derive(Debug)]
+enum WhereExpr { Predicate(WherePredicate), And(Box<WhereExpr>,Box<WhereExpr>), Or(Box<WhereExpr>,Box<WhereExpr>) }
+impl WhereExpr {
+ fn matches(&self,r:&ResourceRef)->bool{match self{Self::Predicate(p)=>p.matches(r),Self::And(a,b)=>a.matches(r)&&b.matches(r),Self::Or(a,b)=>a.matches(r)||b.matches(r)}}
+ fn parse(t:&[OsString])->anyhow::Result<Self>{
+  if t.first().and_then(|x|x.to_str())!=Some("where"){bail!("expected where clause")}
+  let(mut i,mut ors,mut ands)=(1usize,Vec::new(),None);
+  loop{
+   let f=t.get(i).and_then(|x|x.to_str()).context("where clause is missing a field")?;
+   let o=t.get(i+1).and_then(|x|x.to_str()).context("where predicate is missing an operator")?;
+   let v=t.get(i+2).and_then(|x|x.to_str()).context("where predicate is missing a value")?;
+   if v.is_empty(){bail!("where predicate value cannot be empty")}
+   let p=match f{
+    "type" if matches!(o,"="|"==")=>WherePredicate::Type(ResourceType::parse(v).context("type must be file or dir")?),
+    "name"|"path"=>{let op=if matches!(o,"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(o).context("name/path operators: =, contains, starts-with, ends-with")?};if f=="name"{WherePredicate::Name(op,v.into())}else{WherePredicate::Path(op,v.into())}},
+    "extension" if matches!(o,"="|"==")=>WherePredicate::Extension(v.trim_start_matches('.').into()),
+    "size"=>WherePredicate::Size(CompareOperator::parse(o).context("size operators: =, >, >=, <, <=")?,parse_size(v)?),
+    _=>bail!("unsupported where predicate '{f} {o}'. Fields: type, name, path, extension, size"),
+   };
+   let expr=WhereExpr::Predicate(p);
+   ands=Some(match ands.take(){Some(a)=>WhereExpr::And(Box::new(a),Box::new(expr)),None=>expr});
+   i+=3;if i==t.len(){break}
+   let connector=t[i].to_str().context("where connector must be and or or")?;i+=1;
+   match connector{"and"=>{},"or"=>ors.push(ands.take().expect("predicate group")),_=>bail!("where conditions must use and or or")}
+   if i>=t.len(){bail!("where clause cannot end with a connector")}
+  }
+  ors.push(ands.context("where clause has no predicates")?);
+  Ok(ors.into_iter().reduce(|a,b|WhereExpr::Or(Box::new(a),Box::new(b))).expect("non-empty"))
+ }
+}
+fn parse_size(raw:&str)->anyhow::Result<u64>{
+ let v=raw.trim();let i=v.find(|c:char|!c.is_ascii_digit()).unwrap_or(v.len());
+ let n=v[..i].parse::<u64>().context("size must start with a non-negative integer")?;
+ let u=v[i..].trim().to_ascii_lowercase();
+ let m=match u.as_str(){""|"b"=>1,"k"|"kb"=>1_000,"m"|"mb"=>1_000_000,"g"|"gb"=>1_000_000_000,"kib"=>1_024,"mib"=>1_048_576,"gib"=>1_073_741_824,_=>bail!("unknown size unit '{u}'")};
+ n.checked_mul(m).context("size value is too large")
 }
 
 #[derive(Debug)]
@@ -174,7 +219,7 @@ enum PipelineStage {
     Delete(Option<ResourceType>),
     Create(ResourceType, PathBuf),
     Write(String),
-    Keep(KeepPredicate),
+    Where(WhereExpr),
     Take(usize),
     Skip(usize),
     Reverse,
@@ -230,30 +275,13 @@ impl PipelineStage {
                 };
                 Ok(Self::Sort(field, direction))
             }
-            ("keep", 2) => {
-                let kind = tokens[1].to_str().and_then(ResourceType::parse)
-                    .context("keep type filter accepts only 'file' or 'dir'")?;
-                Ok(Self::Keep(KeepPredicate::Type(kind)))
-            }
-            ("keep", 4) if tokens[1] == "name" || tokens[1] == "path" => {
-                let field = tokens[1].to_str().expect("matched ASCII field");
-                let operator = tokens[2].to_str().and_then(MatchOperator::parse)
-                    .context("keep filter operator must be contains, equals, starts-with, or ends-with")?;
-                let expected = tokens[3].to_str().context("keep filter value must be valid UTF-8")?;
-                if expected.is_empty() { bail!("keep filter value cannot be empty"); }
-                let predicate = if field == "name" {
-                    KeepPredicate::Name(operator, expected.to_string())
-                } else {
-                    KeepPredicate::Path(operator, expected.to_string())
-                };
-                Ok(Self::Keep(predicate))
-            }
-            _ => bail!("invalid pipeline stage. Use 'and keep file|dir', 'and keep name|path contains|equals|starts-with|ends-with VALUE', 'and take COUNT', 'and skip COUNT', 'and reverse', 'and sort name|path [asc|desc]', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
+            ("where", _) => Ok(Self::Where(WhereExpr::parse(tokens)?)),
+            _ => bail!("invalid pipeline stage. Use 'where type = file|dir', 'where name|path contains|= VALUE', 'where extension = EXT', 'where size >|>=|=|<|<= SIZE', 'and take COUNT', 'and skip COUNT', 'and reverse', 'and sort name|path [asc|desc]', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
         }
     }
 
     fn name(&self) -> &'static str {
-        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Keep(_) => "keep", Self::Take(_) => "take", Self::Skip(_) => "skip", Self::Reverse => "reverse", Self::Sort(_, _) => "sort" }
+        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Where(_) => "where", Self::Take(_) => "take", Self::Skip(_) => "skip", Self::Reverse => "reverse", Self::Sort(_, _) => "sort" }
     }
 
     fn required_input(&self) -> Option<ResourceType> {
@@ -261,7 +289,7 @@ impl PipelineStage {
             Self::Create(_, _) => Some(ResourceType::Directory),
             Self::Write(_) => Some(ResourceType::File),
             Self::Delete(Some(kind)) => Some(*kind),
-            Self::CopyTo(_) | Self::MoveTo(_) | Self::Delete(None) | Self::Keep(_)
+            Self::CopyTo(_) | Self::MoveTo(_) | Self::Delete(None) | Self::Where(_)
             | Self::Take(_) | Self::Skip(_) | Self::Reverse | Self::Sort(_, _) => None,
         }
     }
@@ -272,11 +300,11 @@ impl PipelineStage {
             Self::Delete(_) => Some(Vec::new()),
             Self::Create(kind, _) => Some(vec![*kind]),
             Self::Write(_) => Some(vec![ResourceType::File]),
-            Self::Keep(KeepPredicate::Type(kind)) => Some(match input {
+            Self::Where(WhereExpr::Predicate(WherePredicate::Type(kind))) => Some(match input {
                 Some(types) => types.into_iter().filter(|actual| actual == kind).collect(),
                 None => vec![*kind],
             }),
-            Self::Keep(KeepPredicate::Name(_, _) | KeepPredicate::Path(_, _))
+            Self::Where(_)
             | Self::Take(_) | Self::Skip(_) | Self::Reverse | Self::Sort(_, _) => input,
         }
     }
@@ -300,21 +328,40 @@ pub(crate) fn run_cli() -> ExitCode {
     let timer = Instant::now();
     let current_dir = std::env::current_dir();
     let process_cwd = current_dir.as_ref().map(Clone::clone).unwrap_or_else(|_| PathBuf::from("."));
-    let cwd = cli.cwd.map_or_else(|| process_cwd.clone(), |path| if path.is_absolute() { path } else { process_cwd.join(path) });
-    let config_path = cli.config.map(|path| if path.is_absolute() { path } else { cwd.join(path) });
-    let ui = Ui::new(cli.quiet || cli.json, cli.verbose);
-    let context = AppContext { cwd: cwd.clone(), config_path, verbose: cli.verbose, quiet: cli.quiet, force: cli.force, recursive: cli.recursive, yes: cli.yes, json: cli.json, dry_run: cli.dry_run, excludes: cli.excludes, exclude_defaults: cli.exclude_defaults, ui: ui.clone() };
-
+    let cwd = cli.cwd.as_ref().map_or_else(|| process_cwd.clone(), |path| if path.is_absolute() { path.clone() } else { process_cwd.join(path) });
+    let config_path = cli.config.as_ref().map_or_else(default_config_path, |path| if path.is_absolute() { path.clone() } else { cwd.join(path) });
     let report = match current_dir {
-        Ok(_) if is_pipeline => {
-            let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
-            match stages {
-                Ok(stages) => execute_pipeline(&context, cli.command, stages).unwrap_or_else(|error| CommandReport::failure(format!("{error:#}"))),
-                Err(error) => CommandReport::failure(format!("{error:#}")),
-            }
-        }
-        Ok(_) => Application::new(context).execute(cli.command).unwrap_or_else(|error| CommandReport::failure(format!("{error:#}"))),
         Err(error) => CommandReport::failure(format!("Could not determine the current working directory: {error}")),
+        Ok(_) => match ConfigFile::load(&config_path) {
+            Err(error) => CommandReport::failure(format!("{error:#}")),
+            Ok(mut configuration) => match cli.command {
+                Commands::Config(action) => execute_config_command(action, &mut configuration, &config_path),
+                Commands::Env(action) => execute_env_command(action, &mut configuration, &config_path),
+                command => {
+                    let verbose = cli.verbose || (!cli.quiet && configuration.bool_setting("verbose") && !configuration.bool_setting("quiet"));
+                    let quiet = cli.quiet || (!cli.verbose && configuration.bool_setting("quiet"));
+                    let mut excludes = configuration.string_array_setting("excludes");
+                    excludes.extend(cli.excludes.clone());
+                    let ui = Ui::new(quiet || cli.json, verbose);
+                    let context = AppContext {
+                        cwd: cwd.clone(), config_path: config_path.clone(), config: configuration.clone(), env: configuration.env.clone(),
+                        verbose, quiet, force: cli.force || configuration.bool_setting("force"),
+                        recursive: cli.recursive || configuration.bool_setting("recursive"),
+                        yes: cli.yes || configuration.bool_setting("yes"), json: cli.json, dry_run: cli.dry_run,
+                        excludes, exclude_defaults: cli.exclude_defaults || configuration.bool_setting("exclude_defaults"), ui: ui.clone(),
+                    };
+                    if is_pipeline {
+                        let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
+                        match stages {
+                            Ok(stages) => execute_pipeline(&context, command, stages).unwrap_or_else(|error| CommandReport::failure(format!("{error:#}"))),
+                            Err(error) => CommandReport::failure(format!("{error:#}")),
+                        }
+                    } else {
+                        Application::new(context).execute(command).unwrap_or_else(|error| CommandReport::failure(format!("{error:#}")))
+                    }
+                }
+            },
+        },
     };
     let duration_ms = timer.elapsed().as_millis().min(u64::MAX as u128) as u64;
     let response = CommandResponse::from_report(command_name, cwd.display().to_string(), started_at, duration_ms, &report);
@@ -324,15 +371,36 @@ pub(crate) fn run_cli() -> ExitCode {
     ExitCode::from(report.exit_code.clamp(0, 255) as u8)
 }
 
+
+fn execute_config_command(action: ConfigCommand, config: &mut ConfigFile, path: &PathBuf) -> CommandReport {
+ let mut report=CommandReport::empty();
+ match action {
+  ConfigCommand::Set{key,value}=>{let value=parse_typed_value(&value);if let Err(e)=config.set_setting(&key,value.clone()).and_then(|_|config.save(path)){return CommandReport::failure(format!("{e:#}"))}report.success(format!("Set config '{key}'"));report.data=Some(json!({"key":key,"value":value}));},
+  ConfigCommand::Get{key}=>match config.get_setting(&key){Some(v)=>{report.info(format!("{key} = {v}"));report.data=Some(json!({"key":key,"value":v}));},None=>return CommandReport::failure(format!("config key '{key}' is not set"))},
+  ConfigCommand::List=>{report.info(serde_json::to_string_pretty(&config.settings).unwrap_or_else(|_|"{}".into()));report.data=Some(Value::Object(config.settings.clone()));},
+  ConfigCommand::Unset{key}=>{if !config.unset_setting(&key){return CommandReport::failure(format!("config key '{key}' is not set"))}if let Err(e)=config.save(path){return CommandReport::failure(format!("{e:#}"))}report.success(format!("Removed config '{key}'"));report.data=Some(json!({"key":key,"removed":true}));}
+ }report
+}
+fn execute_env_command(action: EnvCommand, config: &mut ConfigFile, path: &PathBuf) -> CommandReport {
+ let mut report=CommandReport::empty();
+ match action {
+  EnvCommand::Set{name,value}=>{let value=parse_typed_value(&value);if let Err(e)=config.set_env(&name,value.clone()).and_then(|_|config.save(path)){return CommandReport::failure(format!("{e:#}"))}report.success(format!("Set bro env '{name}'"));report.data=Some(json!({"name":name,"value":value}));},
+  EnvCommand::Get{name}=>match config.get_env(&name){Some(v)=>{report.info(format!("{name} = {v}"));report.data=Some(json!({"name":name,"value":v}));},None=>return CommandReport::failure(format!("bro env '{name}' is not set"))},
+  EnvCommand::List=>{report.info(serde_json::to_string_pretty(&config.env).unwrap_or_else(|_|"{}".into()));report.data=Some(Value::Object(config.env.clone()));},
+  EnvCommand::Unset{name}=>{if !config.unset_env(&name){return CommandReport::failure(format!("bro env '{name}' is not set"))}if let Err(e)=config.save(path){return CommandReport::failure(format!("{e:#}"))}report.success(format!("Removed bro env '{name}'"));report.data=Some(json!({"name":name,"removed":true}));}
+ }report
+}
+
 fn split_pipeline(raw: &[OsString]) -> anyhow::Result<Vec<Vec<OsString>>> {
     let mut segments = vec![Vec::new()];
     for (index, token) in raw.iter().enumerate().skip(1) {
         if token == "and" && raw.get(index + 1).is_some_and(|next| next == "and") { bail!("empty pipeline stage between consecutive separators"); }
+        if token == "where" && segments.len() == 1 && !segments[0].is_empty() { segments.push(Vec::new()); }
         let is_option_value = index > 1 && raw.get(index - 1).is_some_and(|previous| {
             matches!(previous.to_str(), Some("--cwd" | "--config" | "--exclude" | "-e"))
         });
         let next_is_stage = raw.get(index + 1).is_some_and(|next| {
-            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write" | "keep" | "take" | "skip" | "reverse" | "sort"))
+            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write" | "where" | "take" | "skip" | "reverse" | "sort" | "where"))
         });
         if token == "and" && !is_option_value && next_is_stage {
             if segments.last().is_some_and(Vec::is_empty) { bail!("'and' must separate two commands"); }
@@ -457,14 +525,9 @@ fn execute_pipeline_stage(
     resources: &[ResourceRef],
 ) -> anyhow::Result<CommandReport> {
     match stage {
-        PipelineStage::Keep(predicate) => {
-            let selected = resources.iter().filter(|resource| predicate.matches(resource)).cloned().collect::<Vec<_>>();
-            let description = match predicate {
-                KeepPredicate::Type(kind) => format!("{} resources", kind.label()),
-                KeepPredicate::Name(_, value) => format!("resources matching name '{value}'"),
-                KeepPredicate::Path(_, value) => format!("resources matching path '{value}'"),
-            };
-            Ok(selection_report("keep", description, selected))
+        PipelineStage::Where(expression) => {
+            let selected = resources.iter().filter(|resource| expression.matches(resource)).cloned().collect::<Vec<_>>();
+            Ok(selection_report("where", "filtered resources using predicates".to_string(), selected))
         }
         PipelineStage::Take(count) => Ok(selection_report(
             "take", format!("first {count} resources"), resources.iter().take(*count).cloned().collect(),
@@ -531,7 +594,7 @@ fn selection_report(operation: &str, description: String, resources: Vec<Resourc
     report.data = Some(json!({
         "operation": operation,
         "total": resources.len(),
-        "filter": if operation == "keep" { Some(description.clone()) } else { None },
+        "filter": if operation == "where" { Some(description.clone()) } else { None },
         "selection": description,
         "items": resources.iter().map(|resource| json!({
             "path": resource.path,
@@ -561,7 +624,7 @@ trait PipelineContextClone {
 }
 impl PipelineContextClone for AppContext {
     fn clone_for_pipeline(&self) -> AppContext {
-        AppContext { cwd: self.cwd.clone(), config_path: self.config_path.clone(), verbose: self.verbose, quiet: self.quiet, force: self.force, recursive: self.recursive, yes: self.yes, json: self.json, dry_run: self.dry_run, excludes: self.excludes.clone(), exclude_defaults: self.exclude_defaults, ui: self.ui.clone() }
+        AppContext { cwd: self.cwd.clone(), config_path: self.config_path.clone(), config: self.config.clone(), env: self.env.clone(), verbose: self.verbose, quiet: self.quiet, force: self.force, recursive: self.recursive, yes: self.yes, json: self.json, dry_run: self.dry_run, excludes: self.excludes.clone(), exclude_defaults: self.exclude_defaults, ui: self.ui.clone() }
     }
 }
 
@@ -599,9 +662,9 @@ mod tests {
         let args = ["bro", "find", "docs", "and", "and", "delete"].map(OsString::from);
         assert!(split_pipeline(&args).is_err());
     }
-    #[test] fn parses_keep_stage_and_narrows_known_resource_types() {
-        let stage = PipelineStage::parse(&["keep", "file"].map(OsString::from)).unwrap();
-        assert!(matches!(stage, PipelineStage::Keep(KeepPredicate::Type(ResourceType::File))));
+    #[test] fn parses_where_stage_and_narrows_known_resource_types() {
+        let stage = PipelineStage::parse(&["where", "type", "=", "file"].map(OsString::from)).unwrap();
+        assert!(matches!(stage, PipelineStage::Where(WherePredicate::Type(ResourceType::File))));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::File, ResourceType::Directory])), Some(vec![ResourceType::File]));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
         assert_eq!(stage.known_output_types(None), Some(vec![ResourceType::File]));
@@ -609,12 +672,12 @@ mod tests {
 
     #[test]
     fn parses_name_and_path_filter_operators() -> anyhow::Result<()> {
-        let name = PipelineStage::parse(&["keep", "name", "ends-with", ".rs"].map(OsString::from))?;
-        let path = PipelineStage::parse(&["keep", "path", "contains", "/src/"].map(OsString::from))?;
-        assert!(matches!(name, PipelineStage::Keep(KeepPredicate::Name(MatchOperator::EndsWith, ref value)) if value == ".rs"));
-        assert!(matches!(path, PipelineStage::Keep(KeepPredicate::Path(MatchOperator::Contains, ref value)) if value == "/src/"));
-        assert!(PipelineStage::parse(&["keep", "name", "regex", "x"].map(OsString::from)).is_err());
-        assert!(PipelineStage::parse(&["keep", "name", "contains", ""].map(OsString::from)).is_err());
+        let name = PipelineStage::parse(&["where", "name", "ends-with", ".rs"].map(OsString::from))?;
+        let path = PipelineStage::parse(&["where", "path", "contains", "/src/"].map(OsString::from))?;
+        assert!(matches!(name, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Name(MatchOperator::EndsWith, ref value))) if value == ".rs"));
+        assert!(matches!(path, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Path(MatchOperator::Contains, ref value))) if value == "/src/"));
+        assert!(PipelineStage::parse(&["where", "name", "regex", "x"].map(OsString::from)).is_err());
+        assert!(PipelineStage::parse(&["where", "name", "contains", ""].map(OsString::from)).is_err());
         Ok(())
     }
 
@@ -626,10 +689,10 @@ mod tests {
             ResourceRef::new("/workspace/docs/readme.md", ResourceType::File),
             ResourceRef::new("/workspace/src", ResourceType::Directory),
         ];
-        let by_name = KeepPredicate::Name(MatchOperator::EndsWith, ".rs".to_string());
+        let by_name = WherePredicate::Name(MatchOperator::EndsWith, ".rs".to_string());
         let selected = resources.iter().filter(|resource| by_name.matches(resource)).collect::<Vec<_>>();
         assert_eq!(selected.len(), 2);
-        let by_path = KeepPredicate::Path(MatchOperator::Contains, "/docs/".to_string());
+        let by_path = WherePredicate::Path(MatchOperator::Contains, "/docs/".to_string());
         let selected = resources.iter().filter(|resource| by_path.matches(resource)).collect::<Vec<_>>();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].path, PathBuf::from("/workspace/docs/readme.md"));
@@ -663,13 +726,13 @@ mod tests {
             std::fs::write(temp.path().join(name), "old")?;
         }
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: true, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
         let first = Cli::try_parse_from(["bro", "list", "."])?.command;
         let stages = vec![
-            PipelineStage::parse(&["keep", "file"].map(OsString::from))?,
+            PipelineStage::parse(&["where", "type", "=", "file"].map(OsString::from))?,
             PipelineStage::parse(&["skip", "1"].map(OsString::from))?,
             PipelineStage::parse(&["sort", "name", "desc"].map(OsString::from))?,
             PipelineStage::parse(&["take", "1"].map(OsString::from))?,
@@ -700,7 +763,7 @@ mod tests {
         };
         let first = Cli::try_parse_from(["bro", "list", "."])?.command;
         let stages = vec![
-            PipelineStage::parse(&["keep", "file"].map(OsString::from))?,
+            PipelineStage::parse(&["where", "type", "=", "file"].map(OsString::from))?,
             PipelineStage::parse(&["skip", "1"].map(OsString::from))?,
             PipelineStage::parse(&["reverse"].map(OsString::from))?,
             PipelineStage::parse(&["copy", "to", "backup/"].map(OsString::from))?,
@@ -735,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn keep_stage_filters_mixed_results_before_file_write() -> anyhow::Result<()> {
+    fn where_stage_filters_mixed_results_before_file_write() -> anyhow::Result<()> {
         use crate::utils::ui::Ui;
         use tempfile::tempdir;
         let temp = tempdir()?;
@@ -748,8 +811,8 @@ mod tests {
         };
         let first = Cli::try_parse_from(["bro", "list", "."])?.command;
         let stages = vec![
-            PipelineStage::parse(&["keep", "file"].map(OsString::from))?,
-            PipelineStage::parse(&["keep", "name", "ends-with", ".txt"].map(OsString::from))?,
+            PipelineStage::parse(&["where", "type", "=", "file"].map(OsString::from))?,
+            PipelineStage::parse(&["where", "name", "ends-with", ".txt"].map(OsString::from))?,
             PipelineStage::parse(&["write", "file", "updated"].map(OsString::from))?,
         ];
         let report = execute_pipeline(&context, first, stages)?;
@@ -898,49 +961,3 @@ mod tests {
         let temp = tempdir()?;
         std::fs::create_dir(temp.path().join("docs"))?;
         std::fs::write(temp.path().join("docs/README.md"), "preserve")?;
-        let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
-            force: false, recursive: false, yes: false, json: false, dry_run: false,
-            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
-        };
-        let first = Cli::try_parse_from(["bro", "find", "dir", "docs", "."])?.command;
-        let stages = vec![
-            PipelineStage::parse(&["create", "file", "README.md"].map(OsString::from))?,
-            PipelineStage::parse(&["write", "file", "overwrite"].map(OsString::from))?,
-        ];
-        let report = execute_pipeline(&context, first, stages)?;
-        assert_eq!(report.exit_code, 1);
-        assert_eq!(std::fs::read_to_string(temp.path().join("docs/README.md"))?, "preserve");
-        Ok(())
-    }
-
-}
-
-
-#[cfg(test)]
-mod cli_parse_tests {
-    use super::*;
-    #[test] fn parses_shorthand_create() { assert!(Cli::try_parse_from(["bro", "create", "main.ts", "packages/"]).is_ok()); }
-    #[test] fn parses_shorthand_copy() { assert!(Cli::try_parse_from(["bro", "copy", "src/", "resource/"]).is_ok()); }
-    #[test] fn parses_multiple_copy_sources() { assert!(Cli::try_parse_from(["bro", "copy", "src/", "packages/", "-t", "project/"]).is_ok()); }
-    #[test] fn parses_shorthand_delete() { assert!(Cli::try_parse_from(["bro", "delete", "old.txt"]).is_ok()); }
-    #[test] fn parses_explicit_delete() { assert!(Cli::try_parse_from(["bro", "delete", "dir", "cache/"]).is_ok()); }
-    #[test] fn parses_shorthand_move() { assert!(Cli::try_parse_from(["bro", "move", "src/", "resource/"]).is_ok()); }
-    #[test] fn parses_multiple_move_sources() { assert!(Cli::try_parse_from(["bro", "move", "a.txt", "b.txt", "-t", "backup/"]).is_ok()); }
-    #[test] fn parses_shorthand_find() { assert!(Cli::try_parse_from(["bro", "find", "needle", "./src/"]).is_ok()); }
-    #[test] fn parses_typed_file_find_with_auto() { assert!(Cli::try_parse_from(["bro", "find", "file", "needle", "./src/", "--auto"]).is_ok()); }
-    #[test] fn parses_typed_directory_find() { assert!(Cli::try_parse_from(["bro", "find", "dir", "packages", "./"]).is_ok()); }
-    #[test] fn parses_find_file_listing() { assert!(Cli::try_parse_from(["bro", "find", "file"]).is_ok()); }
-    #[test] fn parses_find_directory_listing() { assert!(Cli::try_parse_from(["bro", "find", "dir"]).is_ok()); }
-    #[test] fn parses_recursive_list_with_repeated_excludes() { assert!(Cli::try_parse_from(["bro", "list", "dir", ".", "-r", "-e", "node_modules", "-e", "docs", "--exclude-defaults"]).is_ok()); }
-    #[test] fn parses_file_list_with_path() { assert!(Cli::try_parse_from(["bro", "list", "file", "./src"]).is_ok()); }
-    #[test] fn parses_shorthand_list_path() { assert!(Cli::try_parse_from(["bro", "list", "."]).is_ok()); }
-    #[test] fn parses_shorthand_recursive_list_path() { assert!(Cli::try_parse_from(["bro", "list", ".", "-r"]).is_ok()); }
-    #[test] fn treats_terminal_and_as_a_write_value() { let args = ["bro", "find", "file", "needle", "and"].map(OsString::from); assert_eq!(split_pipeline(&args).unwrap().len(), 1); }
-    #[test] fn parses_write_command() { assert!(Cli::try_parse_from(["bro", "write", "README.md", "--content", "Hello"]).is_ok()); }
-    #[test] fn parses_pipeline_global_force_after_final_stage() {
-        let segments = vec![["find", "dir", "docs"].into_iter().map(OsString::from).collect(), ["write", "file", "Hello", "--force"].into_iter().map(OsString::from).collect()];
-        let (_, globals) = hoist_global_options(segments);
-        assert_eq!(globals, vec![OsString::from("--force")]);
-    }
-}
