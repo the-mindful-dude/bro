@@ -397,6 +397,22 @@ mod tests {
     }
 
     #[test]
+    fn provider_preflight_rejects_invalid_operation_parameters_without_io() {
+        let temp = tempdir().unwrap();
+        let (registry, _) = registry(context(temp.path().to_path_buf(), false));
+        let mut plan = ExecutionPlan::new();
+        plan.push(crate::provider::PlannedOperation {
+            provider: "filesystem".to_owned(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("kind", "database")
+                .with_parameter("name", "child"),
+        });
+        let error = registry.preview(&plan).unwrap_err();
+        assert!(error.to_string().contains("unsupported filesystem create kind"));
+        assert!(!temp.path().join("child").exists());
+    }
+
+    #[test]
     fn provider_preflight_rejects_unsupported_read_before_any_execution() {
         let temp = tempdir().unwrap();
         let (registry, _) = registry(context(temp.path().to_path_buf(), false));
