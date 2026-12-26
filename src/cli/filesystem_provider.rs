@@ -269,8 +269,8 @@ impl FilesystemProvider {
 pub(crate) fn request_for_stage(
     stage: &PipelineStage,
     resources: &[ResourceDescriptor],
-) -> anyhow::Result<Option<crate::provider::OperationRequest>> {
-    use crate::provider::OperationRequest;
+) -> anyhow::Result<Option<bro::provider::OperationRequest>> {
+    use bro::provider::OperationRequest;
     let request = match stage {
         PipelineStage::CopyTo(destination) =>
             OperationRequest::new(OperationKind::Copy)
@@ -534,7 +534,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let (registry, _) = registry(context(temp.path().to_path_buf(), false));
         let mut plan = ExecutionPlan::new();
-        plan.push(crate::provider::PlannedOperation {
+        plan.push(bro::provider::PlannedOperation {
             provider: "filesystem".to_owned(),
             request: OperationRequest::new(OperationKind::Create)
                 .with_parameter("kind", "database")
@@ -550,7 +550,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let (registry, _) = registry(context(temp.path().to_path_buf(), false));
         let mut plan = ExecutionPlan::new();
-        plan.push(crate::provider::PlannedOperation {
+        plan.push(bro::provider::PlannedOperation {
             provider: "filesystem".to_owned(),
             request: OperationRequest::new(OperationKind::Read),
         });
