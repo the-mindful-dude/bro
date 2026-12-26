@@ -33,6 +33,8 @@ bro find file hello . --exclude-defaults
 bro find dir packages/ ~/Desktop/projects/ and copy to new-packages/
 bro find dir docs/ . and create file README.md and write file "Hello" --force
 bro list . and keep file and copy to file-backups/
+bro find file . ./src/ and keep name ends-with .rs and copy to rust-backups/
+bro list . -r and keep path contains /docs/ and keep name contains README
 ```
 
 
@@ -47,7 +49,9 @@ bro find dir docs/ . and create file README.md and write file "Hello" --force
 
 Pipeline stages currently support:
 
-- `keep file` and `keep dir`: filter mixed results to one resource type. This is useful after `list` or shorthand `find`, and lets later stages consume a safely narrowed set.
+- `keep file` and `keep dir`: filter mixed results to one resource type.
+- `keep name OPERATOR VALUE`: filter by the final path component. Operators are `contains`, `equals`, `starts-with`, and `ends-with`.
+- `keep path OPERATOR VALUE`: filter by the resolved absolute path, using the same operators. Matching is case-sensitive; quote values containing spaces.
 - `copy to DESTINATION` and `move to DESTINATION`: consume file or directory paths.
 - `delete`, `delete file`, or `delete dir`: consume paths, optionally enforcing a resource type.
 - `create file NAME` or `create dir NAME`: create a child with that name inside each input directory. NAME must be a single path component.

@@ -73,6 +73,53 @@ impl Commands {
 }
 
 
+#[derive(Debug, Clone, Copy)]
+enum MatchOperator {
+    Contains,
+    Equals,
+    StartsWith,
+    EndsWith,
+}
+
+impl MatchOperator {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "contains" => Some(Self::Contains),
+            "equals" => Some(Self::Equals),
+            "starts-with" => Some(Self::StartsWith),
+            "ends-with" => Some(Self::EndsWith),
+            _ => None,
+        }
+    }
+
+    fn matches(self, value: &str, expected: &str) -> bool {
+        match self {
+            Self::Contains => value.contains(expected),
+            Self::Equals => value == expected,
+            Self::StartsWith => value.starts_with(expected),
+            Self::EndsWith => value.ends_with(expected),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum KeepPredicate {
+    Type(ResourceType),
+    Name(MatchOperator, String),
+    Path(MatchOperator, String),
+}
+
+impl KeepPredicate {
+    fn matches(&self, resource: &ResourceRef) -> bool {
+        match self {
+            Self::Type(kind) => resource.resource_type == *kind,
+            Self::Name(operator, expected) => resource.path.file_name()
+                .is_some_and(|name| operator.matches(&name.to_string_lossy(), expected)),
+            Self::Path(operator, expected) => operator.matches(&resource.path.to_string_lossy(), expected),
+        }
+    }
+}
+
 #[derive(Debug)]
 enum PipelineStage {
     CopyTo(PathBuf),
@@ -80,7 +127,7 @@ enum PipelineStage {
     Delete(Option<ResourceType>),
     Create(ResourceType, PathBuf),
     Write(String),
-    Keep(ResourceType),
+    Keep(KeepPredicate),
 }
 
 impl PipelineStage {
@@ -112,10 +159,23 @@ impl PipelineStage {
             }
             ("keep", 2) => {
                 let kind = tokens[1].to_str().and_then(ResourceType::parse)
-                    .context("keep pipeline stage accepts only 'file' or 'dir'")?;
-                Ok(Self::Keep(kind))
+                    .context("keep type filter accepts only 'file' or 'dir'")?;
+                Ok(Self::Keep(KeepPredicate::Type(kind)))
             }
-            _ => bail!("invalid pipeline stage. Use 'and keep file|dir', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
+            ("keep", 4) if tokens[1] == "name" || tokens[1] == "path" => {
+                let field = tokens[1].to_str().expect("matched ASCII field");
+                let operator = tokens[2].to_str().and_then(MatchOperator::parse)
+                    .context("keep filter operator must be contains, equals, starts-with, or ends-with")?;
+                let expected = tokens[3].to_str().context("keep filter value must be valid UTF-8")?;
+                if expected.is_empty() { bail!("keep filter value cannot be empty"); }
+                let predicate = if field == "name" {
+                    KeepPredicate::Name(operator, expected.to_string())
+                } else {
+                    KeepPredicate::Path(operator, expected.to_string())
+                };
+                Ok(Self::Keep(predicate))
+            }
+            _ => bail!("invalid pipeline stage. Use 'and keep file|dir', 'and keep name|path contains|equals|starts-with|ends-with VALUE', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
         }
     }
 
@@ -138,10 +198,11 @@ impl PipelineStage {
             Self::Delete(_) => Some(Vec::new()),
             Self::Create(kind, _) => Some(vec![*kind]),
             Self::Write(_) => Some(vec![ResourceType::File]),
-            Self::Keep(kind) => Some(match input {
+            Self::Keep(KeepPredicate::Type(kind)) => Some(match input {
                 Some(types) => types.into_iter().filter(|actual| actual == kind).collect(),
                 None => vec![*kind],
             }),
+            Self::Keep(KeepPredicate::Name(_, _) | KeepPredicate::Path(_, _)) => input,
         }
     }
 }
@@ -322,9 +383,18 @@ fn execute_pipeline_stage(
 ) -> anyhow::Result<CommandReport> {
     match stage {
         PipelineStage::Keep(kind) => {
-            let kept = resources.iter().filter(|resource| resource.resource_type == *kind).cloned().collect::<Vec<_>>();
+            let kept = resources.iter().filter(|resource| match &stage {
+                PipelineStage::Keep(predicate) => predicate.matches(resource),
+                _ => false,
+            }).cloned().collect::<Vec<_>>();
             let mut report = CommandReport::empty();
-            report.info(format!("Kept {} {} resource(s)", kept.len(), kind.label()));
+            let description = match stage {
+                PipelineStage::Keep(KeepPredicate::Type(kind)) => format!("{} resources", kind.label()),
+                PipelineStage::Keep(KeepPredicate::Name(_, value)) => format!("resources matching name '{value}'"),
+                PipelineStage::Keep(KeepPredicate::Path(_, value)) => format!("resources matching path '{value}'"),
+                _ => "resources".to_string(),
+            };
+            report.info(format!("Kept {} {description}", kept.len()));
             report.data = Some(json!({
                 "total": kept.len(),
                 "resource_type": kind.label(),
@@ -423,10 +493,38 @@ mod tests {
     }
     #[test] fn parses_keep_stage_and_narrows_known_resource_types() {
         let stage = PipelineStage::parse(&["keep", "file"].map(OsString::from)).unwrap();
-        assert!(matches!(stage, PipelineStage::Keep(ResourceType::File)));
+        assert!(matches!(stage, PipelineStage::Keep(KeepPredicate::Type(ResourceType::File))));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::File, ResourceType::Directory])), Some(vec![ResourceType::File]));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
         assert_eq!(stage.known_output_types(None), Some(vec![ResourceType::File]));
+    }
+
+    #[test]
+    fn parses_name_and_path_filter_operators() -> anyhow::Result<()> {
+        let name = PipelineStage::parse(&["keep", "name", "ends-with", ".rs"].map(OsString::from))?;
+        let path = PipelineStage::parse(&["keep", "path", "contains", "/src/"].map(OsString::from))?;
+        assert!(matches!(name, PipelineStage::Keep(KeepPredicate::Name(MatchOperator::EndsWith, ref value)) if value == ".rs"));
+        assert!(matches!(path, PipelineStage::Keep(KeepPredicate::Path(MatchOperator::Contains, ref value)) if value == "/src/"));
+        assert!(PipelineStage::parse(&["keep", "name", "regex", "x"].map(OsString::from)).is_err());
+        assert!(PipelineStage::parse(&["keep", "name", "contains", ""].map(OsString::from)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn name_and_path_predicates_filter_typed_resources() {
+        let resources = vec![
+            ResourceRef::new("/workspace/src/main.rs", ResourceType::File),
+            ResourceRef::new("/workspace/src/lib.rs", ResourceType::File),
+            ResourceRef::new("/workspace/docs/readme.md", ResourceType::File),
+            ResourceRef::new("/workspace/src", ResourceType::Directory),
+        ];
+        let by_name = KeepPredicate::Name(MatchOperator::EndsWith, ".rs".to_string());
+        let selected = resources.iter().filter(|resource| by_name.matches(resource)).collect::<Vec<_>>();
+        assert_eq!(selected.len(), 2);
+        let by_path = KeepPredicate::Path(MatchOperator::Contains, "/docs/".to_string());
+        let selected = resources.iter().filter(|resource| by_path.matches(resource)).collect::<Vec<_>>();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].path, PathBuf::from("/workspace/docs/readme.md"));
     }
 
     #[test]
