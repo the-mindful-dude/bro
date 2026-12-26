@@ -234,7 +234,9 @@ impl ResourceProvider for FilesystemProvider {
                 let root = Path::new(root);
                 anyhow::ensure!(root.is_absolute(),
                     "filesystem search root must be an absolute path: {}", root.display());
-                if let Some(query) = operation.request.parameters.get("query") {
+                let query = operation.request.parameters.get("query")
+                    .context("filesystem search requires a query parameter (use null to match all)")?;
+                {
                     anyhow::ensure!(query.is_null() || query.is_string(),
                         "filesystem search query must be a string or null");
                     if let Some(query) = query.as_str() {
