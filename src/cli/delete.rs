@@ -70,7 +70,7 @@ impl DeleteArgs {
         }
         Ok(request)
     }
-}
+
     pub(crate) fn known_output_types(&self) -> Option<Vec<OutputResourceType>> { Some(Vec::new()) }
 }
 
