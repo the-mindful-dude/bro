@@ -4,6 +4,7 @@
 //! dispatch command managers or perform command execution.
 
 use crate::output::contract::ResourceDescriptor;
+use bro::language::{TextRange as CoreTextRange, WhereExpression as CoreWhereExpression, WherePredicate as CoreWherePredicate};
 use anyhow::{Context, bail};
 use std::ffi::OsString;
 use std::path::{Component, PathBuf};
@@ -27,12 +28,12 @@ impl MatchOperator {
         }
     }
 
-    pub(crate) fn matches(self, value: &str, expected: &str) -> bool {
+    fn label(self) -> &'static str {
         match self {
-            Self::Contains => value.contains(expected),
-            Self::Equals => value == expected,
-            Self::StartsWith => value.starts_with(expected),
-            Self::EndsWith => value.ends_with(expected),
+            Self::Contains => "contains",
+            Self::Equals => "=",
+            Self::StartsWith => "starts-with",
+            Self::EndsWith => "ends-with",
         }
     }
 }
@@ -89,29 +90,41 @@ impl SortDirection {
 pub(crate) enum CompareOperator { Equal, Greater, GreaterEqual, Less, LessEqual }
 impl CompareOperator {
  pub(crate) fn parse(v:&str)->Option<Self>{match v{"="|"=="=>Some(Self::Equal),">"=>Some(Self::Greater),">="=>Some(Self::GreaterEqual),"<"=>Some(Self::Less),"<="=>Some(Self::LessEqual),_=>None}}
- pub(crate) fn matches(self,a:u64,b:u64)->bool{match self{Self::Equal=>a==b,Self::Greater=>a>b,Self::GreaterEqual=>a>=b,Self::Less=>a<b,Self::LessEqual=>a<=b}}
+ fn label(self)->&'static str{match self{Self::Equal=>"=",Self::Greater=>">",Self::GreaterEqual=>">=",Self::Less=>"<",Self::LessEqual=>"<="}}
 }
 #[derive(Debug)]
 pub(crate) enum WherePredicate { Kind(String), Name(MatchOperator,String), Path(MatchOperator,String), Attribute(String,MatchOperator,String), Extension(String), Size(CompareOperator,u64), Modified(CompareOperator,std::time::Duration) }
-impl WherePredicate {
- pub(crate) fn matches(&self,r:&ResourceDescriptor)->bool{match self{
-  Self::Kind(kind)=>r.kind.as_str()==kind,
-  Self::Name(op,v)=>r.attributes.get("name").and_then(|value|value.as_str()).is_some_and(|actual|op.matches(actual,v)),
-  Self::Path(op,v)=>r.location.as_deref().is_some_and(|actual|op.matches(actual,v)),
-  Self::Attribute(key,op,v)=>r.attributes.get(key).and_then(|value|value.as_str()).is_some_and(|actual|op.matches(actual,v)),
-  Self::Extension(v)=>r.attributes.get("extension").and_then(|value|value.as_str()).is_some_and(|actual|actual==v.trim_start_matches('.')),
-  Self::Size(op,v)=>r.attributes.get("size_bytes").and_then(|value|value.as_u64()).is_some_and(|actual|op.matches(actual,*v)),
-  Self::Modified(op,age)=>r.attributes.get("modified_age_seconds").and_then(|value|value.as_u64()).is_some_and(|actual| {
-   let threshold=age.as_secs();
-   match op { CompareOperator::Equal=>actual.abs_diff(threshold)<=1, CompareOperator::Greater=>actual<threshold, CompareOperator::GreaterEqual=>actual<=threshold, CompareOperator::Less=>actual>threshold, CompareOperator::LessEqual=>actual>=threshold }
-  }),
- }}
-}
+
 
 #[derive(Debug)]
 pub(crate) enum WhereExpr { Predicate(WherePredicate), And(Box<WhereExpr>,Box<WhereExpr>), Or(Box<WhereExpr>,Box<WhereExpr>) }
 impl WhereExpr {
- pub(crate) fn matches(&self,r:&ResourceDescriptor)->bool{match self{Self::Predicate(p)=>p.matches(r),Self::And(a,b)=>a.matches(r)&&b.matches(r),Self::Or(a,b)=>a.matches(r)||b.matches(r)}}
+ fn to_core(&self) -> CoreWhereExpression {
+  match self {
+   Self::Predicate(predicate) => {
+    let (field, operator, value) = match predicate {
+     WherePredicate::Kind(kind) => ("type".to_owned(), "=".to_owned(), kind.clone()),
+     WherePredicate::Name(op, value) => ("name".to_owned(), op.label().to_owned(), value.clone()),
+     WherePredicate::Path(op, value) => ("location".to_owned(), op.label().to_owned(), value.clone()),
+     WherePredicate::Attribute(key, op, value) => (format!("attribute.{key}"), op.label().to_owned(), value.clone()),
+     WherePredicate::Extension(value) => ("extension".to_owned(), "=".to_owned(), value.clone()),
+     WherePredicate::Size(op, value) => ("size".to_owned(), op.label().to_owned(), value.to_string()),
+     WherePredicate::Modified(op, value) => ("modified".to_owned(), op.label().to_owned(), format!("{}s", value.as_secs())),
+    };
+    CoreWhereExpression::Predicate(CoreWherePredicate {
+     field, operator, value, range: CoreTextRange::default(),
+    })
+   }
+   Self::And(left, right) => CoreWhereExpression::And {
+    left: Box::new(left.to_core()), right: Box::new(right.to_core()), range: CoreTextRange::default(),
+   },
+   Self::Or(left, right) => CoreWhereExpression::Or {
+    left: Box::new(left.to_core()), right: Box::new(right.to_core()), range: CoreTextRange::default(),
+   },
+  }
+ }
+
+ pub(crate) fn matches(&self,r:&ResourceDescriptor)->bool{self.to_core().matches(r)}
  pub(crate) fn known_types(&self)->Option<Vec<String>> {
   match self {
    Self::Predicate(WherePredicate::Kind(kind))=>Some(vec![kind.clone()]),
