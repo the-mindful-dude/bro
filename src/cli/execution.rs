@@ -3,16 +3,18 @@
 //! This module consumes the syntax tree produced by `crate::language` and
 //! dispatches it to command managers. Parsing and tokenization do not live here.
 
-use super::command::Commands;
+use super::command::{Commands, ConfigCommand, EnvCommand};
 use super::copy::CopyManager;
 use super::create::CreateManager;
 use super::delete::DeleteManager;
 use super::r#move::MoveManager;
 use super::write::WriteManager;
 use crate::app::{application::Application, context::AppContext};
+use crate::config::{ConfigFile, parse_typed_value};
+use crate::utils::diagnostics::{format_error, format_message};
 use crate::language::{PipelineStage, SortDirection, SortField};
 use crate::output::{contract::ResourceDescriptor, filesystem::ResourceType, report::{CommandReport, MessageLevel}};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
 
@@ -32,6 +34,78 @@ fn validate_pipeline_plan(first: &Commands, stages: &[PipelineStage]) -> anyhow:
         known_output = stage.known_output_types(known_output);
     }
     Ok(())
+}
+
+pub(crate) fn execute_config_command(action: ConfigCommand, config: &mut ConfigFile, path: &Path) -> CommandReport {
+    let mut report = CommandReport::empty();
+    match action {
+        ConfigCommand::Set { key, value } => {
+            let value = parse_typed_value(&value);
+            if let Err(error) = config.set_setting(&key, value.clone()).and_then(|_| config.save(path)) {
+                return CommandReport::failure(format_error(&error));
+            }
+            report.success(format!("Set config '{key}'"));
+            report.data = Some(json!({"key": key, "value": value}));
+        }
+        ConfigCommand::Get { key } => match config.get_setting(&key) {
+            Some(value) => {
+                report.info(format!("{key} = {value}"));
+                report.data = Some(json!({"key": key, "value": value}));
+            }
+            None => return CommandReport::failure(crate::utils::diagnostics::format_message(&format!("config key '{key}' is not set"))),
+        },
+        ConfigCommand::List => {
+            report.info(serde_json::to_string_pretty(&config.settings).unwrap_or_else(|_| "{}".into()));
+            report.data = Some(Value::Object(config.settings.clone()));
+        }
+        ConfigCommand::Unset { key } => {
+            if !config.unset_setting(&key) {
+                return CommandReport::failure(format!("config key '{key}' is not set"));
+            }
+            if let Err(error) = config.save(path) {
+                return CommandReport::failure(format!("{error:#}"));
+            }
+            report.success(format!("Removed config '{key}'"));
+            report.data = Some(json!({"key": key, "removed": true}));
+        }
+    }
+    report
+}
+
+pub(crate) fn execute_env_command(action: EnvCommand, config: &mut ConfigFile, path: &Path) -> CommandReport {
+    let mut report = CommandReport::empty();
+    match action {
+        EnvCommand::Set { name, value } => {
+            let value = parse_typed_value(&value);
+            if let Err(error) = config.set_env(&name, value.clone()).and_then(|_| config.save(path)) {
+                return CommandReport::failure(format!("{error:#}"));
+            }
+            report.success(format!("Set bro env '{name}'"));
+            report.data = Some(json!({"name": name, "value": value}));
+        }
+        EnvCommand::Get { name } => match config.get_env(&name) {
+            Some(value) => {
+                report.info(format!("{name} = {value}"));
+                report.data = Some(json!({"name": name, "value": value}));
+            }
+            None => return CommandReport::failure(crate::utils::diagnostics::format_message(&format!("bro env '{name}' is not set"))),
+        },
+        EnvCommand::List => {
+            report.info(serde_json::to_string_pretty(&config.env).unwrap_or_else(|_| "{}".into()));
+            report.data = Some(Value::Object(config.env.clone()));
+        }
+        EnvCommand::Unset { name } => {
+            if !config.unset_env(&name) {
+                return CommandReport::failure(format!("bro env '{name}' is not set"));
+            }
+            if let Err(error) = config.save(path) {
+                return CommandReport::failure(format!("{error:#}"));
+            }
+            report.success(format!("Removed bro env '{name}'"));
+            report.data = Some(json!({"name": name, "removed": true}));
+        }
+    }
+    report
 }
 
 pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineStage>) -> anyhow::Result<CommandReport> {
