@@ -176,6 +176,14 @@ pub struct ExecutionStepResult {
 pub trait ResourceProvider: Send + Sync {
     fn id(&self) -> &str;
     fn capabilities(&self) -> ProviderCapabilities;
+
+    /// Validate provider-specific parameters and resource constraints without
+    /// performing I/O or mutating resources. The registry invokes this during
+    /// complete-plan preflight, before the first provider executes.
+    fn validate(&self, _operation: &PlannedOperation) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>>;
 }
 
@@ -202,7 +210,9 @@ pub fn plan_operation(
             provider_id
         );
     }
-    Ok(PlannedOperation { provider: provider_id.to_owned(), request })
+    let planned = PlannedOperation { provider: provider_id.to_owned(), request };
+    provider.validate(&planned)?;
+    Ok(planned)
 }
 
 /// Validated provider collection. Registration rejects ambiguous identities,
@@ -283,6 +293,11 @@ fn preflight_plan(
                 index + 1
             );
         }
+        provider.validate(step).with_context(|| format!(
+            "provider '{}' rejected execution plan step {} during preflight",
+            step.provider,
+            index + 1
+        ))?;
     }
     Ok(())
 }
