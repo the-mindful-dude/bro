@@ -257,10 +257,16 @@ pub(crate) fn selection_report(operation: &str, description: String, resources: 
 
 fn filesystem_paths(resources: &[ResourceDescriptor]) -> anyhow::Result<Vec<PathBuf>> {
     resources.iter().map(|resource| {
-        let path = resource.attributes.get("filesystem_path").and_then(Value::as_str)
-            .with_context(|| format!("pipeline stage requires a filesystem resource, but '{}' ({}) has no filesystem path", resource.id, resource.kind.as_str()))?;
-        let path = PathBuf::from(path);
-        anyhow::ensure!(path.is_absolute(), "filesystem resource '{}' has a non-absolute path: {}", resource.id, path.display());
+        anyhow::ensure!(
+            resource.provider.as_deref() == Some("filesystem"),
+            "pipeline stage requires a filesystem resource, but '{}' is provided by {:?}; use a stage supported by that provider",
+            resource.id,
+            resource.provider.as_deref().unwrap_or("an unspecified provider")
+        );
+        let location = resource.location.as_deref()
+            .with_context(|| format!("filesystem resource '{}' has no location", resource.id))?;
+        let path = PathBuf::from(location);
+        anyhow::ensure!(path.is_absolute(), "filesystem resource '{}' has a non-absolute filesystem location: {}", resource.id, path.display());
         Ok(path)
     }).collect()
 }
@@ -289,17 +295,17 @@ mod tests {
 
     #[test]
     fn filesystem_stages_reject_provider_resources_without_filesystem_locations() {
-        let resource = ResourceDescriptor::new("users/42", "database_row", Some("db://users/42")).unwrap();
+        let resource = ResourceDescriptor::new("users/42", "database_row", Some("db://users/42")).unwrap().with_provider("postgres");
         let error = filesystem_paths(&[resource]).unwrap_err();
         assert!(error.to_string().contains("no filesystem path"));
     }
 
     #[test]
     fn filesystem_adapter_rejects_relative_adapter_paths() {
-        let resource = ResourceDescriptor::new("temporary-file", "file", Some("opaque://temporary-file"))
+        let resource = ResourceDescriptor::new("temporary-file", "file", Some("relative/file.txt"))
             .unwrap()
-            .with_attribute("filesystem_path", "relative/file.txt");
+            .with_provider("filesystem");
         let error = filesystem_paths(&[resource]).unwrap_err();
-        assert!(error.to_string().contains("non-absolute path"));
+        assert!(error.to_string().contains("non-absolute filesystem location"));
     }
 }
