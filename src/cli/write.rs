@@ -103,7 +103,7 @@ impl WriteManager {
             }
         }
 
-        report.output = Some(CommandOutput::filesystem(items.iter()
+        report.output = Some(crate::output::filesystem::output(items.iter()
             .filter(|item| matches!(item.status, WriteStatus::Written | WriteStatus::Planned))
             .map(|item| ResourceRef::new(PathBuf::from(&item.path), ResourceType::File))));
         report.data = Some(serde_json::to_value(WriteData { total: items.len(), succeeded, failed, items })?);
