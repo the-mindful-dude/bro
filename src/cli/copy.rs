@@ -1,6 +1,7 @@
 use crate::app::context::AppContext;
 use crate::filesystem::copy::{copy_dir_with_progress, copy_file_with_progress};
 use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::CommandReport};
+use crate::utils::diagnostics::format_error;
 
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
@@ -211,7 +212,7 @@ impl CopyManager {
                 }
                 Err(error) => {
                     failed += 1;
-                    let message = format!("{error:#}");
+                    let message = format_error(&error);
                     report.error(format!("Could not copy {}: {message}", source.display()));
                     items.push(CopyItem {
                         source: source.display().to_string(),
