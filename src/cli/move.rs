@@ -59,6 +59,9 @@ impl MoveManager {
                 Err(e) => return Err(e.into()),
             }
         }
+        // Validate every source and destination before moving the first resource.
+        preflight_move_batch(ctx, &sources, &destination, multiple, expected)?;
+
         let mut report = CommandReport::empty();
         let mut items = Vec::new();
         let (mut succeeded, mut failed) = (0usize, 0usize);
@@ -111,14 +114,9 @@ impl MoveManager {
             Ok(m) if m.file_type().is_symlink() => bail!("destination is a symbolic link: {}", target.display()),
             Ok(m) if (kind == Kind::File && !m.is_file()) || (kind == Kind::Directory && !m.is_dir()) => bail!("destination has an incompatible type: {}", target.display()),
             Ok(_) if !ctx.force => bail!("destination already exists; use --force to replace it: {}", target.display()),
-            Ok(metadata) => {
+            Ok(_) => {
                 if ctx.dry_run {
                     return Ok((kind, target, Status::Planned));
-                }
-                if metadata.is_dir() {
-                    fs::remove_dir_all(&target)?;
-                } else {
-                    fs::remove_file(&target)?;
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
@@ -126,10 +124,120 @@ impl MoveManager {
         }
         if ctx.dry_run { return Ok((kind, target, Status::Planned)); }
         if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
-        fs::rename(source, &target).with_context(|| format!("could not move '{}' to '{}'; cross-filesystem moves are not supported yet", source.display(), target.display()))?;
+        let backup = if fs::symlink_metadata(&target).is_ok() {
+            Some(backup_destination(&target)?)
+        } else {
+            None
+        };
+        if let Some(backup_path) = backup.as_ref() {
+            fs::rename(&target, backup_path)
+                .with_context(|| format!("could not stage existing destination '{}' for safe replacement", target.display()))?;
+        }
+        if let Err(error) = fs::rename(source, &target) {
+            if let Some(backup_path) = backup.as_ref() {
+                if let Err(restore_error) = fs::rename(backup_path, &target) {
+                    bail!(
+                        "could not move '{}' to '{}': {error}; additionally, could not restore the previous destination from '{}': {restore_error}",
+                        source.display(), target.display(), backup_path.display()
+                    );
+                }
+            }
+            return Err(error).with_context(|| format!(
+                "could not move '{}' to '{}'; cross-filesystem moves are not supported yet",
+                source.display(), target.display()
+            ));
+        }
+        if let Some(backup_path) = backup {
+            let backup_metadata = fs::symlink_metadata(&backup_path)?;
+            if backup_metadata.is_dir() {
+                fs::remove_dir_all(&backup_path)?;
+            } else {
+                fs::remove_file(&backup_path)?;
+            }
+        }
         Ok((kind, target, Status::Moved))
     }
 }
+
+fn preflight_move_batch(
+    ctx: &AppContext,
+    sources: &[PathBuf],
+    destination: &Path,
+    multiple: bool,
+    expected: Option<Kind>,
+) -> anyhow::Result<()> {
+    let mut destinations: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
+    let source_paths: std::collections::HashSet<PathBuf> = sources.iter()
+        .map(|path| ctx.resolve_path(path))
+        .map(|path| fs::canonicalize(path))
+        .collect::<std::io::Result<_>>()?;
+    for input in sources {
+        let source = ctx.resolve_path(input);
+        let metadata = fs::symlink_metadata(&source)
+            .with_context(|| format!("could not inspect source '{}'", source.display()))?;
+        let kind = if metadata.file_type().is_file() { Kind::File }
+            else if metadata.file_type().is_dir() { Kind::Directory }
+            else { bail!("source must be a regular file or directory: {}", source.display()) };
+        if let Some(expected) = expected {
+            if expected != kind {
+                bail!("expected a {} source, but '{}' is a {}", expected.label(), source.display(), kind.label());
+            }
+        }
+        let name = source.file_name().context("source path has no name")?;
+        let target = if multiple || is_directory_destination(destination) {
+            destination.join(name)
+        } else {
+            destination.to_path_buf()
+        };
+        let canonical_source = fs::canonicalize(&source)?;
+        let canonical_target = canonicalize_candidate(&target)?;
+        if canonical_source == canonical_target {
+            bail!("source and destination resolve to the same path: {}", source.display());
+        }
+        if kind == Kind::Directory && canonical_target.starts_with(&canonical_source) {
+            bail!("cannot move a directory into one of its descendants: {}", target.display());
+        }
+        if source_paths.contains(&canonical_target) {
+            bail!(
+                "destination '{}' is also a source in this batch; batch moves do not support swaps or overlapping source/destination paths",
+                target.display()
+            );
+        }
+        if let Some(previous) = destinations.insert(canonical_target.clone(), source.clone()) {
+            bail!(
+                "batch sources '{}' and '{}' resolve to the same destination '{}'",
+                previous.display(), source.display(), target.display()
+            );
+        }
+        match fs::symlink_metadata(&target) {
+            Ok(existing) if existing.file_type().is_symlink() =>
+                bail!("destination is a symbolic link: {}", target.display()),
+            Ok(existing) if (kind == Kind::File && !existing.is_file()) || (kind == Kind::Directory && !existing.is_dir()) =>
+                bail!("destination has an incompatible type: {}", target.display()),
+            Ok(_) if !ctx.force =>
+                bail!("destination already exists; use --force to replace it: {}", target.display()),
+            Ok(_) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+fn backup_destination(target: &Path) -> anyhow::Result<PathBuf> {
+    let parent = target.parent().context("destination has no parent directory")?;
+    let name = target.file_name().context("destination has no file name")?.to_string_lossy();
+    for attempt in 0..1000u32 {
+        let candidate = parent.join(format!(".bro-backup-{name}-{}-{attempt}", std::process::id()));
+        match fs::symlink_metadata(&candidate) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            Ok(_) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    bail!("could not reserve a temporary backup name beside '{}'", target.display())
+}
+
 fn is_directory_destination(path: &Path) -> bool { if path.is_dir() { return true; } let s = path.as_os_str().to_string_lossy(); s.ends_with('/') || s.ends_with('\\') }
 fn canonicalize_candidate(path: &Path) -> anyhow::Result<PathBuf> {
     let mut candidate = path.to_path_buf(); let mut missing = Vec::new();
