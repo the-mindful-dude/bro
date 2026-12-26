@@ -37,7 +37,7 @@ impl AppContext {
     /// any directory boundary, preserving the previous suffix matching behavior.
     pub fn is_excluded(&self, root: &Path, path: &Path) -> bool {
         let name = path.file_name().map(|value| value.to_string_lossy());
-        let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\\\', "/");
+        let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
         if self.excludes.iter().any(|raw| {
             let pattern = raw.replace('\\\\', "/");
             if pattern.contains('/') {
