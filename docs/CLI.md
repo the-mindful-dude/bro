@@ -108,7 +108,7 @@ Version 2 uses an `items` array. Each item has an opaque `id`, an extensible `ki
 }
 ```
 
-Built-in filesystem commands publish generic items too. For compatibility, filesystem output also includes a `resources` projection containing the older absolute `path` and `resource_type` fields. Version 1 filesystem output remains readable; new producers should use version 2 and `items`.
+Built-in filesystem commands publish the same generic item shape. They place an absolute adapter path in the provider-defined `filesystem_path` attribute so filesystem stages can act on those resources. Version 1 filesystem output remains readable and is normalized into version 2 descriptors when decoded; new producers should emit version 2 and `items` only.
 
 The pipeline consumes `items` as its canonical resource sequence. Selection and ordering stages such as `where`, `take`, `skip`, `reverse`, and `sort` operate on provider-neutral descriptors. Filesystem mutation stages such as `copy`, `move`, `delete`, `create`, and `write` require a filesystem adapter path and return an actionable error when a resource has no filesystem location. Unknown resource kinds are preserved rather than coerced to files or directories.
 
