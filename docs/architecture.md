@@ -50,7 +50,7 @@ A provider advertises supported `OperationKind` values through `ProviderCapabili
 
 Providers own the interpretation of their parameters and locators, as well as transactional and safety guarantees. The core does not turn opaque locations into filesystem paths.
 
-The current provider interface is an initial stable contract. The filesystem command managers have not yet been migrated behind it, and execution plans are not yet the CLI pipeline's execution path; that migration and a concrete in-memory provider are tracked separately.
+The provider contract includes an optional side-effect-free `validate` hook. `plan_operation` and registry preflight invoke it before execution, allowing adapters to reject provider-specific parameters before any pipeline command mutates resources. The registry validates every planned provider, capability, and request before executing the first step.
 
 ## Desktop IDE direction
 
@@ -80,3 +80,12 @@ accepts optional `attributes` and `location`.
 
 
 `CompletionContext` is an optional, provider-neutral input to editor completion. A provider or host application can supply known resource kinds, attribute names, and values for selected attributes. These are suggestions only: they do not register provider schemas, validate execution requests, or change the language grammar. The default completion method remains useful without any provider connection.
+
+
+## Filesystem provider and CLI pipeline
+
+The CLI registers a concrete `FilesystemProvider` for provider-backed pipeline mutations. It converts filesystem resource locations to absolute paths only inside the adapter and delegates create, copy, move, delete, and write operations to the existing command managers. This preserves their batch preflight, rollback, symlink protections, dry-run behavior, and reversible-delete semantics rather than maintaining a second filesystem implementation.
+
+Before the first pipeline command runs, the CLI constructs a provider plan for all provider-backed stages and asks the registry to preview it. The adapter's side-effect-free validation hook checks operation parameters and resource ownership during this preflight. At execution time, each stage is planned again with its actual preceding-stage output and executed through the registry. The adapter retains and returns the original command report so per-item statuses, byte counts, recovery metadata, and diagnostics remain part of the CLI response.
+
+Pure language transformations (`where`, `take`, `skip`, `reverse`, and `sort`) remain provider-neutral and operate directly on resource descriptors. The filesystem adapter currently supports mutating operations only; provider-level `discover` and `read` are not yet exposed. Initial CLI discovery commands still produce typed filesystem descriptors that feed the provider-backed stages.
