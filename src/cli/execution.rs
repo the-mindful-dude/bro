@@ -213,3 +213,24 @@ impl PipelineContextClone for AppContext {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filesystem_stages_reject_provider_resources_without_filesystem_locations() {
+        let resource = ResourceDescriptor::new("users/42", "database_row", Some("db://users/42")).unwrap();
+        let error = filesystem_paths(&[resource]).unwrap_err();
+        assert!(error.to_string().contains("no filesystem path"));
+    }
+
+    #[test]
+    fn filesystem_adapter_rejects_relative_adapter_paths() {
+        let resource = ResourceDescriptor::new("temporary-file", "file", Some("opaque://temporary-file"))
+            .unwrap()
+            .with_attribute("filesystem_path", "relative/file.txt");
+        let error = filesystem_paths(&[resource]).unwrap_err();
+        assert!(error.to_string().contains("non-absolute path"));
+    }
+}
