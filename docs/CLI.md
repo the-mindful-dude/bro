@@ -101,6 +101,10 @@ Find and list publish the resources they discover. Create publishes successfully
 
 A command that cannot provide this contract cannot be used as a pipeline source. Unknown output schema versions are rejected rather than guessed. The existing command-specific data field and outer response schema remain available for compatibility.
 
+## Shell completion
+
+Generate shell integration with **bro completions bash|zsh|fish|powershell**, then add the output to the shell's startup configuration. Tab completion covers commands, nested selectors, flags, filesystem paths, **where** fields and operators, and pipeline stages. Fuzzy matching also suggests a likely command for a small typo, such as **bro copu<TAB>** suggesting **copy**. See the [shell completion guide](commands/completions.md) for installation steps.
+
 ## Global options
 
 - `-f, --force`: replace conflicting destinations for copy and move; for create, replace an existing regular file with an empty file; for write, replace existing file content.
