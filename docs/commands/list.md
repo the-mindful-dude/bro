@@ -18,6 +18,7 @@ bro list . -r
 bro list file ./src/ -r
 bro list dir . --verbose
 bro list . -r -e node_modules -e target
+bro list . -r -e '**/cache/**'
 bro list . -r where type = file and extension = rs
 ```
 
