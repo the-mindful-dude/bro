@@ -62,6 +62,8 @@ pub(crate) enum Commands {
     Config(ConfigCommand),
     #[command(subcommand)]
     Env(EnvCommand),
+    /// Generate shell completion scripts.
+    Completions,
 }
 
 impl Commands {
