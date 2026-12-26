@@ -260,3 +260,23 @@ Before a delete batch starts, bro checks every path, explicit resource type, dup
 ## Recovery lifecycle
 
 Use `bro recover list [DIR]` to inspect quarantined resources recursively. Use `bro recover purge [DIR] --older-than 30d --yes` to permanently remove entries older than a selected age, or `bro recover purge --all --yes` to purge all entries under the selected directory. Purge is explicit, requires confirmation, and supports `--dry-run`. See [recover](commands/recover.md).
+
+
+## Recovery lifecycle
+
+Restore current quarantine entries directly to their original sibling path:
+
+```bash
+bro restore .bro-trash-123-456-0-notes.txt
+bro restore "$RECOVERY_PATH" ./archive/restored-notes.txt
+```
+
+For legacy recovery names without an encoded original basename, provide the destination explicitly. To configure a retention threshold and apply it only when requested:
+
+```bash
+bro config set recovery.retention_days 30
+bro recover purge --retention --yes --dry-run
+bro recover purge --retention --yes
+```
+
+Retention cleanup is never automatic. Every permanent purge requires explicit scope and `--yes`.
