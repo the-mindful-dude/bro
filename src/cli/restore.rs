@@ -147,8 +147,8 @@ mod tests {
         )?;
         assert_eq!(fs::read_to_string(original)?, "recover this");
         assert_eq!(report.data.as_ref().unwrap()["status"], "restored");
-        assert_eq!(report.output.as_ref().unwrap().resources.len(), 1);
-        assert_eq!(report.output.as_ref().unwrap().resources[0].resource_type, ResourceType::File);
+        assert_eq!(report.output.as_ref().unwrap().items.len(), 1);
+        assert_eq!(report.output.as_ref().unwrap().items[0].kind.as_str(), "file");
         Ok(())
     }
 
