@@ -97,6 +97,7 @@ pub fn lex(source: &str) -> LexResult {
         let punctuation = match ch {
             '(' => Some((TokenKind::LeftParen, "(".to_owned(), ch.len_utf8())),
             ')' => Some((TokenKind::RightParen, ")".to_owned(), ch.len_utf8())),
+            '=' if bytes.get(cursor + 1) == Some(&b'=') => Some((TokenKind::Equal, "==".to_owned(), 2)),
             '=' => Some((TokenKind::Equal, "=".to_owned(), ch.len_utf8())),
             '>' if bytes.get(cursor + 1) == Some(&b'=') => Some((TokenKind::GreaterEqual, ">=".to_owned(), 2)),
             '>' => Some((TokenKind::Greater, ">".to_owned(), ch.len_utf8())),
@@ -188,6 +189,7 @@ pub struct PipelineStage {
     pub command: String,
     pub tokens: Vec<Token>,
     pub range: TextRange,
+    pub expression: Option<WhereExpression>,
 }
 
 /// Parsed source document with recoverable diagnostics.
@@ -195,6 +197,184 @@ pub struct PipelineStage {
 pub struct Document {
     pub stages: Vec<PipelineStage>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+/// One provider-neutral predicate in a `where` expression.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WherePredicate {
+    pub field: String,
+    pub operator: String,
+    pub value: String,
+    pub range: TextRange,
+}
+
+/// Boolean `where` expression. AND has higher precedence than OR.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WhereExpression {
+    Predicate(WherePredicate),
+    And { left: Box<WhereExpression>, right: Box<WhereExpression>, range: TextRange },
+    Or { left: Box<WhereExpression>, right: Box<WhereExpression>, range: TextRange },
+    Group { expression: Box<WhereExpression>, range: TextRange },
+}
+
+impl WhereExpression {
+    pub fn range(&self) -> TextRange {
+        match self {
+            Self::Predicate(predicate) => predicate.range,
+            Self::And { range, .. } | Self::Or { range, .. } | Self::Group { range, .. } => *range,
+        }
+    }
+}
+
+struct WhereParser<'a> {
+    tokens: &'a [Token],
+    index: usize,
+}
+
+impl WhereParser<'_> {
+    fn peek(&self) -> Option<&Token> { self.tokens.get(self.index) }
+
+    fn peek_word(&self, value: &str) -> bool {
+        self.peek().is_some_and(|token| is_word(token, value))
+    }
+
+    fn parse_or(&mut self) -> Result<WhereExpression, Diagnostic> {
+        let mut expression = self.parse_and()?;
+        while self.peek_word("or") {
+            self.index += 1;
+            let right = self.parse_and()?;
+            let range = TextRange::new(expression.range().start, right.range().end);
+            expression = WhereExpression::Or {
+                left: Box::new(expression),
+                right: Box::new(right),
+                range,
+            };
+        }
+        Ok(expression)
+    }
+
+    fn parse_and(&mut self) -> Result<WhereExpression, Diagnostic> {
+        let mut expression = self.parse_primary()?;
+        while self.peek_word("and") {
+            self.index += 1;
+            let right = self.parse_primary()?;
+            let range = TextRange::new(expression.range().start, right.range().end);
+            expression = WhereExpression::And {
+                left: Box::new(expression),
+                right: Box::new(right),
+                range,
+            };
+        }
+        Ok(expression)
+    }
+
+    fn parse_primary(&mut self) -> Result<WhereExpression, Diagnostic> {
+        if self.peek().is_some_and(|token| token.kind == TokenKind::LeftParen) {
+            let open = self.peek().expect("checked above").range;
+            self.index += 1;
+            let expression = self.parse_or()?;
+            let Some(close) = self.peek().filter(|token| token.kind == TokenKind::RightParen) else {
+                return Err(Diagnostic::error(
+                    "PARSE_WHERE_UNCLOSED_GROUP",
+                    "unclosed '(' in where expression",
+                    open,
+                    Some("Add a matching ')' to close this expression group."),
+                ));
+            };
+            let range = TextRange::new(open.start, close.range.end);
+            self.index += 1;
+            return Ok(WhereExpression::Group { expression: Box::new(expression), range });
+        }
+
+        let Some(field) = self.peek().filter(|token| token.kind == TokenKind::Word) else {
+            let range = self.peek().map(|token| token.range).unwrap_or_default();
+            return Err(Diagnostic::error(
+                "PARSE_WHERE_EXPECTED_FIELD",
+                "expected a predicate field in where expression",
+                range,
+                Some("Use a field such as type, name, location, or attribute.KEY."),
+            ));
+        };
+        let field = field.clone();
+        self.index += 1;
+
+        let Some(operator) = self.peek() else {
+            return Err(Diagnostic::error(
+                "PARSE_WHERE_EXPECTED_OPERATOR",
+                "where predicate is missing an operator",
+                field.range,
+                Some("Add an operator such as =, contains, starts-with, or >."),
+            ));
+        };
+        let operator_text = match operator.kind {
+            TokenKind::Equal => "=",
+            TokenKind::NotEqual => "!=",
+            TokenKind::Greater => ">",
+            TokenKind::GreaterEqual => ">=",
+            TokenKind::Less => "<",
+            TokenKind::LessEqual => "<=",
+            TokenKind::Word if matches!(operator.value.as_str(), "contains" | "starts-with" | "ends-with") => operator.value.as_str(),
+            _ => {
+                return Err(Diagnostic::error(
+                    "PARSE_WHERE_INVALID_OPERATOR",
+                    "unsupported where predicate operator",
+                    operator.range,
+                    Some("Use =, !=, >, >=, <, <=, contains, starts-with, or ends-with."),
+                ));
+            }
+        }.to_owned();
+        self.index += 1;
+
+        let Some(value) = self.peek().filter(|token| matches!(token.kind, TokenKind::Word | TokenKind::String)) else {
+            let range = self.peek().map(|token| token.range).unwrap_or(operator.range);
+            return Err(Diagnostic::error(
+                "PARSE_WHERE_EXPECTED_VALUE",
+                "where predicate is missing a value",
+                range,
+                Some("Add a value after the predicate operator."),
+            ));
+        };
+        let value = value.clone();
+        self.index += 1;
+        let range = TextRange::new(field.range.start, value.range.end);
+        Ok(WhereExpression::Predicate(WherePredicate {
+            field: field.value,
+            operator: operator_text,
+            value: value.value,
+            range,
+        }))
+    }
+}
+
+fn parse_where_expression(tokens: &[Token]) -> Result<WhereExpression, Diagnostic> {
+    let Some(keyword) = tokens.first() else {
+        return Err(Diagnostic::error(
+            "PARSE_WHERE_EMPTY",
+            "where clause is missing its expression",
+            TextRange::default(),
+            Some("Add a predicate, for example 'where type = file'."),
+        ));
+    };
+    let expression_tokens = &tokens[1..];
+    if expression_tokens.is_empty() {
+        return Err(Diagnostic::error(
+            "PARSE_WHERE_EMPTY",
+            "where clause is missing its expression",
+            keyword.range,
+            Some("Add a predicate, for example 'where type = file'."),
+        ));
+    }
+    let mut parser = WhereParser { tokens: expression_tokens, index: 0 };
+    let expression = parser.parse_or()?;
+    if let Some(unexpected) = parser.peek() {
+        return Err(Diagnostic::error(
+            "PARSE_WHERE_UNEXPECTED_TOKEN",
+            format!("unexpected token '{}' in where expression", unexpected.value),
+            unexpected.range,
+            Some("Check the predicate value, boolean connector, and parentheses."),
+        ));
+    }
+    Ok(expression)
 }
 
 const PIPELINE_COMMANDS: &[&str] = &[
@@ -229,18 +409,30 @@ pub fn parse(source: &str) -> Document {
     }
 
     let mut groups: Vec<Vec<Token>> = vec![Vec::new()];
+    let mut parenthesis_depth = 0usize;
     for (index, token) in lexed.tokens.iter().enumerate() {
         let previous_group_has_tokens = groups.last().is_some_and(|group| !group.is_empty());
         let next_is_stage = lexed.tokens.get(index + 1).is_some_and(|next| {
             next.kind == TokenKind::Word && PIPELINE_COMMANDS.contains(&next.value.as_str())
         });
-        let starts_where = is_word(token, "where") && groups.len() == 1 && previous_group_has_tokens;
-        let starts_pipeline_stage = is_word(token, "and") && next_is_stage && previous_group_has_tokens;
+        let starts_where = parenthesis_depth == 0
+            && is_word(token, "where")
+            && groups.len() == 1
+            && previous_group_has_tokens;
+        let starts_pipeline_stage = parenthesis_depth == 0
+            && is_word(token, "and")
+            && next_is_stage
+            && previous_group_has_tokens;
 
         if starts_where || starts_pipeline_stage {
             groups.push(Vec::new());
         } else {
             groups.last_mut().expect("initial group exists").push(token.clone());
+            match token.kind {
+                TokenKind::LeftParen => parenthesis_depth += 1,
+                TokenKind::RightParen => parenthesis_depth = parenthesis_depth.saturating_sub(1),
+                _ => {}
+            }
         }
     }
 
@@ -261,10 +453,22 @@ pub fn parse(source: &str) -> Document {
             ));
             continue;
         }
+        let expression = if first.value == "where" {
+            match parse_where_expression(&group) {
+                Ok(expression) => Some(expression),
+                Err(diagnostic) => {
+                    diagnostics.push(diagnostic);
+                    None
+                }
+            }
+        } else {
+            None
+        };
         stages.push(PipelineStage {
             command: first.value.clone(),
             tokens: group,
             range,
+            expression,
         });
     }
 
