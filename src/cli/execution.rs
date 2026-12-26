@@ -8,15 +8,17 @@ use super::copy::CopyManager;
 use super::create::CreateManager;
 use super::delete::DeleteManager;
 use super::r#move::MoveManager;
-use super::write::WriteManager;
+use super::filesystem_provider::{FilesystemProvider, request_for_stage};
 use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, parse_typed_value};
 use crate::utils::diagnostics::format_error;
 use crate::language::{PipelineStage, SortDirection, SortField};
+use crate::provider::{ExecutionPlan, ProviderRegistry, ResourceProvider, plan_operation};
 use crate::output::{contract::ResourceDescriptor, filesystem::ResourceType, report::{CommandReport, MessageLevel}};
 use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 fn validate_pipeline_plan(first: &Commands, stages: &[PipelineStage]) -> anyhow::Result<()> {
     let mut known_output = first.known_output_types();
@@ -110,6 +112,23 @@ pub(crate) fn execute_env_command(action: EnvCommand, config: &mut ConfigFile, p
 
 pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineStage>) -> anyhow::Result<CommandReport> {
     validate_pipeline_plan(&first, &stages)?;
+
+    // Resolve every provider-backed stage before the first command can mutate
+    // resources. The preview uses empty inputs because pipeline outputs are
+    // data-dependent; actual ownership and resource validation is repeated
+    // against each stage's live inputs immediately before execution.
+    let filesystem: Arc<dyn ResourceProvider> =
+        Arc::new(FilesystemProvider::new(context.clone_for_pipeline()));
+    let mut providers = ProviderRegistry::new();
+    providers.register(filesystem.clone())?;
+    let mut provider_preflight = ExecutionPlan::new();
+    for stage in &stages {
+        if let Some(request) = request_for_stage(stage, &[])? {
+            provider_preflight.push(plan_operation(filesystem.as_ref(), request)?);
+        }
+    }
+    providers.preview(&provider_preflight)?;
+
     let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
     let first_name = first.name().to_string();
     let current = Application::new(context.clone_for_pipeline()).execute(first)?;
@@ -126,7 +145,7 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
             continue;
         }
         validate_stage_input(&stage, &resources)?;
-        let report = execute_pipeline_stage(context, &stage, &resources)?;
+        let report = execute_pipeline_stage(context, &providers, &stage, &resources)?;
         let stage_name = stage.name().to_string();
         resources = resources_from_report(&report, &stage_name)?;
         final_output = report.output.clone();
@@ -174,6 +193,7 @@ fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceDescriptor])
 
 fn execute_pipeline_stage(
     context: &AppContext,
+    providers: &ProviderRegistry,
     stage: &PipelineStage,
     resources: &[ResourceDescriptor],
 ) -> anyhow::Result<CommandReport> {
@@ -213,25 +233,24 @@ fn execute_pipeline_stage(
                 selected,
             ))
         }
-        PipelineStage::CopyTo(destination) => CopyManager.execute_pipeline(
-            context, filesystem_paths(resources)?, destination.clone(),
-        ),
-        PipelineStage::MoveTo(destination) => MoveManager.execute_pipeline(
-            context, filesystem_paths(resources)?, destination.clone(),
-        ),
-        PipelineStage::Delete(kind) => DeleteManager.execute_pipeline(
-            context,
-            filesystem_paths(resources)?,
-            kind.as_deref().map(|value| ResourceType::parse(value).context("filesystem delete stages support only file and directory resources")).transpose()?,
-        ),
-        PipelineStage::Create(kind, name) => CreateManager.execute_pipeline(
-            context,
-            filesystem_paths(resources)?.into_iter().map(|path| path.join(name)).collect(),
-            ResourceType::parse(kind).context("filesystem create stages support only file and directory resources")?,
-        ),
-        PipelineStage::Write(content) => WriteManager.execute_pipeline(
-            context, filesystem_paths(resources)?, content.clone(),
-        ),
+        PipelineStage::CopyTo(_) | PipelineStage::MoveTo(_) | PipelineStage::Delete(_)
+        | PipelineStage::Create(_, _) | PipelineStage::Write(_) => {
+            let provider = providers.get("filesystem")
+                .context("filesystem provider was not registered for this pipeline")?;
+            let request = request_for_stage(stage, resources)?
+                .context("expected a provider-backed filesystem stage")?;
+            let planned = plan_operation(provider.as_ref(), request)?;
+            let mut plan = ExecutionPlan::new();
+            plan.push(planned);
+            let mut results = providers.execute(&plan)?;
+            let output = results.pop()
+                .context("filesystem provider returned no execution result")?.output;
+            Ok(selection_report(
+                stage.name(),
+                format!("executed {} through filesystem provider", stage.name()),
+                output,
+            ))
+        },
     }
 }
 
@@ -253,22 +272,6 @@ pub(crate) fn selection_report(operation: &str, description: String, resources: 
     }));
     report.output = Some(crate::output::contract::CommandOutput::new(resources));
     report
-}
-
-fn filesystem_paths(resources: &[ResourceDescriptor]) -> anyhow::Result<Vec<PathBuf>> {
-    resources.iter().map(|resource| {
-        anyhow::ensure!(
-            resource.provider.as_deref() == Some("filesystem"),
-            "pipeline stage requires a filesystem resource, but '{}' is provided by {:?}; use a stage supported by that provider",
-            resource.id,
-            resource.provider.as_deref().unwrap_or("an unspecified provider")
-        );
-        let location = resource.location.as_deref()
-            .with_context(|| format!("filesystem resource '{}' has no location", resource.id))?;
-        let path = PathBuf::from(location);
-        anyhow::ensure!(path.is_absolute(), "filesystem resource '{}' has a non-absolute filesystem location: {}", resource.id, path.display());
-        Ok(path)
-    }).collect()
 }
 
 pub(crate) fn resources_from_report(report: &CommandReport, command: &str) -> anyhow::Result<Vec<ResourceDescriptor>> {
