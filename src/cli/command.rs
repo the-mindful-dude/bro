@@ -509,7 +509,7 @@ mod tests {
 
     #[test]
     fn name_and_path_predicates_filter_typed_resources() {
-        let resources = vec![
+        let resources = [
             ResourceRef::new("/workspace/src/main.rs", ResourceType::File),
             ResourceRef::new("/workspace/src/lib.rs", ResourceType::File),
             ResourceRef::new("/workspace/docs/readme.md", ResourceType::File),
