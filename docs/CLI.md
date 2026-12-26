@@ -111,7 +111,7 @@ Generate shell integration with **bro completions bash|zsh|fish|powershell**, th
 - `-r, --recursive`: remove non-empty directories during delete; include nested directories when listing.
 - `-v, --verbose`: show additional diagnostics. For `list`, show direct-child file/directory counts for each directory and human-readable sizes.
 - `-q, --quiet`: suppress routine human-readable messages. Errors remain visible.
-- `-e, --exclude <NAME>`: exclude a file or directory by name. Repeat the option to exclude multiple names. A value containing a path separator matches that root-relative path.
+- `-e, --exclude <PATTERN>`: exclude a file or directory by basename or root-relative path. Supports `*` (within one path segment), `?` (one character), and `**` (across directories). Repeat the option for multiple patterns.
 - `--exclude-defaults`: exclude common generated or dependency directories such as `node_modules`, `target`, `obj`, `bin`, `dist`, `.git`, and caches. Applies to both `find` and `list`.
 - `-y, --yes`: reserved for commands that require confirmation; current filesystem commands do not prompt.
 - `--json`: emit the shared JSON response envelope for all implemented commands.
@@ -207,7 +207,7 @@ The shorthand form lists both files and directories. All forms default to the cu
 
 Use `--verbose` to show the direct file and directory counts for the root and every displayed directory. Counts include only immediate children, not descendants. Verbose output also shows the size of each file and the recursive aggregate size of each directory.
 
-List and find share `-e, --exclude` and `--exclude-defaults`. Exclusion names are matched against entry names; values containing a path separator match a root-relative path. The default exclusion set skips common generated/dependency directories, including `node_modules`, `target`, `obj`, `bin`, `dist`, and cache folders.
+List and find share `-e, --exclude` and `--exclude-defaults`. Exclusions support shell-style glob patterns: `*.log` matches log files by name, `src/**/*.generated.ts` matches generated TypeScript files below `src`, and `**/cache/**` matches cache trees. `*` and `?` do not cross path separators; `**` does. Path patterns can match at any directory boundary. The default exclusion set skips common generated/dependency directories, including `node_modules`, `target`, `obj`, `bin`, `dist`, and cache folders.
 
 Traversal uses a live spinner and emits results incrementally in batches. `--json` suppresses the interactive display and emits the final structured response instead.
 
