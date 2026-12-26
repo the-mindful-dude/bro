@@ -91,15 +91,15 @@ pub(crate) struct CopyManager;
 
 impl CopyArgs {
     pub(crate) fn into_provider_request(self, context: &AppContext) -> anyhow::Result<bro::provider::OperationRequest> {
-        let (sources, destination) = match self.action {
-            Some(CopyCommands::File { sources, to }) => (sources, to),
-            Some(CopyCommands::Dir { source, to }) => (vec![source], to),
+        let (sources, destination, kind) = match self.action {
+            Some(CopyCommands::File { sources, to }) => (sources, to, Some("file")),
+            Some(CopyCommands::Dir { source, to }) => (vec![source], to, Some("directory")),
             None => match self.to {
-                Some(destination) if !self.paths.is_empty() => (self.paths, destination),
+                Some(destination) if !self.paths.is_empty() => (self.paths, destination, None),
                 Some(_) => anyhow::bail!("provide at least one source path before --to"),
                 None if self.paths.len() == 2 => {
                     let mut paths = self.paths.into_iter();
-                    (vec![paths.next().expect("length checked")], paths.next().expect("length checked"))
+                    (vec![paths.next().expect("length checked")], paths.next().expect("length checked"), None)
                 }
                 None => anyhow::bail!("use 'bro copy <SOURCE> <DESTINATION>' for one source, or provide --to/-t when copying multiple sources"),
             },
@@ -113,9 +113,11 @@ impl CopyArgs {
                 path.to_string_lossy().into_owned(), kind, Some(path.to_string_lossy().into_owned())
             )?.with_provider("filesystem"))
         }).collect::<anyhow::Result<Vec<_>>>()?;
-        Ok(bro::provider::OperationRequest::new(bro::provider::OperationKind::Copy)
+        let mut request = bro::provider::OperationRequest::new(bro::provider::OperationKind::Copy)
             .with_inputs(inputs)
-            .with_parameter("destination", context.resolve_path(destination).to_string_lossy().into_owned()))
+            .with_parameter("destination", context.resolve_path(destination).to_string_lossy().into_owned());
+        if let Some(kind) = kind { request = request.with_parameter("kind", kind); }
+        Ok(request)
     }
 }
 
@@ -153,6 +155,20 @@ impl CopyManager {
                 ),
             },
         }
+    }
+
+    pub(crate) fn execute_provider(
+        &self,
+        context: &AppContext,
+        sources: Vec<PathBuf>,
+        destination: PathBuf,
+        expected: Option<ResourceType>,
+    ) -> anyhow::Result<CommandReport> {
+        let expected = expected.map(|kind| match kind {
+            ResourceType::File => CopyResourceType::File,
+            ResourceType::Directory => CopyResourceType::Directory,
+        });
+        self.copy_many(context, sources, destination, expected)
     }
 
     pub(crate) fn execute_pipeline(
