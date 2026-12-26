@@ -9,7 +9,7 @@ use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, parse_typed_value};
 use crate::utils::diagnostics::format_error;
 use crate::language::{PipelineStage, SortDirection, SortField};
-use crate::provider::{ExecutionPlan, ProviderRegistry, ResourceProvider, plan_operation};
+use bro::provider::{ExecutionPlan, ProviderRegistry, ResourceProvider, plan_operation};
 use crate::output::{contract::ResourceDescriptor, report::{CommandReport, MessageLevel}};
 use std::path::Path;
 use anyhow::{Context, bail};
