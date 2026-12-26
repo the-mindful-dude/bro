@@ -11,12 +11,31 @@ bro completions fish
 bro completions powershell
 ~~~
 
-Add the emitted integration to the shell's startup configuration:
+The completion command prints the exact shell integration. Install it with the corresponding command:
 
-- **Bash:** add the output of **bro completions bash** to **~/.bashrc**, then run **source ~/.bashrc**.
-- **Zsh:** add the output of **bro completions zsh** to **~/.zshrc**, then run **source ~/.zshrc**.
-- **Fish:** save the output of **bro completions fish** as **~/.config/fish/completions/bro.fish**.
-- **PowerShell:** add the output of **bro completions powershell** to the PowerShell profile, then reload the profile.
+~~~bash
+bro completions bash >> ~/.bashrc
+source ~/.bashrc
+
+bro completions zsh >> ~/.zshrc
+source ~/.zshrc
+~~~
+
+For Fish:
+
+~~~fish
+mkdir -p ~/.config/fish/completions
+bro completions fish > ~/.config/fish/completions/bro.fish
+~~~
+
+For PowerShell, append the generated script to your profile and reload it:
+
+~~~powershell
+bro completions powershell >> $PROFILE
+. $PROFILE
+~~~
+
+Completion is not enabled automatically just by installing bro. Run the matching installation command once for each shell environment you use.
 
 The generated script calls bro's internal completion endpoint for each Tab request. It does not need network access or a separate completion package.
 
