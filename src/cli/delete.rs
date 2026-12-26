@@ -311,6 +311,19 @@ mod tests {
     }
 
     #[test]
+    fn recovery_paths_require_explicit_permanent_deletion() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let original = temp.path().join("item.txt");
+        fs::write(&original, "payload")?;
+        let recovery = quarantine(&original)?;
+        let ctx = context(temp.path().to_path_buf());
+        assert!(preflight_delete_batch(&ctx, vec![recovery.clone()], None, true, false).is_err());
+        assert!(recovery.exists());
+        assert!(preflight_delete_batch(&ctx, vec![recovery.clone()], None, true, true).is_ok());
+        Ok(())
+    }
+
+    #[test]
     fn typed_delete_rejects_wrong_resource_before_mutation() -> anyhow::Result<()> {
         let temp = tempdir()?;
         fs::write(temp.path().join("file.txt"), "keep")?;
