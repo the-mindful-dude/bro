@@ -34,3 +34,11 @@ bro move file main.ts --to archive/main.ts --force
 - A move across filesystem boundaries may fail; bro does not silently emulate it with copy-and-delete.
 - Multiple sources cannot target one exact file path.
 - Symbolic-link destinations are rejected.
+
+## Batch safety
+
+bro validates all sources and resolved destinations before moving the first item. Known conflicts, missing sources, incompatible types, duplicate destination names, and attempts to target another source in the same batch reject the whole batch without moving any source.
+
+With `--force`, an existing compatible destination is first renamed to a temporary sibling backup. bro then renames the source into place. If that move fails, bro attempts to restore the previous destination before returning the error. This is especially important for cross-filesystem rename failures: the old destination is not deliberately deleted before the move is attempted.
+
+A successful replacement removes the temporary backup. If the process is forcibly terminated between staging and completion, a hidden `.bro-backup-*` sibling may remain; inspect it before removing it. Batch preflight cannot prevent filesystem changes made concurrently by another process after validation.
