@@ -23,8 +23,8 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Parse source buffers directly instead of requiring shell-tokenized `OsString` input (initial pipeline-stage parser).
 - [x] Preserve quoting, escapes, parentheses, pipeline separators, and `where` boolean precedence in the source lexer/parser.
 - [x] Add parser recovery and structured diagnostics for empty/incomplete input and malformed pipeline stages.
-- [ ] Define structured diagnostics with stable codes, severity, primary spans, related spans, and help.
-- [ ] Provide checked source-offset and line/column conversion helpers.
+- [x] Define structured diagnostics with stable codes, severity, primary byte spans, and actionable help; related spans remain open.
+- [x] Provide UTF-8-safe source-offset and line/column conversion helpers with clamping at invalid positions.
 - [ ] Keep the existing CLI parser working as a compatibility adapter over shared grammar/semantics.
 - [x] Add unit and integration tests for partial input, malformed input, Unicode offsets, quoting, escapes, boolean precedence, and parser recovery.
 
@@ -41,7 +41,7 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [ ] Expand hover documentation to every command subcommand and positional argument.
 - [x] Support incomplete source as a normal editor state.
 - [x] Bounds-check cursor offsets and consistently use UTF-8 byte positions.
-- [ ] Expand fixture/golden coverage for every command and semantic error; current unit and integration tests cover core analysis, completion, hover, malformed/partial input, and Unicode.
+- [ ] Expand fixture/golden coverage for every command and semantic error; analysis now diagnoses unknown commands, invalid where fields/operators, and malformed numeric metadata, with focused regression coverage.
 - [x] Keep transport and UI concerns out of the core service API.
 
 ## Phase 4 — Provider-neutral execution and planning
