@@ -1,7 +1,6 @@
 use crate::app::context::AppContext;
 use crate::output::{filesystem::{ResourceRef, ResourceType as OutputResourceType}, report::CommandReport};
-use crate::utils::diagnostics::format_message;
-use anyhow::{Context, bail};
+use anyhow::Context;
 use clap::{Args, Subcommand};
 use serde::Serialize;
 use std::fs;
