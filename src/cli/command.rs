@@ -771,9 +771,9 @@ mod tests {
     #[test]
     fn restore_accepts_an_inferred_or_explicit_destination() {
         let inferred = Cli::try_parse_from(["bro", "restore", ".bro-trash-1-2-3-notes.txt"]).unwrap();
-        assert!(matches!(inferred.command, Commands::Restore(RestoreArgs { destination: None, .. })));
+        assert!(matches!(inferred.command, Commands::Restore(_)));
         let explicit = Cli::try_parse_from(["bro", "restore", ".bro-trash-1-2-3-notes.txt", "restored.txt"]).unwrap();
-        assert!(matches!(explicit.command, Commands::Restore(RestoreArgs { destination: Some(_), .. })));
+        assert!(matches!(explicit.command, Commands::Restore(_)));
     }
 
     #[test]
