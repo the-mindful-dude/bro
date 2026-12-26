@@ -795,7 +795,8 @@ mod tests {
     fn standalone_where_starts_a_pipeline_and_boolean_and_is_not_a_stage_separator() -> anyhow::Result<()> {
         let args = ["bro", "list", ".", "where", "type", "=", "file", "and", "extension", "=", "rs", "or", "name", "contains", "README", "and", "copy", "to", "backup/"].map(OsString::from);
         let segments = split_pipeline(&args)?;
-        assert_eq!(segments.len(), 2);
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[2][0], OsString::from("copy"));
         let expression = PipelineStage::parse(&segments[1])?;
         assert!(matches!(expression, PipelineStage::Where(_)));
         assert!(matches!(WhereExpr::parse(&segments[1])?, WhereExpr::Or(_, _)));
