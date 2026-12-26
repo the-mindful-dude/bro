@@ -14,7 +14,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -394,23 +394,76 @@ pub(crate) fn run_cli() -> ExitCode {
 }
 
 
-fn execute_config_command(action: ConfigCommand, config: &mut ConfigFile, path: &PathBuf) -> CommandReport {
- let mut report=CommandReport::empty();
- match action {
-  ConfigCommand::Set{key,value}=>{let value=parse_typed_value(&value);if let Err(e)=config.set_setting(&key,value.clone()).and_then(|_|config.save(path)){return CommandReport::failure(format!("{e:#}"))}report.success(format!("Set config '{key}'"));report.data=Some(json!({"key":key,"value":value}));},
-  ConfigCommand::Get{key}=>match config.get_setting(&key){Some(v)=>{report.info(format!("{key} = {v}"));report.data=Some(json!({"key":key,"value":v}));},None=>return CommandReport::failure(format!("config key '{key}' is not set"))},
-  ConfigCommand::List=>{report.info(serde_json::to_string_pretty(&config.settings).unwrap_or_else(|_|"{}".into()));report.data=Some(Value::Object(config.settings.clone()));},
-  ConfigCommand::Unset{key}=>{if !config.unset_setting(&key){return CommandReport::failure(format!("config key '{key}' is not set"))}if let Err(e)=config.save(path){return CommandReport::failure(format!("{e:#}"))}report.success(format!("Removed config '{key}'"));report.data=Some(json!({"key":key,"removed":true}));}
- }report
+fn execute_config_command(action: ConfigCommand, config: &mut ConfigFile, path: &Path) -> CommandReport {
+    let mut report = CommandReport::empty();
+    match action {
+        ConfigCommand::Set { key, value } => {
+            let value = parse_typed_value(&value);
+            if let Err(error) = config.set_setting(&key, value.clone()).and_then(|_| config.save(path)) {
+                return CommandReport::failure(format!("{error:#}"));
+            }
+            report.success(format!("Set config '{key}'"));
+            report.data = Some(json!({"key": key, "value": value}));
+        }
+        ConfigCommand::Get { key } => match config.get_setting(&key) {
+            Some(value) => {
+                report.info(format!("{key} = {value}"));
+                report.data = Some(json!({"key": key, "value": value}));
+            }
+            None => return CommandReport::failure(format!("config key '{key}' is not set")),
+        },
+        ConfigCommand::List => {
+            report.info(serde_json::to_string_pretty(&config.settings).unwrap_or_else(|_| "{}".into()));
+            report.data = Some(Value::Object(config.settings.clone()));
+        }
+        ConfigCommand::Unset { key } => {
+            if !config.unset_setting(&key) {
+                return CommandReport::failure(format!("config key '{key}' is not set"));
+            }
+            if let Err(error) = config.save(path) {
+                return CommandReport::failure(format!("{error:#}"));
+            }
+            report.success(format!("Removed config '{key}'"));
+            report.data = Some(json!({"key": key, "removed": true}));
+        }
+    }
+    report
 }
-fn execute_env_command(action: EnvCommand, config: &mut ConfigFile, path: &PathBuf) -> CommandReport {
- let mut report=CommandReport::empty();
- match action {
-  EnvCommand::Set{name,value}=>{let value=parse_typed_value(&value);if let Err(e)=config.set_env(&name,value.clone()).and_then(|_|config.save(path)){return CommandReport::failure(format!("{e:#}"))}report.success(format!("Set bro env '{name}'"));report.data=Some(json!({"name":name,"value":value}));},
-  EnvCommand::Get{name}=>match config.get_env(&name){Some(v)=>{report.info(format!("{name} = {v}"));report.data=Some(json!({"name":name,"value":v}));},None=>return CommandReport::failure(format!("bro env '{name}' is not set"))},
-  EnvCommand::List=>{report.info(serde_json::to_string_pretty(&config.env).unwrap_or_else(|_|"{}".into()));report.data=Some(Value::Object(config.env.clone()));},
-  EnvCommand::Unset{name}=>{if !config.unset_env(&name){return CommandReport::failure(format!("bro env '{name}' is not set"))}if let Err(e)=config.save(path){return CommandReport::failure(format!("{e:#}"))}report.success(format!("Removed bro env '{name}'"));report.data=Some(json!({"name":name,"removed":true}));}
- }report
+
+fn execute_env_command(action: EnvCommand, config: &mut ConfigFile, path: &Path) -> CommandReport {
+    let mut report = CommandReport::empty();
+    match action {
+        EnvCommand::Set { name, value } => {
+            let value = parse_typed_value(&value);
+            if let Err(error) = config.set_env(&name, value.clone()).and_then(|_| config.save(path)) {
+                return CommandReport::failure(format!("{error:#}"));
+            }
+            report.success(format!("Set bro env '{name}'"));
+            report.data = Some(json!({"name": name, "value": value}));
+        }
+        EnvCommand::Get { name } => match config.get_env(&name) {
+            Some(value) => {
+                report.info(format!("{name} = {value}"));
+                report.data = Some(json!({"name": name, "value": value}));
+            }
+            None => return CommandReport::failure(format!("bro env '{name}' is not set")),
+        },
+        EnvCommand::List => {
+            report.info(serde_json::to_string_pretty(&config.env).unwrap_or_else(|_| "{}".into()));
+            report.data = Some(Value::Object(config.env.clone()));
+        }
+        EnvCommand::Unset { name } => {
+            if !config.unset_env(&name) {
+                return CommandReport::failure(format!("bro env '{name}' is not set"));
+            }
+            if let Err(error) = config.save(path) {
+                return CommandReport::failure(format!("{error:#}"));
+            }
+            report.success(format!("Removed bro env '{name}'"));
+            report.data = Some(json!({"name": name, "removed": true}));
+        }
+    }
+    report
 }
 
 fn split_pipeline(raw: &[OsString]) -> anyhow::Result<Vec<Vec<OsString>>> {
