@@ -101,3 +101,4 @@ See the [CLI reference](docs/CLI.md) for complete syntax and behavior.
 - [Command-by-command documentation](docs/commands/README.md)
 - [Shell completion guide](docs/commands/completions.md)
 - [Core architecture and library API](docs/architecture.md)
+- [Replaceable execution engines](docs/execution-engines.md)
