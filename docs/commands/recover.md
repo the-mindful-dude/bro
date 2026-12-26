@@ -20,7 +20,7 @@ bro recover purge --all --yes
 bro recover purge --all --yes --dry-run
 ```
 
-Purge requires an explicit age threshold or `--all`, and requires global `--yes` because it permanently destroys data. `--dry-run` reports what would be removed without deleting it. Age units are seconds (`s`), minutes (`m`), hours (`h`), days (`d`), and weeks (`w`). Entries with legacy or malformed names are not treated as expired by age-based cleanup; `--all` includes them.
+Purge requires an explicit age threshold or `--all`, and requires global `--yes` because it permanently destroys data. `--dry-run` reports what would be removed without deleting it. Age units are seconds (`s`), minutes (`m`), hours (`h`), days (`d`), and weeks (`w`). Legacy recovery names still encode a timestamp and remain eligible for age-based cleanup, even though their original basename cannot be inferred for restore. Entries with malformed or unparseable timestamps are retained by age-based cleanup; `--all` includes them.
 
 ## Configured retention
 
