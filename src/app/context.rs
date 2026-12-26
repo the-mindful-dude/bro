@@ -44,7 +44,8 @@ impl AppContext {
                 let matches_path = glob_matches(&pattern, &relative)
                     || relative.match_indices('/').any(|(index, _)| glob_matches(&pattern, &relative[index + 1..]));
                 let matches_directory_root = pattern.strip_suffix("/**")
-                    .is_some_and(|directory| glob_matches(directory, &relative));
+                    .is_some_and(|directory| glob_matches(directory, &relative)
+                        || relative.match_indices('/').any(|(index, _)| glob_matches(directory, &relative[index + 1..])));
                 matches_path || matches_directory_root
             } else {
                 name.as_deref().is_some_and(|value| glob_matches(&pattern, value))
