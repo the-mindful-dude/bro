@@ -46,6 +46,31 @@ struct DeletePlan {
 }
 
 impl DeleteArgs {
+    pub(crate) fn into_provider_request(self, context: &AppContext) -> anyhow::Result<bro::provider::OperationRequest> {
+        let (paths, kind) = match self.action {
+            Some(DeleteCommands::File { paths }) => (paths, Some("file")),
+            Some(DeleteCommands::Dir { paths }) => (paths, Some("directory")),
+            None => (self.paths, None),
+        };
+        anyhow::ensure!(!paths.is_empty(), "provide at least one path to delete");
+        let inputs = paths.into_iter().map(|input| {
+            let path = context.resolve_path(input);
+            let metadata = fs::symlink_metadata(&path)
+                .with_context(|| format!("could not inspect '{}'", path.display()))?;
+            let kind = if metadata.file_type().is_dir() { "directory" } else { "file" };
+            Ok(bro::resource::ResourceDescriptor::new(
+                path.to_string_lossy().into_owned(), kind, Some(path.to_string_lossy().into_owned())
+            )?.with_provider("filesystem"))
+        }).collect::<anyhow::Result<Vec<_>>>()?;
+        let mut request = bro::provider::OperationRequest::new(bro::provider::OperationKind::Delete)
+            .with_inputs(inputs)
+            .with_parameter("permanent", self.permanent);
+        if let Some(kind) = kind {
+            request = request.with_parameter("kind", kind);
+        }
+        Ok(request)
+    }
+}
     pub(crate) fn known_output_types(&self) -> Option<Vec<OutputResourceType>> { Some(Vec::new()) }
 }
 
@@ -58,6 +83,20 @@ impl DeleteManager {
             None => (args.paths, None),
         };
         self.delete_many(context, paths, expected, args.permanent)
+    }
+
+    pub(crate) fn execute_provider(
+        &self,
+        context: &AppContext,
+        paths: Vec<PathBuf>,
+        expected: Option<OutputResourceType>,
+        permanent: bool,
+    ) -> anyhow::Result<CommandReport> {
+        let expected = expected.map(|kind| match kind {
+            OutputResourceType::File => DeleteResourceType::File,
+            OutputResourceType::Directory => DeleteResourceType::Directory,
+        });
+        self.delete_many(context, paths, expected, permanent)
     }
 
     pub(crate) fn execute_pipeline(
