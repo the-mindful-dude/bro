@@ -36,6 +36,7 @@ bro list file
 bro list dir . -r
 bro list dir . -r -e node_modules -e docs
 bro list . where type = file and extension = rs or name contains README
+bro list . where type = file and extension = rs or name contains README
 bro list file ./src --exclude-defaults
 bro move main.ts backup.ts
 bro find dir docs/ . and create file README.md and write file "Hello" --force
