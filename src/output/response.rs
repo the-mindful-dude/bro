@@ -1,4 +1,4 @@
-use super::report::CommandReport;
+use super::{contract::CommandOutput, report::CommandReport};
 use crate::utils::time::unix_timestamp_ms;
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +9,8 @@ pub struct CommandResponse {
     pub stdout: Vec<String>,
     pub stderr: Vec<String>,
     pub data: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<CommandOutput>,
     pub metadata: ResponseMetadata,
 }
 
@@ -35,6 +37,7 @@ impl CommandResponse {
             stdout: report.stdout(),
             stderr: report.stderr(),
             data: report.data.clone(),
+            output: report.output.clone(),
             metadata: ResponseMetadata {
                 command: command.into(),
                 cwd: cwd.into(),
@@ -57,6 +60,7 @@ mod tests {
         let mut report = CommandReport::empty();
         report.success("created file");
         report.error("one path failed");
+        report.output = Some(CommandOutput::filesystem([super::super::contract::ResourceRef::new("/workspace/a.txt", super::super::contract::ResourceType::File)]));
 
         let response = CommandResponse::from_report(
             "create",
@@ -74,6 +78,14 @@ mod tests {
         assert_eq!(value["stderr"][0], "one path failed");
         assert_eq!(value["metadata"]["command"], "create");
         assert_eq!(value["metadata"]["cwd"], "/workspace");
+        assert_eq!(value["output"]["schema_version"], 1);
+        assert_eq!(value["output"]["resources"][0]["resource_type"], "file");
         assert!(value["metadata"]["finished_at_unix_ms"].is_number());
+        let legacy = serde_json::json!({
+            "schema_version": 1, "exit_code": 0, "stdout": [], "stderr": [], "data": null,
+            "metadata": { "command": "list", "cwd": ".", "started_at_unix_ms": 1, "finished_at_unix_ms": 2, "duration_ms": 1 }
+        });
+        let decoded: CommandResponse = serde_json::from_value(legacy).expect("legacy response remains readable");
+        assert!(decoded.output.is_none());
     }
 }

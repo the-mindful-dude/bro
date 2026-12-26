@@ -1,5 +1,5 @@
 use crate::app::context::AppContext;
-use crate::output::report::CommandReport;
+use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::CommandReport};
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -103,6 +103,12 @@ impl FindManager {
             report.info(format!("No matches found{} in {}", query.as_ref().map(|value| format!(" for '{value}'")).unwrap_or_default(), root.display()));
             context.ui.info(report.messages.last().map(|message| message.text.as_str()).unwrap_or("No matches found"));
         }
+        report.output = Some(CommandOutput::filesystem(matches.iter().map(|item| {
+            ResourceRef::new(
+                PathBuf::from(&item.path),
+                match item.resource_type { FindType::File => ResourceType::File, FindType::Directory => ResourceType::Directory },
+            )
+        })));
         report.data = Some(serde_json::to_value(FindData {
             query,
             search_from: root.display().to_string(),
@@ -237,6 +243,7 @@ mod tests {
         })?;
         assert_eq!(report.data.as_ref().unwrap()["total"], 1);
         assert_eq!(report.data.as_ref().unwrap()["matches"][0]["resource_type"], "directory");
+        assert_eq!(report.output.as_ref().unwrap().resources[0].resource_type, ResourceType::Directory);
         Ok(())
     }
 

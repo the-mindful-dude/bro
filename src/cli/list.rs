@@ -1,5 +1,5 @@
 use crate::app::context::AppContext;
-use crate::output::report::CommandReport;
+use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType as OutputResourceType}, report::CommandReport};
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -88,6 +88,12 @@ impl ListManager {
             context.ui.info(&message);
             report.info(message);
         }
+        report.output = Some(CommandOutput::filesystem(entries.iter().map(|entry| {
+            ResourceRef::new(
+                PathBuf::from(&entry.path),
+                match entry.resource_type { ResourceType::File => OutputResourceType::File, ResourceType::Directory => OutputResourceType::Directory },
+            )
+        })));
         report.data = Some(serde_json::to_value(ListData {
             resource_type: match listing_kind { ListingKind::Files => "file", ListingKind::Directories => "directory", ListingKind::All => "all" }.into(),
             path: root.display().to_string(),
@@ -264,6 +270,7 @@ mod tests {
         })?;
         assert_eq!(report.data.as_ref().unwrap()["resource_type"], "all");
         assert_eq!(report.data.as_ref().unwrap()["total"], 2);
+        assert_eq!(report.output.as_ref().unwrap().resources.len(), 2);
         Ok(())
     }
 }

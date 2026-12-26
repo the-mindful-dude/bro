@@ -53,7 +53,27 @@ Pipeline stages currently support:
 
 A pipeline runs left to right. All stage syntax is validated before execution, and each stage validates its input types before it performs work. If a stage reports any failure, later stages are not run. Earlier successful items are not rolled back, so a failed multi-item stage can leave its successful changes in place. If a stage receives no resources, later stages are skipped without making changes. Global options may appear anywhere in the pipeline and apply to the entire pipeline. `and` is reserved as a stage separator; use an explicit path such as `./and` for a path with that name.
 
-Pipeline JSON output uses the standard response envelope. Its `data.stages` array contains each stage's status and structured result, and `data.result` contains the last executed stage result.
+Pipeline JSON output uses the standard response envelope. Its data.stages array contains each stage's status, command-specific data, and typed output. data.result contains the last executed stage's command-specific data.
+
+## Command output contract
+
+Every filesystem command publishes a typed output alongside its existing command-specific data. The JSON response exposes it in the top-level output field. Its schema version is independent from the outer response schema and the command-specific data shape.
+
+Version 1 contains a resources array. Each resource has a resolved path and a resource_type of file or directory. Paths are filesystem paths, never shell fragments. Consumers should pass them as path arguments and must not parse terminal output or depend on command-specific data keys.
+
+```json
+{
+  "schema_version": 1,
+  "resources": [
+    { "path": "/workspace/packages", "resource_type": "directory" },
+    { "path": "/workspace/README.md", "resource_type": "file" }
+  ]
+}
+```
+
+Find and list publish the resources they discover. Create publishes successfully created, replaced, already-existing, or planned resources. Copy and move publish successful or planned destination resources. Write publishes successful or planned file targets. Delete publishes an empty resource set because the deleted resources no longer exist.
+
+A command that cannot provide this contract cannot be used as a pipeline source. Unknown output schema versions are rejected rather than guessed. The existing command-specific data field and outer response schema remain available for compatibility.
 
 ## Global options
 

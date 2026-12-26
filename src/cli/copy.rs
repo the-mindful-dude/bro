@@ -1,6 +1,6 @@
 use crate::app::context::AppContext;
 use crate::filesystem::copy::{copy_dir_with_progress, copy_file_with_progress};
-use crate::output::report::CommandReport;
+use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::CommandReport};
 
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
@@ -229,6 +229,16 @@ impl CopyManager {
             }
         };
 
+        report.output = Some(CommandOutput::filesystem(items.iter().filter_map(|item| {
+            if !matches!(item.status, CopyStatus::Copied | CopyStatus::Planned) { return None; }
+            let path = item.destination.as_ref()?;
+            let resource_type = match item.resource_type? {
+                "file" => ResourceType::File,
+                "directory" => ResourceType::Directory,
+                _ => return None,
+            };
+            Some(ResourceRef::new(PathBuf::from(path), resource_type))
+        })));
         report.data = Some(serde_json::to_value(CopyData {
             resource_type,
             total: items.len(),
@@ -622,6 +632,7 @@ mod tests {
             "module"
         );
         assert_eq!(report.data.as_ref().expect("copy data")[ "resource_type" ], "mixed");
+        assert_eq!(report.output.as_ref().unwrap().resources.len(), 2);
         Ok(())
     }
 

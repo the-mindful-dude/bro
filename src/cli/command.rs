@@ -6,7 +6,7 @@ use super::list::ListArgs;
 use super::r#move::MoveArgs;
 use super::write::WriteArgs;
 use crate::app::{application::Application, context::AppContext};
-use crate::output::{report::{CommandReport, MessageLevel}, response::CommandResponse};
+use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::{CommandReport, MessageLevel}, response::CommandResponse};
 use crate::utils::{time::unix_timestamp_ms, ui::Ui};
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
@@ -61,25 +61,13 @@ impl Commands {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ResourceKind { File, Directory }
-impl ResourceKind {
-    fn parse(value: &str) -> Option<Self> {
-        match value { "file" => Some(Self::File), "directory" | "dir" => Some(Self::Directory), _ => None }
-    }
-    fn label(self) -> &'static str { match self { Self::File => "file", Self::Directory => "directory" } }
-    fn cli_name(self) -> &'static str { match self { Self::File => "file", Self::Directory => "dir" } }
-}
-
-#[derive(Debug, Clone)]
-struct PipelineResource { path: PathBuf, kind: ResourceKind }
 
 #[derive(Debug)]
 enum PipelineStage {
     CopyTo(PathBuf),
     MoveTo(PathBuf),
-    Delete(Option<ResourceKind>),
-    Create(ResourceKind, PathBuf),
+    Delete(Option<ResourceType>),
+    Create(ResourceType, PathBuf),
     Write(String),
 }
 
@@ -91,14 +79,14 @@ impl PipelineStage {
             ("move", 3) if tokens[1] == "to" => Ok(Self::MoveTo(PathBuf::from(tokens[2].clone()))),
             ("delete", 1) => Ok(Self::Delete(None)),
             ("delete", 2) => {
-                let kind = tokens[1].to_str().and_then(ResourceKind::parse);
+                let kind = tokens[1].to_str().and_then(ResourceType::parse);
                 match kind {
                     Some(kind) => Ok(Self::Delete(Some(kind))),
                     None => bail!("delete pipeline stage accepts only 'file' or 'dir'"),
                 }
             }
             ("create", 3) => {
-                let kind = tokens[1].to_str().and_then(ResourceKind::parse)
+                let kind = tokens[1].to_str().and_then(ResourceType::parse)
                     .context("create pipeline stage expects 'file' or 'dir'")?;
                 let name = PathBuf::from(tokens[2].clone());
                 if name.is_absolute() || name.components().count() != 1 || !matches!(name.components().next(), Some(Component::Normal(_))) {
@@ -210,7 +198,8 @@ fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineS
     let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
     let first_name = first.name().to_string();
     let current = Application::new(context.clone_for_pipeline()).execute(first)?;
-    let mut resources = resources_from_report(&current);
+    let mut resources = resources_from_report(&current, &first_name)?;
+    let mut final_output = current.output.clone();
     reports.push((first_name, current));
 
     for stage in stages {
@@ -224,9 +213,11 @@ fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineS
         validate_stage_input(&stage, &resources)?;
         let command = command_for_stage(&stage, &resources)?;
         let report = Application::new(context.clone_for_pipeline()).execute(command)?;
-        resources = resources_from_report(&report);
+        let stage_name = stage.name().to_string();
+        resources = resources_from_report(&report, &stage_name)?;
+        final_output = report.output.clone();
         let failed = report.exit_code != 0;
-        reports.push((stage.name().to_string(), report));
+        reports.push((stage_name, report));
         if failed { break; }
     }
 
@@ -245,28 +236,29 @@ fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineS
             }
         }
         final_data = report.data.clone().unwrap_or(Value::Null);
-        stage_data.push(json!({"command": name, "exit_code": report.exit_code, "data": report.data}));
+        stage_data.push(json!({"command": name, "exit_code": report.exit_code, "data": report.data, "output": report.output}));
     }
     combined.data = Some(json!({"stages": stage_data, "result": final_data}));
+    combined.output = final_output;
     Ok(combined)
 }
 
-fn validate_stage_input(stage: &PipelineStage, resources: &[PipelineResource]) -> anyhow::Result<()> {
+fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceRef]) -> anyhow::Result<()> {
     let expected = match stage {
-        PipelineStage::Create(_, _) => Some(ResourceKind::Directory),
-        PipelineStage::Write(_) => Some(ResourceKind::File),
+        PipelineStage::Create(_, _) => Some(ResourceType::Directory),
+        PipelineStage::Write(_) => Some(ResourceType::File),
         PipelineStage::Delete(Some(kind)) => Some(*kind),
         _ => None,
     };
     if let Some(expected) = expected {
-        if let Some(resource) = resources.iter().find(|resource| resource.kind != expected) {
-            bail!("{} stage requires {} input, but previous output contains {}: {}", stage.name(), expected.label(), resource.kind.label(), resource.path.display());
+        if let Some(resource) = resources.iter().find(|resource| resource.resource_type != expected) {
+            bail!("{} stage requires {} input, but previous output contains {}: {}", stage.name(), expected.label(), resource.resource_type.label(), resource.path.display());
         }
     }
     Ok(())
 }
 
-fn command_for_stage(stage: &PipelineStage, resources: &[PipelineResource]) -> anyhow::Result<Commands> {
+fn command_for_stage(stage: &PipelineStage, resources: &[ResourceRef]) -> anyhow::Result<Commands> {
     let mut args = vec![OsString::from("bro")];
     match stage {
         PipelineStage::CopyTo(destination) => {
@@ -302,31 +294,12 @@ fn command_for_stage(stage: &PipelineStage, resources: &[PipelineResource]) -> a
     Ok(parsed.command)
 }
 
-fn resources_from_report(report: &CommandReport) -> Vec<PipelineResource> {
-    let Some(data) = report.data.as_ref() else { return Vec::new(); };
-    let mut output = Vec::new();
-    if let Some(matches) = data.get("matches").and_then(Value::as_array) {
-        for item in matches { push_resource(&mut output, item, "path"); }
-    }
-    if let Some(entries) = data.get("entries").and_then(Value::as_array) {
-        for item in entries { push_resource(&mut output, item, "path"); }
-    }
-    if let Some(items) = data.get("items").and_then(Value::as_array) {
-        for item in items {
-            if item.get("status").and_then(Value::as_str) == Some("failed") { continue; }
-            let key = if item.get("destination").and_then(Value::as_str).is_some() { "destination" } else { "path" };
-            push_resource(&mut output, item, key);
-        }
-    }
-    output
-}
-
-fn push_resource(output: &mut Vec<PipelineResource>, item: &Value, path_key: &str) {
-    let Some(path) = item.get(path_key).and_then(Value::as_str) else { return; };
-    let kind = item.get("resource_type").and_then(Value::as_str)
-        .or_else(|| if path_key == "destination" || item.get("bytes_written").is_some() { Some("file") } else { None })
-        .and_then(ResourceKind::parse);
-    if let Some(kind) = kind { output.push(PipelineResource { path: PathBuf::from(path), kind }); }
+fn resources_from_report(report: &CommandReport, command: &str) -> anyhow::Result<Vec<ResourceRef>> {
+    let output = report.output.as_ref().with_context(|| {
+        format!("command '{command}' did not provide the required typed filesystem output contract")
+    })?;
+    output.validate().with_context(|| format!("invalid output from command '{command}'"))?;
+    Ok(output.resources.clone())
 }
 
 fn write_json(response: &CommandResponse) -> io::Result<()> {
@@ -347,6 +320,25 @@ impl PipelineContextClone for AppContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipeline_consumes_typed_output_instead_of_json_shape() -> anyhow::Result<()> {
+        let mut report = CommandReport::empty();
+        report.data = Some(json!({"matches": [{"path": "wrong.json.path", "resource_type": "file"}]}));
+        report.output = Some(CommandOutput::filesystem([
+            ResourceRef::new("/typed/path", ResourceType::Directory),
+        ]));
+        let resources = resources_from_report(&report, "test")?;
+        assert_eq!(resources, vec![ResourceRef::new("typed/path", ResourceType::Directory)]);
+        Ok(())
+    }
+
+    #[test]
+    fn pipeline_rejects_unknown_output_schema_versions() {
+        let mut report = CommandReport::empty();
+        report.output = Some(CommandOutput { schema_version: 999, resources: Vec::new() });
+        assert!(resources_from_report(&report, "future-command").is_err());
+    }
 
     #[test] fn splits_pipeline_stages() {
         let args = ["bro", "find", "dir", "docs", ".", "and", "copy", "to", "backup/"].map(OsString::from);
@@ -410,11 +402,36 @@ mod tests {
     }
 
     #[test]
+    fn pipelines_can_copy_then_delete_using_the_same_typed_contract() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        std::fs::create_dir(temp.path().join("docs"))?;
+        std::fs::write(temp.path().join("docs/notes.txt"), "needle")?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            force: false, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "find", "file", "needle", "."])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["copy", "to", "backup/"].map(OsString::from))?,
+            PipelineStage::parse(&["delete", "file"].map(OsString::from))?,
+        ];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 0);
+        assert!(temp.path().join("docs/notes.txt").is_file());
+        assert!(!temp.path().join("backup/notes.txt").exists());
+        assert!(report.output.as_ref().unwrap().resources.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn pipeline_directory_stages_use_cli_dir_keyword() -> anyhow::Result<()> {
-        let input = vec![PipelineResource { path: PathBuf::from("parent"), kind: ResourceKind::Directory }];
-        let create = command_for_stage(&PipelineStage::Create(ResourceKind::Directory, PathBuf::from("child")), &input)?;
+        let input = vec![ResourceRef::new("parent", ResourceType::Directory)];
+        let create = command_for_stage(&PipelineStage::Create(ResourceType::Directory, PathBuf::from("child")), &input)?;
         assert!(matches!(create, Commands::Create(_)));
-        let delete = command_for_stage(&PipelineStage::Delete(Some(ResourceKind::Directory)), &input)?;
+        let delete = command_for_stage(&PipelineStage::Delete(Some(ResourceType::Directory)), &input)?;
         assert!(matches!(delete, Commands::Delete(_)));
         Ok(())
     }

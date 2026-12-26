@@ -1,5 +1,5 @@
 use crate::app::context::AppContext;
-use crate::output::report::CommandReport;
+use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::CommandReport};
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -75,6 +75,15 @@ impl MoveManager {
         }
         kinds.sort_unstable(); kinds.dedup();
         let resource_type = expected.map(Kind::label).map(str::to_string).unwrap_or_else(|| if kinds.len() == 1 { kinds[0].to_string() } else if kinds.is_empty() { "unknown".into() } else { "mixed".into() });
+        report.output = Some(CommandOutput::filesystem(items.iter().filter_map(|item| {
+            if !matches!(item.status, Status::Moved | Status::Planned) { return None; }
+            let path = item.destination.as_ref()?;
+            let resource_type = match item.resource_type? {
+                Kind::File => ResourceType::File,
+                Kind::Directory => ResourceType::Directory,
+            };
+            Some(ResourceRef::new(PathBuf::from(path), resource_type))
+        })));
         report.data = Some(serde_json::to_value(Data { resource_type, total: items.len(), succeeded, failed, items })?);
         Ok(report)
     }
@@ -140,7 +149,7 @@ mod tests {
     #[test] fn moves_multiple_sources_into_directory() -> anyhow::Result<()> {
         let t = tempdir()?; fs::write(t.path().join("a"), "a")?; fs::write(t.path().join("b"), "b")?;
         let r = MoveManager.execute(&ctx(t.path().to_path_buf()), MoveArgs { action: None, paths: vec!["a".into(), "b".into()], to: Some("dest/".into()) })?;
-        assert_eq!(r.exit_code, 0); assert!(t.path().join("dest/a").is_file()); assert!(t.path().join("dest/b").is_file()); Ok(())
+        assert_eq!(r.exit_code, 0); assert!(t.path().join("dest/a").is_file()); assert!(t.path().join("dest/b").is_file()); assert_eq!(r.output.as_ref().unwrap().resources.len(), 2); Ok(())
     }
     #[test] fn rejects_move_directory_into_itself() -> anyhow::Result<()> {
         let t = tempdir()?; fs::create_dir(t.path().join("src"))?;

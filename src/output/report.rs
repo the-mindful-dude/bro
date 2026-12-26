@@ -1,4 +1,5 @@
 use crate::utils::ui::Ui;
+use super::contract::CommandOutput;
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy)]
@@ -11,6 +12,8 @@ pub struct ReportMessage { pub level: MessageLevel, pub text: String }
 pub struct CommandReport {
     pub exit_code: i32,
     pub data: Option<Value>,
+    /// Typed, versioned output for downstream command consumers.
+    pub output: Option<CommandOutput>,
     pub messages: Vec<ReportMessage>,
     pub streamed: bool,
 }

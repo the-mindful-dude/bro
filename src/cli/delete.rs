@@ -1,6 +1,6 @@
 use crate::app::context::AppContext;
 use crate::filesystem::delete::{delete_dir, delete_file};
-use crate::output::report::CommandReport;
+use crate::output::{contract::CommandOutput, report::CommandReport};
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -73,6 +73,7 @@ impl DeleteManager {
                 }
             }
         }
+        report.output = Some(CommandOutput::filesystem(std::iter::empty()));
         report.data = Some(serde_json::to_value(DeleteData { total: items.len(), succeeded, failed, items })?);
         Ok(report)
     }
@@ -95,6 +96,7 @@ mod tests {
         assert!(!temp.path().join("a.txt").exists());
         assert_eq!(report.data.as_ref().unwrap()["succeeded"], 1);
         assert_eq!(report.data.as_ref().unwrap()["failed"], 1);
+        assert!(report.output.as_ref().unwrap().resources.is_empty());
         Ok(())
     }
     #[test]

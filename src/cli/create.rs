@@ -1,6 +1,6 @@
 use crate::app::context::AppContext;
 use crate::filesystem::create::{create_new_dir, create_new_file};
-use crate::output::report::CommandReport;
+use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType as OutputResourceType}, report::CommandReport};
 
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
@@ -149,6 +149,12 @@ impl CreateManager {
             });
         }
 
+        report.output = Some(CommandOutput::filesystem(items.iter().filter_map(|item| {
+            (!matches!(&item.status, CreateStatus::Failed)).then(|| ResourceRef::new(
+                PathBuf::from(&item.path),
+                match item.resource_type { ResourceType::File => OutputResourceType::File, ResourceType::Directory => OutputResourceType::Directory },
+            ))
+        })));
         report.data = Some(serde_json::to_value(CreateData {
             total: items.len(),
             succeeded,
@@ -327,6 +333,8 @@ mod tests {
         assert_eq!(data["total"], 2);
         assert_eq!(data["succeeded"], 1);
         assert_eq!(data["failed"], 1);
+        assert_eq!(report.output.as_ref().unwrap().resources.len(), 1);
+        assert_eq!(report.output.as_ref().unwrap().resources[0].resource_type, OutputResourceType::File);
         Ok(())
     }
 
