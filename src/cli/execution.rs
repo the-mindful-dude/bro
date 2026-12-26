@@ -113,8 +113,7 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
     // resources. The preview uses empty inputs because pipeline outputs are
     // data-dependent; actual ownership and resource validation is repeated
     // against each stage's live inputs immediately before execution.
-    let filesystem: Arc<dyn ResourceProvider> =
-        Arc::new(FilesystemProvider::new(context.clone_for_pipeline()));
+    let filesystem = Arc::new(FilesystemProvider::new(context.clone_for_pipeline()));
     let mut providers = ProviderRegistry::new();
     providers.register(filesystem.clone())?;
     let mut provider_preflight = ExecutionPlan::new();
@@ -141,7 +140,7 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
             continue;
         }
         validate_stage_input(&stage, &resources)?;
-        let report = execute_pipeline_stage(context, &providers, &stage, &resources)?;
+        let report = execute_pipeline_stage(&providers, filesystem.as_ref(), &stage, &resources)?;
         let stage_name = stage.name().to_string();
         resources = resources_from_report(&report, &stage_name)?;
         final_output = report.output.clone();
@@ -188,8 +187,8 @@ fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceDescriptor])
 }
 
 fn execute_pipeline_stage(
-    context: &AppContext,
     providers: &ProviderRegistry,
+    filesystem: &FilesystemProvider,
     stage: &PipelineStage,
     resources: &[ResourceDescriptor],
 ) -> anyhow::Result<CommandReport> {
@@ -238,14 +237,13 @@ fn execute_pipeline_stage(
             let planned = plan_operation(provider.as_ref(), request)?;
             let mut plan = ExecutionPlan::new();
             plan.push(planned);
-            let mut results = providers.execute(&plan)?;
-            let output = results.pop()
-                .context("filesystem provider returned no execution result")?.output;
-            Ok(selection_report(
-                stage.name(),
-                format!("executed {} through filesystem provider", stage.name()),
-                output,
-            ))
+            let results = providers.execute(&plan)?;
+            anyhow::ensure!(results.len() == 1,
+                "filesystem provider returned an unexpected number of execution results");
+            // Preserve the command manager's complete report (per-item status,
+            // byte counts, recovery metadata and diagnostics) while the
+            // registry remains responsible for provider validation/execution.
+            filesystem.take_report()
         },
     }
 }
