@@ -1,5 +1,6 @@
 use crate::app::context::AppContext;
 use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType as OutputResourceType}, report::CommandReport};
+use crate::utils::diagnostics::format_message;
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -90,6 +91,7 @@ impl ListManager {
         spinner.finish_and_clear();
 
         for error in errors {
+            let error = format_message(&error);
             context.ui.error(&error);
             report.error(error);
         }
