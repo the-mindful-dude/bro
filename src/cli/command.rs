@@ -293,8 +293,8 @@ mod tests {
     }
     #[test] fn parses_where_stage_and_narrows_known_resource_types() {
         let stage = PipelineStage::parse(&["where", "type", "=", "file"].map(OsString::from)).unwrap();
-        assert!(matches!(stage, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Type(ResourceType::File)))));
-        assert_eq!(stage.known_output_types(Some(vec![ResourceType::File, ResourceType::Directory])), Some(vec![ResourceType::File]));
+        assert!(matches!(stage, PipelineStage::Where(WhereExpr::Predicate(WherePredicate::Kind("file".to_owned())))));
+        assert_eq!(stage.known_output_types(Some(vec!["file".to_owned(), "directory".to_owned()])), Some(vec!["file".to_owned()]));
         assert_eq!(stage.known_output_types(Some(vec![ResourceType::Directory])), Some(Vec::new()));
         assert_eq!(stage.known_output_types(None), Some(vec![ResourceType::File]));
     }
@@ -322,11 +322,11 @@ mod tests {
         let rust=ResourceRef::new(temp.path().join("main.rs"),ResourceType::File);
         let notes=ResourceRef::new(temp.path().join("notes.md"),ResourceType::File);
         let readme=ResourceRef::new(temp.path().join("README-folder"),ResourceType::Directory);
-        assert!(expression.matches(&rust));
-        assert!(!expression.matches(&notes));
-        assert!(expression.matches(&readme));
+        assert!(expression.matches(&rust.descriptor()));
+        assert!(!expression.matches(&notes.descriptor()));
+        assert!(expression.matches(&readme.descriptor()));
         let nested=["where","(","type","=","file","or","(","name","contains","README",")",")","and","extension","=","rs"].map(OsString::from);
-        assert!(WhereExpr::parse(&nested)?.matches(&rust));
+        assert!(WhereExpr::parse(&nested)?.matches(&rust.descriptor()));
         Ok(())
     }
 
@@ -364,11 +364,11 @@ mod tests {
         let main = ResourceRef::new(temp.path().join("main.rs"), ResourceType::File);
         let notes = ResourceRef::new(temp.path().join("notes.md"), ResourceType::File);
         let readme = ResourceRef::new(temp.path().join("README-folder"), ResourceType::Directory);
-        assert!(expression.matches(&main));
-        assert!(!expression.matches(&notes));
-        assert!(expression.matches(&readme));
+        assert!(expression.matches(&main.descriptor()));
+        assert!(!expression.matches(&notes.descriptor()));
+        assert!(expression.matches(&readme.descriptor()));
         let size = WhereExpr::parse(&["where", "size", ">=", "1B"].map(OsString::from))?;
-        assert!(size.matches(&main));
+        assert!(size.matches(&main.descriptor()));
         assert_eq!(parse_size("2KiB")?, 2048);
         assert_eq!(parse_size("2MB")?, 2_000_000);
         assert!(parse_size("-1").is_err());
@@ -394,14 +394,14 @@ mod tests {
         let recent_ref=ResourceRef::new(&recent,ResourceType::File);
         let old_ref=ResourceRef::new(&old,ResourceType::File);
         let newer=WhereExpr::parse(&["where","modified",">","7d"].map(OsString::from))?;
-        assert!(newer.matches(&recent_ref));
-        assert!(!newer.matches(&old_ref));
+        assert!(newer.matches(&recent_ref.descriptor()));
+        assert!(!newer.matches(&old_ref.descriptor()));
         let older=WhereExpr::parse(&["where","modified","<","7d"].map(OsString::from))?;
-        assert!(!older.matches(&recent_ref));
-        assert!(older.matches(&old_ref));
+        assert!(!older.matches(&recent_ref.descriptor()));
+        assert!(older.matches(&old_ref.descriptor()));
         let extension=WhereExpr::parse(&["where","extension","=","rs"].map(OsString::from))?;
         let directory=ResourceRef::new(temp.path().join("folder.rs"),ResourceType::Directory);
-        assert!(!extension.matches(&directory));
+        assert!(!extension.matches(&directory.descriptor()));
         Ok(())
     }
 
@@ -426,7 +426,7 @@ mod tests {
             ResourceRef::new("/workspace/src", ResourceType::Directory),
         ];
         let by_name = WherePredicate::Name(MatchOperator::EndsWith, ".rs".to_string());
-        let selected = resources.iter().filter(|resource| by_name.matches(resource)).collect::<Vec<_>>();
+        let selected = resources.iter().filter(|resource| by_name.matches(&resource.descriptor())).collect::<Vec<_>>();
         assert_eq!(selected.len(), 2);
         let by_path = WherePredicate::Path(MatchOperator::Contains, "/docs/".to_string());
         let selected = resources.iter().filter(|resource| by_path.matches(resource)).collect::<Vec<_>>();
@@ -711,9 +711,9 @@ mod tests {
     #[test]
     fn pipeline_stage_parser_accepts_resource_type_aliases() -> anyhow::Result<()> {
         let create = PipelineStage::parse(&["create", "dir", "child"].map(OsString::from))?;
-        assert!(matches!(create, PipelineStage::Create(ResourceType::Directory, _)));
+        assert!(matches!(create, PipelineStage::Create(kind, _) if kind == "directory"));
         let delete = PipelineStage::parse(&["delete", "directory"].map(OsString::from))?;
-        assert!(matches!(delete, PipelineStage::Delete(Some(ResourceType::Directory))));
+        assert!(matches!(delete, PipelineStage::Delete(Some(kind)) if kind == "directory"));
         Ok(())
     }
 
