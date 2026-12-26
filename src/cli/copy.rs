@@ -164,7 +164,7 @@ impl CopyManager {
         }
 
         // Validate the complete batch before creating or replacing any destination.
-        preflight_copy_batch(context, &sources, &destination, multiple_sources, expected_type)?;
+        preflight_copy_batch(context, &sources, &destination, multiple_sources, expected_type)\n            .map_err(|error| anyhow::anyhow!(format_error(&error)))?;
 
         let mut report = CommandReport::empty();
         let mut items = Vec::with_capacity(sources.len());
@@ -713,7 +713,7 @@ mod tests {
         fs::create_dir(temp.path().join("src"))?;
         let context = test_context(temp.path().to_path_buf());
 
-        let report = CopyManager.execute(
+        let error = CopyManager.execute(
             &context,
             CopyArgs {
                 action: Some(CopyCommands::File {
@@ -723,9 +723,8 @@ mod tests {
                 paths: Vec::new(),
                 to: None,
             },
-        )?;
-
-        assert_eq!(report.exit_code, 1);
+        ).expect_err("typed file copy must reject a directory source");
+        assert!(error.to_string().contains("expected a file source"));
         Ok(())
     }
 
@@ -757,16 +756,15 @@ mod tests {
         fs::create_dir(&source)?;
         let context = test_context(temp.path().to_path_buf());
 
-        let report = CopyManager.execute(
+        let error = CopyManager.execute(
             &context,
             CopyArgs {
                 action: None,
                 paths: vec![PathBuf::from("source/"), PathBuf::from("source/child/")],
                 to: None,
             },
-        )?;
-
-        assert_eq!(report.exit_code, 1);
+        ).expect_err("copying a directory into itself must be rejected");
+        assert!(error.to_string().contains("descendants"));
         assert!(!source.join("child").exists());
         Ok(())
     }
@@ -778,16 +776,15 @@ mod tests {
         let mut context = test_context(temp.path().to_path_buf());
         context.force = true;
 
-        let report = CopyManager.execute(
+        let error = CopyManager.execute(
             &context,
             CopyArgs {
                 action: None,
                 paths: vec![PathBuf::from("same.txt"), PathBuf::from("same.txt")],
                 to: None,
             },
-        )?;
-
-        assert_eq!(report.exit_code, 1);
+        ).expect_err("self-copy must be rejected");
+        assert!(error.to_string().contains("same file"));
         assert_eq!(fs::read_to_string(temp.path().join("same.txt"))?, "keep this content");
         Ok(())
     }
@@ -797,17 +794,16 @@ mod tests {
         let temp = tempdir()?;
         fs::write(temp.path().join("source.txt"), "new")?;
         fs::write(temp.path().join("destination.txt"), "keep")?;
-        let report = CopyManager.execute(
+        let error = CopyManager.execute(
             &test_context(temp.path().to_path_buf()),
             CopyArgs {
                 action: None,
                 paths: vec!["source.txt".into(), "destination.txt".into()],
                 to: None,
             },
-        )?;
-        assert_eq!(report.exit_code, 1);
-        assert!(report.stderr().join("\\n").contains("help:"));
-        assert!(report.stderr().join("\\n").contains("--force"));
+        ).expect_err("existing destination must reject a batch without force");
+        assert!(error.to_string().contains("help:"));
+        assert!(error.to_string().contains("--force"));
         assert_eq!(fs::read_to_string(temp.path().join("destination.txt"))?, "keep");
         Ok(())
     }
@@ -815,16 +811,15 @@ mod tests {
     #[test]
     fn missing_copy_sources_explain_how_to_inspect_the_parent() -> anyhow::Result<()> {
         let temp = tempdir()?;
-        let report = CopyManager.execute(
+        let error = CopyManager.execute(
             &test_context(temp.path().to_path_buf()),
             CopyArgs {
                 action: None,
                 paths: vec!["missing.txt".into(), "destination.txt".into()],
                 to: None,
             },
-        )?;
-        assert_eq!(report.exit_code, 1);
-        assert!(report.stderr().join("\\n").contains("bro list <PARENT>"));
+        ).expect_err("missing sources must fail preflight");
+        assert!(error.to_string().contains("bro list <PARENT>"));
         Ok(())
     }
 
