@@ -243,7 +243,7 @@ impl CopyManager {
             }
         };
 
-        report.output = Some(CommandOutput::filesystem(items.iter().filter_map(|item| {
+        report.output = Some(crate::output::filesystem::output(items.iter().filter_map(|item| {
             if !matches!(item.status, CopyStatus::Copied | CopyStatus::Planned) { return None; }
             let path = item.destination.as_ref()?;
             let resource_type = match item.resource_type? {
