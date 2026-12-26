@@ -23,8 +23,8 @@ fn validate_pipeline_plan(first: &Commands, stages: &[PipelineStage]) -> anyhow:
                 bail!(
                     "pipeline cannot run: '{}' requires {} input, but the preceding command is statically known to produce {} resources",
                     stage.name(),
-                    expected.label(),
-                    actual.label()
+                    expected,
+                    actual
                 );
             }
         }
@@ -33,7 +33,7 @@ fn validate_pipeline_plan(first: &Commands, stages: &[PipelineStage]) -> anyhow:
     Ok(())
 }
 
-fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineStage>) -> anyhow::Result<CommandReport> {
+pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineStage>) -> anyhow::Result<CommandReport> {
     validate_pipeline_plan(&first, &stages)?;
     let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
     let first_name = first.name().to_string();
@@ -84,14 +84,14 @@ fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineS
 
 fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceRef]) -> anyhow::Result<()> {
     let expected = match stage {
-        PipelineStage::Create(_, _) => Some(ResourceType::Directory),
-        PipelineStage::Write(_) => Some(ResourceType::File),
-        PipelineStage::Delete(Some(kind)) => Some(*kind),
+        PipelineStage::Create(_, _) => Some("directory"),
+        PipelineStage::Write(_) => Some("file"),
+        PipelineStage::Delete(Some(kind)) => Some(kind.as_str()),
         _ => None,
     };
     if let Some(expected) = expected {
-        if let Some(resource) = resources.iter().find(|resource| resource.resource_type != expected) {
-            bail!("{} stage requires {} input, but previous output contains {}: {}", stage.name(), expected.label(), resource.resource_type.label(), resource.path.display());
+        if let Some(resource) = resources.iter().find(|resource| resource.resource_type.label() != expected) {
+            bail!("{} stage requires {} input, but previous output contains {}: {}", stage.name(), expected, resource.resource_type.label(), resource.path.display());
         }
     }
     Ok(())
@@ -104,7 +104,7 @@ fn execute_pipeline_stage(
 ) -> anyhow::Result<CommandReport> {
     match stage {
         PipelineStage::Where(expression) => {
-            let selected = resources.iter().filter(|resource| expression.matches(resource)).cloned().collect::<Vec<_>>();
+            let selected = resources.iter().filter(|resource| expression.matches(&resource.descriptor())).cloned().collect::<Vec<_>>();
             Ok(selection_report("where", "filtered resources using predicates".to_string(), selected))
         }
         PipelineStage::Take(count) => Ok(selection_report(
@@ -150,12 +150,12 @@ fn execute_pipeline_stage(
         PipelineStage::Delete(kind) => DeleteManager.execute_pipeline(
             context,
             resources.iter().map(|resource| resource.path.clone()).collect(),
-            *kind,
+            kind.as_deref().map(|value| ResourceType::parse(value).context("filesystem delete stages support only file and directory resources")).transpose()?,
         ),
         PipelineStage::Create(kind, name) => CreateManager.execute_pipeline(
             context,
             resources.iter().map(|resource| resource.path.join(name)).collect(),
-            *kind,
+            ResourceType::parse(kind).context("filesystem create stages support only file and directory resources")?,
         ),
         PipelineStage::Write(content) => WriteManager.execute_pipeline(
             context,
@@ -183,7 +183,7 @@ fn selection_report(operation: &str, description: String, resources: Vec<Resourc
     report
 }
 
-fn resources_from_report(report: &CommandReport, command: &str) -> anyhow::Result<Vec<ResourceRef>> {
+pub(crate) fn resources_from_report(report: &CommandReport, command: &str) -> anyhow::Result<Vec<ResourceRef>> {
     let output = report.output.as_ref().with_context(|| {
         format!("command '{command}' did not provide the required typed filesystem output contract")
     })?;
