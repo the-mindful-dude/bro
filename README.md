@@ -1,7 +1,7 @@
 # bro
 
 <p align="center">
-  Plain-language commands for files and other resources.
+  A programming-language platform for defining, composing, and tooling languages.
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
   <a href="docs/CLI.md">CLI reference</a>
 </p>
 
-## A different idea for the command line
+## A language platform, with a practical CLI
 
 bro is a resource-management CLI written in Rust. Its built-in commands currently focus on files and directories, while its command language and typed output model are designed to support other resource providers.
 
@@ -102,3 +102,12 @@ See the [CLI reference](docs/CLI.md) for complete syntax and behavior.
 - [Shell completion guide](docs/commands/completions.md)
 - [Core architecture and library API](docs/architecture.md)
 - [Replaceable execution engines](docs/execution-engines.md)
+
+
+## Language composition
+
+Bro's public Rust API exposes a target-neutral composition model through `bro::language::ir`. Components declare their implementation language, typed input/output ports, source provenance, dependencies, and explicit cross-language boundary contracts. Replaceable compiler backends can consume a validated composition unit and return opaque artifacts without executing them.
+
+The core does not require a particular runtime, provider registry, or execution engine. Rust, Go, C, and other language toolchains can be integrated behind independently selected compiler backends. Cross-language calls require explicit interoperability contracts; Bro does not assume that different languages share an ABI or memory model.
+
+See [core architecture](docs/architecture.md) for the language/compiler/runtime separation and current limitations.
