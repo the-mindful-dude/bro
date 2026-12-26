@@ -85,20 +85,31 @@ enum PipelineStage {
 
 impl PipelineStage {
     fn parse(tokens: &[OsString]) -> anyhow::Result<Self> {
-        let words = tokens.iter().map(|token| token.to_str().context("pipeline stage arguments must be valid UTF-8")).collect::<anyhow::Result<Vec<_>>>()?;
-        match words.as_slice() {
-            ["copy", "to", destination] if !destination.is_empty() => Ok(Self::CopyTo(PathBuf::from(destination))),
-            ["move", "to", destination] if !destination.is_empty() => Ok(Self::MoveTo(PathBuf::from(destination))),
-            ["delete"] => Ok(Self::Delete(None)),
-            ["delete", kind] if ResourceKind::parse(kind).is_some() => Ok(Self::Delete(ResourceKind::parse(kind))),
-            ["create", kind, name] if ResourceKind::parse(kind).is_some() && !name.is_empty() => {
-                let name = PathBuf::from(name);
+        let command = tokens.first().and_then(|token| token.to_str()).unwrap_or_default();
+        match (command, tokens.len()) {
+            ("copy", 3) if tokens[1] == "to" => Ok(Self::CopyTo(PathBuf::from(tokens[2].clone()))),
+            ("move", 3) if tokens[1] == "to" => Ok(Self::MoveTo(PathBuf::from(tokens[2].clone()))),
+            ("delete", 1) => Ok(Self::Delete(None)),
+            ("delete", 2) => {
+                let kind = tokens[1].to_str().and_then(ResourceKind::parse);
+                match kind {
+                    Some(kind) => Ok(Self::Delete(Some(kind))),
+                    None => bail!("delete pipeline stage accepts only 'file' or 'dir'"),
+                }
+            }
+            ("create", 3) => {
+                let kind = tokens[1].to_str().and_then(ResourceKind::parse)
+                    .context("create pipeline stage expects 'file' or 'dir'")?;
+                let name = PathBuf::from(tokens[2].clone());
                 if name.is_absolute() || name.components().count() != 1 || !matches!(name.components().next(), Some(Component::Normal(_))) {
                     bail!("pipeline create expects a single child name, not a path: {}", name.display());
                 }
-                Ok(Self::Create(ResourceKind::parse(kind).expect("validated kind"), name))
+                Ok(Self::Create(kind, name))
             }
-            ["write", "file", content] => Ok(Self::Write((*content).to_string())),
+            ("write", 3) if tokens[1] == "file" => {
+                let content = tokens[2].to_str().context("write pipeline content must be valid UTF-8")?;
+                Ok(Self::Write(content.to_string()))
+            }
             _ => bail!("invalid pipeline stage. Use 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
         }
     }
@@ -172,7 +183,8 @@ fn hoist_global_options(mut segments: Vec<Vec<OsString>>) -> (Vec<Vec<OsString>>
     let mut globals = Vec::new();
     for segment in segments.iter_mut().skip(1) {
         let mut kept = Vec::new();
-        let mut iter = segment.drain(..).peekable();
+        let original = std::mem::take(segment);
+        let mut iter = original.into_iter().peekable();
         while let Some(token) = iter.next() {
             let text = token.to_string_lossy();
             let takes_value = matches!(text.as_ref(), "--cwd" | "--config" | "--exclude" | "-e");
@@ -294,7 +306,7 @@ fn resources_from_report(report: &CommandReport) -> Vec<PipelineResource> {
         for item in matches { push_resource(&mut output, item, "path"); }
     }
     if let Some(entries) = data.get("entries").and_then(Value::as_array) {
-        for item in entries { push_resource(&mut output, item, "path")?; }
+        for item in entries { push_resource(&mut output, item, "path"); }
     }
     if let Some(items) = data.get("items").and_then(Value::as_array) {
         for item in items {
@@ -452,7 +464,7 @@ mod cli_parse_tests {
     #[test] fn treats_terminal_and_as_a_write_value() { let args = ["bro", "find", "file", "needle", "and"].map(OsString::from); assert_eq!(split_pipeline(&args).unwrap().len(), 1); }
     #[test] fn parses_write_command() { assert!(Cli::try_parse_from(["bro", "write", "README.md", "--content", "Hello"]).is_ok()); }
     #[test] fn parses_pipeline_global_force_after_final_stage() {
-        let segments = vec![vec!["find", "dir", "docs"].map(OsString::from), vec!["write", "file", "Hello", "--force"].map(OsString::from)];
+        let segments = vec![["find", "dir", "docs"].into_iter().map(OsString::from).collect(), ["write", "file", "Hello", "--force"].into_iter().map(OsString::from).collect()];
         let (_, globals) = hoist_global_options(segments);
         assert_eq!(globals, vec![OsString::from("--force")]);
     }
