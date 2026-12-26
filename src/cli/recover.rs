@@ -49,7 +49,8 @@ impl RecoverManager {
 fn walk_recovery(root: &Path, output: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     let metadata = fs::symlink_metadata(root).with_context(|| format!("could not inspect '{}'", root.display()))?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() { return Ok(()); }
-    for entry in fs::read_dir(root).with_context(|| format!("could not read '{}'", root.display()))? {
+    let root = fs::canonicalize(root).with_context(|| format!("could not resolve recovery scan directory '{}'", root.display()))?;
+    for entry in fs::read_dir(&root).with_context(|| format!("could not read '{}'", root.display()))? {
         let entry = entry?;
         let path = entry.path();
         let name = entry.file_name();
