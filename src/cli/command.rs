@@ -109,6 +109,22 @@ mod tests {
     use crate::cli::execution::{execute_config_command, execute_env_command, resources_from_report, selection_report};
 
     #[test]
+    fn where_filters_provider_defined_attributes_and_opaque_locations() -> anyhow::Result<()> {
+        let resource = ResourceDescriptor::new("job-42", "background_job", Some("queue://critical/job-42"))?
+            .with_provider("queue")
+            .with_attribute("status", "running")
+            .with_attribute("owner", "platform-team");
+        let status = WhereExpr::parse(&["where", "attribute.status", "=", "running"].map(OsString::from))?;
+        let owner = WhereExpr::parse(&["where", "attribute.owner", "starts-with", "platform"].map(OsString::from))?;
+        let location = WhereExpr::parse(&["where", "location", "contains", "critical"].map(OsString::from))?;
+        assert!(status.matches(&resource));
+        assert!(owner.matches(&resource));
+        assert!(location.matches(&resource));
+        assert!(!WhereExpr::parse(&["where", "attribute.status", "=", "queued"].map(OsString::from))?.matches(&resource));
+        Ok(())
+    }
+
+    #[test]
     fn restore_accepts_an_inferred_or_explicit_destination() {
         let inferred = Cli::try_parse_from(["bro", "restore", ".bro-trash-1-2-3-notes.txt"]).unwrap();
         assert!(matches!(inferred.command, Commands::Restore(_)));
