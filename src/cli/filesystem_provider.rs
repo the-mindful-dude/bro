@@ -25,15 +25,23 @@ use crate::{
 };
 use anyhow::{Context, bail};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Mutex};
 
 pub(crate) struct FilesystemProvider {
     context: AppContext,
+    last_report: Mutex<Option<CommandReport>>,
 }
 
 impl FilesystemProvider {
     pub(crate) fn new(context: AppContext) -> Self {
-        Self { context }
+        Self { context, last_report: Mutex::new(None) }
+    }
+
+    pub(crate) fn take_report(&self) -> anyhow::Result<CommandReport> {
+        self.last_report.lock()
+            .map_err(|_| anyhow::anyhow!("filesystem provider report lock was poisoned"))?
+            .take()
+            .context("filesystem provider completed without retaining its command report")
     }
 
     fn paths(&self, resources: &[ResourceDescriptor]) -> anyhow::Result<Vec<PathBuf>> {
@@ -64,20 +72,6 @@ impl FilesystemProvider {
                 operation.request.kind.as_str(), key))
     }
 
-    fn report_output(report: CommandReport, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
-        anyhow::ensure!(
-            report.exit_code == 0,
-            "filesystem {} operation failed: {}",
-            operation.request.kind.as_str(),
-            report.messages.iter().map(|message| message.text.as_str()).collect::<Vec<_>>().join("; ")
-        );
-        let output = report.output.with_context(|| format!(
-            "filesystem {} operation did not return typed resource output",
-            operation.request.kind.as_str()
-        ))?;
-        output.validate()?;
-        Ok(output.items)
-    }
 }
 
 impl ResourceProvider for FilesystemProvider {
@@ -94,6 +88,21 @@ impl ResourceProvider for FilesystemProvider {
     }
 
     fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        let report = self.execute_report(operation)?;
+        let output = report.output.as_ref().with_context(|| format!(
+            "filesystem {} operation did not return typed resource output",
+            operation.request.kind.as_str()
+        ))?;
+        output.validate()?;
+        let resources = output.items.clone();
+        *self.last_report.lock()
+            .map_err(|_| anyhow::anyhow!("filesystem provider report lock was poisoned"))? = Some(report);
+        Ok(resources)
+    }
+}
+
+impl FilesystemProvider {
+    fn execute_report(&self, operation: &PlannedOperation) -> anyhow::Result<CommandReport> {
         anyhow::ensure!(operation.provider == self.id(),
             "filesystem provider received operation for '{}'", operation.provider);
         let paths = self.paths(&operation.request.inputs)?;
@@ -131,8 +140,11 @@ impl ResourceProvider for FilesystemProvider {
                     operation.request.kind.as_str())
             }
         };
-        Self::report_output(report, operation)
+        Ok(report)
     }
+}
+
+
 }
 
 /// Translate a filesystem pipeline stage into a provider request. Selection
