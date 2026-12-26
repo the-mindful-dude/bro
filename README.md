@@ -94,3 +94,8 @@ bash scripts/script.sh
 The GitHub Actions workflow runs compilation checks, Clippy, Rust tests, and shell syntax checks on pushes and pull requests targeting `main` or `dev`.
 
 See the [CLI reference](docs/CLI.md) for complete syntax and behavior.
+
+## Documentation
+
+- [Complete CLI reference](docs/CLI.md)
+- [Command-by-command documentation](docs/commands/README.md)
