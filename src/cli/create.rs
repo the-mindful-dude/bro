@@ -68,6 +68,24 @@ struct CreateData {
 }
 
 impl CreateArgs {
+    pub(crate) fn into_provider_request(self, context: &AppContext) -> anyhow::Result<bro::provider::OperationRequest> {
+        let (paths, kind) = match self.action {
+            Some(CreateCommands::File { paths }) => (paths, Some("file")),
+            Some(CreateCommands::Dir { paths }) => (paths, Some("directory")),
+            None => (self.paths, None),
+        };
+        anyhow::ensure!(!paths.is_empty(), "provide at least one path to create");
+        let targets = paths.into_iter().map(|path| {
+            context.resolve_path(path).to_string_lossy().into_owned()
+        }).collect::<Vec<_>>();
+        let mut request = bro::provider::OperationRequest::new(bro::provider::OperationKind::Create)
+            .with_parameter("targets", serde_json::json!(targets));
+        if let Some(kind) = kind {
+            request = request.with_parameter("kind", kind);
+        }
+        Ok(request)
+    }
+
     pub(crate) fn known_output_types(&self) -> Option<Vec<OutputResourceType>> {
         match self.action.as_ref() {
             Some(CreateCommands::File { .. }) => Some(vec![OutputResourceType::File]),
@@ -94,6 +112,19 @@ impl CreateManager {
             }
             None => self.create_many(context, args.paths, None),
         }
+    }
+
+    pub(crate) fn execute_provider_targets(
+        &self,
+        context: &AppContext,
+        paths: Vec<PathBuf>,
+        expected_type: Option<OutputResourceType>,
+    ) -> anyhow::Result<CommandReport> {
+        let expected_type = expected_type.map(|kind| match kind {
+            OutputResourceType::File => ResourceType::File,
+            OutputResourceType::Directory => ResourceType::Directory,
+        });
+        self.create_many(context, paths, expected_type)
     }
 
     pub(crate) fn execute_pipeline(
