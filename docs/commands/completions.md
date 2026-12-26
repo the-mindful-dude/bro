@@ -41,7 +41,7 @@ The generated script calls bro's internal completion endpoint for each Tab reque
 
 ## What Tab completes
 
-- Top-level commands: **create**, **copy**, **move**, **delete**, **find**, **list**, **write**, **config**, and **env**.
+- Top-level commands: **create**, **copy**, **move**, **delete**, **find**, **list**, **write**, **config**, **env**, and **completions**.
 - Nested resource selectors and subcommands, including **file**, **dir**, **config set/get/list/unset**, and **env set/get/list/unset**.
 - Global flags and command-specific flags such as **--to**, **--auto**, and **--content**.
 - Existing files and directories in the current path context. Directory suggestions include a trailing slash.
