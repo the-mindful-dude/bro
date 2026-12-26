@@ -341,6 +341,59 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn failed_file_staging_keeps_existing_destination_and_cleans_partial_file() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let source = temp.path().join("missing-source");
+        let destination = temp.path().join("destination.txt");
+        fs::write(&destination, "original")?;
+
+        assert!(copy_file_with_progress(&source, &destination, true, ignore_progress).is_err());
+        assert_eq!(fs::read_to_string(&destination)?, "original");
+        assert_no_staging_artifacts(temp.path())?;
+        Ok(())
+    }
+
+    #[test]
+    fn failed_directory_commit_restores_the_complete_previous_tree() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let staged = temp.path().join("staged");
+        let destination = temp.path().join("destination");
+        fs::create_dir_all(&staged)?;
+        fs::create_dir_all(destination.join("nested"))?;
+        fs::write(staged.join("new.txt"), "new")?;
+        fs::write(destination.join("nested/old.txt"), "old")?;
+
+        let result = commit_staged_using(&staged, &destination, |_, _| {
+            Err(std::io::Error::other("simulated directory swap failure"))
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(destination.join("nested/old.txt"))?, "old");
+        assert!(!destination.join("new.txt").exists());
+        assert!(staged.join("new.txt").is_file());
+        assert_no_staging_artifacts(temp.path())?;
+        Ok(())
+    }
+
+    #[test]
+    fn directory_copy_rejects_destination_symlinks_without_touching_the_target() -> anyhow::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let temp = tempdir()?;
+            let source = temp.path().join("source");
+            let real = temp.path().join("real");
+            let link = temp.path().join("link");
+            fs::create_dir_all(&source)?;
+            fs::create_dir_all(&real)?;
+            fs::write(real.join("preserve.txt"), "preserve")?;
+            symlink(&real, &link)?;
+            assert!(copy_dir_with_progress(&source, &link, true, ignore_progress).is_err());
+            assert_eq!(fs::read_to_string(real.join("preserve.txt"))?, "preserve");
+        }
+        Ok(())
+    }
+
     fn assert_no_staging_artifacts(root: &Path) -> anyhow::Result<()> {
         let count = fs::read_dir(root)?
             .filter_map(Result::ok)
