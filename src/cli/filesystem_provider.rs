@@ -23,7 +23,7 @@ use bro::provider::{OperationKind, PlannedOperation, ProviderCapabilities, Provi
 use anyhow::{Context, bail};
 use bro::resource::ResourceDescriptor;
 use serde_json::{Value, json};
-use std::{path::{Component, Path, PathBuf}, sync::Mutex};
+use std::{io::Read, path::{Component, Path, PathBuf}, sync::Mutex};
 
 pub(crate) struct FilesystemProvider {
     context: AppContext,
@@ -204,11 +204,21 @@ impl FilesystemProvider {
             anyhow::ensure!(metadata.len() <= max_bytes,
                 "filesystem read limit exceeded for '{}': {} bytes is greater than max_bytes {}",
                 path.display(), metadata.len(), max_bytes);
-            let bytes = std::fs::read(&path)
+            let file = std::fs::File::open(&path)
                 .with_context(|| format!("could not read file resource '{}'", path.display()))?;
-            anyhow::ensure!(bytes.len() as u64 <= max_bytes,
+            anyhow::ensure!(file.metadata()?.is_file(),
+                "filesystem read refuses non-regular resource '{}'", path.display());
+            let mut limited = file.take(max_bytes.saturating_add(1));
+            let mut bytes = Vec::new();
+            limited.read_to_end(&mut bytes)
+                .with_context(|| format!("could not read file resource '{}'", path.display()))?;
+            anyhow::ensure!(u64::try_from(bytes.len()).unwrap_or(u64::MAX) <= max_bytes,
                 "filesystem read limit exceeded while reading '{}': file grew beyond max_bytes {}",
                 path.display(), max_bytes);
+            let final_metadata = std::fs::symlink_metadata(&path)?;
+            anyhow::ensure!(!final_metadata.file_type().is_symlink() && final_metadata.is_file(),
+                "filesystem read refuses a resource that changed to a symbolic link: '{}'",
+                path.display());
             let payload = ResourcePayload::new(resource.id.clone(), bytes)?
                 .with_media_type(media_type_for_path(&path))?;
             payloads.push(payload);
@@ -632,7 +642,7 @@ mod tests {
     }
 
     #[test]
-    fn provider_preflight_rejects_unsupported_read_before_any_execution() {
+    fn provider_preflight_rejects_read_without_resources_before_execution() {
         let temp = tempdir().unwrap();
         let (registry, _) = registry(context(temp.path().to_path_buf(), false));
         let mut plan = ExecutionPlan::new();
@@ -640,7 +650,7 @@ mod tests {
             provider: "filesystem".to_owned(),
             request: OperationRequest::new(OperationKind::Read),
         });
-        assert!(registry.preview(&plan).unwrap_err().to_string().contains("does not support 'read'"));
+        assert!(registry.preview(&plan).unwrap_err().to_string().contains("requires at least one file resource"));
     }
     #[test]
     fn filesystem_read_returns_binary_payload_without_polluting_resource_attributes() -> anyhow::Result<()> {
