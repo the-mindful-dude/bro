@@ -21,22 +21,24 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Implement a UTF-8 source lexer with byte-based token spans.
 - [ ] Define the initial span-aware pipeline-stage syntax tree; expand it into command-specific AST nodes, predicates, and boolean expressions.
 - [x] Parse source buffers directly instead of requiring shell-tokenized `OsString` input (initial pipeline-stage parser).
-- [ ] Preserve quoting, escapes, parentheses, pipeline separators, and `where` boolean precedence.
+- [x] Preserve quoting, escapes, parentheses, pipeline separators, and `where` boolean precedence in the source lexer/parser.
 - [x] Add parser recovery and structured diagnostics for empty/incomplete input and malformed pipeline stages.
 - [ ] Define structured diagnostics with stable codes, severity, primary spans, related spans, and help.
 - [ ] Provide checked source-offset and line/column conversion helpers.
 - [ ] Keep the existing CLI parser working as a compatibility adapter over shared grammar/semantics.
-- [ ] Add tests for partial input, malformed input, Unicode offsets, quoting, escapes, precedence, and recovery.
+- [x] Add unit and integration tests for partial input, malformed input, Unicode offsets, quoting, escapes, boolean precedence, and parser recovery.
 
 ## Phase 3 — Editor-ready language service
 
 **Tracking issue:** [#4 — Build an editor-ready Bro language service for analysis, completion, and hover](https://github.com/the-mindful-dude/bro/issues/4)
 
 - [x] Implement a public `LanguageService` over the source parser and semantic model.
-- [x] Implement source-aware syntax and semantic analysis diagnostics.
-- [x] Implement contextual completion for commands, subcommands, arguments, flags, pipeline stages, `where` fields, operators, and known values.
+- [x] Implement source-aware lexical and syntax diagnostics with stable codes, severity, byte ranges, and help. Semantic validation rules remain open.
+- [x] Implement contextual completion for command names, pipeline stages, flags, `where` fields, operators, and common known values.
+- [ ] Expand completion to every command's subcommands, positional arguments, resource kinds, and provider-supplied values.
 - [x] Return completion kinds, replacement ranges, and deterministic candidate ordering.
-- [x] Implement hover/quick-info for commands, arguments, predicates, operators, and pipeline stages.
+- [x] Implement hover/quick-info for core commands, `where` predicates/fields, and comparison operators.
+- [ ] Expand hover documentation to every command subcommand and positional argument.
 - [x] Support incomplete source as a normal editor state.
 - [x] Bounds-check cursor offsets and consistently use UTF-8 byte positions.
 - [ ] Expand fixture/golden coverage for every command and semantic error; current unit and integration tests cover core analysis, completion, hover, malformed/partial input, and Unicode.
