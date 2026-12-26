@@ -292,6 +292,16 @@ mod tests {
     }
 
     #[test]
+    fn generic_resources_survive_pipeline_selection_reports() -> anyhow::Result<()> {
+        let resource = ResourceDescriptor::new("users/42", "database_row", Some("db://users/42"))?
+            .with_attribute("name", "Ada");
+        let selected = selection_report("where", "selected database row".to_owned(), vec![resource.clone()]);
+        let propagated = resources_from_report(&selected, "where")?;
+        assert_eq!(propagated, vec![resource]);
+        Ok(())
+    }
+
+    #[test]
     fn pipeline_rejects_unknown_output_schema_versions() {
         let mut report = CommandReport::empty();
         report.output = Some(CommandOutput { schema_version: 999, items: Vec::new(), resources: Vec::new() });
