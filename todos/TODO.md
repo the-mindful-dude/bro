@@ -52,7 +52,7 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Model provider operation requests with opaque resource descriptors rather than filesystem paths (CLI pipeline migration remains open).
 - [x] Introduce a structured execution plan that separates validation/planning from side effects.
 - [x] Validate provider capabilities and resource compatibility before any mutation.
-- [ ] Produce structured dry-run plans without performing mutations (provider plan preview remains open).
+- [x] Produce structured, provider-resolved dry-run plan previews without invoking providers or performing mutations.
 - [ ] Move filesystem path conversion and filesystem-only semantics into the filesystem adapter.
 - [x] Add a duplicate-safe public provider registry for embedding consumers.
 - [x] Validate provider execution results for descriptor integrity, provider ownership, and duplicate identities.
