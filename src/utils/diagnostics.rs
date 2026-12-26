@@ -44,7 +44,7 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("is a directory") => Some(
             "This operation expects a file but found a directory. Use the matching 'dir' command or select a file path."
         ),
-        _ if lower.contains("already exists") => Some(
+        _ if lower.contains("already exists") && !lower.contains("restore destination") => Some(
             "Choose a different destination, or use --force only when replacing the existing compatible resource is intended."
         ),
         _ if (lower.contains("cross-device") || lower.contains("cross filesystem") || lower.contains("cross-filesystem") || lower.contains("exdev")) && !lower.contains("could not restore") => Some(
