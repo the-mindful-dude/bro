@@ -28,7 +28,7 @@ struct RecoveryItem {
     original_name: Option<String>,
     resource_type: &'static str,
     size_bytes: u64,
-    quarantined_at: Option<String>,
+    quarantined_at: Option<u64>,
     age_seconds: Option<u64>,
 }
 #[derive(Debug, Serialize)]
@@ -50,7 +50,9 @@ impl RecoverManager {
 
 fn walk_recovery(root: &Path, output: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     let metadata = fs::symlink_metadata(root).with_context(|| format!("could not inspect '{}'", root.display()))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() { return Ok(()); }
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        bail!("recovery scan root must be a real directory, not a file or symbolic link: {}", root.display());
+    }
     let root = fs::canonicalize(root).with_context(|| format!("could not resolve recovery scan directory '{}'", root.display()))?;
     for entry in fs::read_dir(&root).with_context(|| format!("could not read '{}'", root.display()))? {
         let entry = entry?;
@@ -101,10 +103,7 @@ fn item(path: &Path) -> RecoveryItem {
         original_name: original_name(path),
         resource_type: if metadata.as_ref().is_some_and(|value| value.is_dir()) { "directory" } else { "file" },
         size_bytes: size_of(path),
-        quarantined_at: timestamp.map(|time| {
-            let seconds = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-            format!("{}s since Unix epoch", seconds)
-        }),
+        quarantined_at: timestamp.map(|time| time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()),
         age_seconds: age.map(|value| value.as_secs()),
     }
 }
@@ -152,6 +151,10 @@ fn purge(context: &AppContext, input: PathBuf, older_than: Option<String>, all: 
     let age = selected_age.map(parse_age).transpose()?;
     let cutoff = age.map(|value| SystemTime::now().checked_sub(value).unwrap_or(UNIX_EPOCH));
     let root = context.resolve_path(input);
+    let canonical_root = fs::canonicalize(&root).with_context(|| format!("could not resolve purge root '{}'", root.display()))?;
+    if canonical_root.parent().is_none() {
+        bail!("refusing to purge from a filesystem root; choose a narrower directory");
+    }
     let mut paths = Vec::new();
     walk_recovery(&root, &mut paths)?;
     paths.sort();
@@ -281,6 +284,39 @@ mod tests {
             path: ".".into(), older_than: None, all: false, retention: true
         }))?;
         assert!(legacy.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_scan_refuses_symlink_and_non_directory_roots() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let file = temp.path().join("file.txt");
+        fs::write(&file, "x")?;
+        let mut paths = Vec::new();
+        assert!(walk_recovery(&file, &mut paths).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = temp.path().join("link");
+            symlink(temp.path(), &link)?;
+            assert!(walk_recovery(&link, &mut paths).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn configured_retention_dry_run_does_not_remove_expired_entries() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let expired = temp.path().join(".bro-trash-1-1000000000-0-expired.txt");
+        fs::write(&expired, "expired")?;
+        let mut ctx = context(temp.path().to_path_buf());
+        ctx.config.set_setting("recovery.retention_days", serde_json::Value::from(30))?;
+        ctx.dry_run = true;
+        let report = RecoverManager.execute(&ctx, args(RecoverAction::Purge {
+            path: ".".into(), older_than: None, all: false, retention: true
+        }))?;
+        assert_eq!(report.data.unwrap()["planned"], 1);
+        assert!(expired.exists());
         Ok(())
     }
 
