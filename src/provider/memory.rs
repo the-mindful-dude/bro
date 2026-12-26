@@ -8,7 +8,7 @@ use super::{
     OperationKind, PlannedOperation, ProviderCapabilities, ResourceProvider,
 };
 use crate::resource::ResourceDescriptor;
-use anyhow::Context;
+use anyhow::{Context, bail};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
