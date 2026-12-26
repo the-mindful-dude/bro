@@ -1,5 +1,6 @@
 use bro::language::ir::{
     compile, validate, Binding, BoundaryContract, CompilationArtifact, CompilationOutput,
+    CompilerRegistry,
     CompilationUnit, CompileOptions, CompilerBackend, Component, ComponentInterface,
     Port, PortReference, SourceOrigin, SourceUnit, ValueType,
 };
@@ -88,4 +89,49 @@ fn public_api_detects_dependency_cycles_before_compilation() {
     unit.components[1].depends_on.push("rust-worker".into());
     let errors = validate(&unit).unwrap_err();
     assert!(errors.iter().any(|item| item.code == "IR_DEPENDENCY_CYCLE"));
+}
+
+struct PerLanguageBackend {
+    id: &'static str,
+    language: &'static str,
+}
+
+impl CompilerBackend for PerLanguageBackend {
+    fn id(&self) -> &str { self.id }
+    fn supports(&self, language: &str, _: Option<&str>) -> bool { language == self.language }
+    fn supports_boundary(&self, from: &str, to: &str, boundary: &BoundaryContract) -> bool {
+        from == "rust" && to == "go"
+            && matches!(boundary, BoundaryContract::Serialized { format } if format == "json")
+    }
+    fn compile(&self, unit: &CompilationUnit, _: &CompileOptions) -> Result<CompilationOutput, Vec<bro::language::ir::IrDiagnostic>> {
+        Ok(CompilationOutput {
+            artifacts: vec![CompilationArtifact {
+                id: format!("{}:{}", self.id, unit.components[0].id),
+                media_type: "application/octet-stream".into(),
+                bytes: Vec::new(),
+                metadata: BTreeMap::new(),
+            }],
+            diagnostics: Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn public_registry_uses_independent_compilers_and_can_replace_one_without_rewriting_sources() {
+    let mut registry = CompilerRegistry::new();
+    registry.register("rust", std::sync::Arc::new(PerLanguageBackend { id: "rust-v1", language: "rust" })).unwrap();
+    registry.register("go", std::sync::Arc::new(PerLanguageBackend { id: "go-v1", language: "go" })).unwrap();
+    registry.register("c", std::sync::Arc::new(PerLanguageBackend { id: "c-v1", language: "c" })).unwrap();
+
+    let before = registry.compile(&program(), &CompileOptions::default()).unwrap();
+    assert_eq!(before.components[0].backend_id, "rust-v1");
+    assert_eq!(before.components[1].backend_id, "go-v1");
+    assert_eq!(before.components[2].backend_id, "c-v1");
+
+    registry.replace("rust", std::sync::Arc::new(PerLanguageBackend { id: "rust-v2", language: "rust" })).unwrap();
+    let after = registry.compile(&program(), &CompileOptions::default()).unwrap();
+    assert_eq!(after.components[0].backend_id, "rust-v2");
+    assert_eq!(after.components[1].backend_id, "go-v1");
+    assert_eq!(after.components[2].backend_id, "c-v1");
+    assert_eq!(program().components[0].source.text, "// rust source");
 }
