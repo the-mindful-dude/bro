@@ -57,7 +57,7 @@ impl ExecutionEngine for HostEngine {
 }
 ```
 
-The preview method must be side-effect-free. The execution method owns the host's execution policy, including isolation, scheduling, retries, cancellation, and observability. Those lifecycle contracts are being expanded; do not assume Bro currently provides them.
+The preview method must be side-effect-free. The same engine instance can be supplied to the CLI application's initial command and every provider-backed pipeline stage. The execution method owns the host's execution policy, including isolation, scheduling, retries, cancellation, and observability. Those lifecycle contracts are being expanded; do not assume Bro currently provides them.
 
 ## Use the built-in provider engine
 
