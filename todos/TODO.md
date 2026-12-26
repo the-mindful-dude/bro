@@ -45,6 +45,19 @@ This roadmap tracks Bro as a reusable programming-language platform: language de
 - [ ] Expand fixture/golden coverage for every command and semantic error; analysis now diagnoses unknown commands, invalid where fields/operators, and malformed numeric metadata, with focused regression coverage.
 - [x] Keep transport and UI concerns out of the core service API.
 
+## Phase 3B — Extensible language packages and isolated language profiles
+
+**Tracking issue:** [#9 — Design language packages and extensible grammar/semantic registries](https://github.com/the-mindful-dude/bro/issues/9)
+
+- [ ] Define versioned language-package metadata and dependency resolution.
+- [ ] Define isolated language profiles; extensions must not mutate a process-global grammar.
+- [ ] Define grammar, AST, semantic, type-system, diagnostics, completion, hover, and compiler-backend extension contracts.
+- [ ] Define deterministic extension ordering, conflict detection, and ambiguity diagnostics.
+- [ ] Support host-registered native language extensions through an explicit Rust API.
+- [ ] Keep package manifests declarative; do not execute arbitrary package code.
+- [ ] Add conformance tests with two independent language profiles active in one host.
+- [ ] Add sample custom languages that reuse Bro's compiler IR without depending on Bro's CLI or execution interfaces.
+
 ## Phase 4 — Provider-neutral execution and planning
 
 **Tracking issue:** [#5 — Introduce provider-neutral execution, capability discovery, and execution plans](https://github.com/the-mindful-dude/bro/issues/5)
