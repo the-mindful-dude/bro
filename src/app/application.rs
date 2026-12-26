@@ -14,6 +14,7 @@ impl Application {
             Commands::Find(args) => FindManager.execute(&self.context, args),
             Commands::List(args) => ListManager.execute(&self.context, args),
             Commands::Write(args) => WriteManager.execute(&self.context, args),
+            Commands::Config(_) | Commands::Env(_) => Ok(CommandReport::failure("config and env commands are handled by the CLI configuration layer")),
         }
     }
 }
