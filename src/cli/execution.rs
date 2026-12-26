@@ -162,7 +162,7 @@ fn execute_pipeline_stage(
 }
 
 
-fn selection_report(operation: &str, description: String, resources: Vec<ResourceDescriptor>) -> CommandReport {
+pub(crate) fn selection_report(operation: &str, description: String, resources: Vec<ResourceDescriptor>) -> CommandReport {
     let mut report = CommandReport::empty();
     report.info(format!("{}: {} resource(s)", description, resources.len()));
     report.data = Some(json!({
