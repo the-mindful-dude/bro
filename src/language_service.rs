@@ -725,6 +725,18 @@ pub struct HoverInfo {
     pub contents: String,
 }
 
+/// Provider-supplied completion data for editor integrations.
+///
+/// Values are suggestions only; they never alter parsing or execution
+/// semantics. Providers can populate resource kinds and public metadata values
+/// without teaching the language service provider-specific schemas.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletionContext {
+    pub resource_kinds: Vec<String>,
+    pub attribute_names: Vec<String>,
+    pub attribute_values: std::collections::BTreeMap<String, Vec<String>>,
+}
+
 /// Stateless language service shared by CLI integrations and editor clients.
 ///
 /// All cursor offsets and replacement ranges are UTF-8 byte positions.
@@ -901,6 +913,83 @@ impl LanguageService {
             .collect()
     }
 
+    /// Complete using provider-supplied resource kinds and attribute values.
+    ///
+    /// The base completion engine remains provider-neutral. This optional
+    /// context enriches suggestions for type and provider attribute predicates.
+    pub fn complete_with_context(
+        &self,
+        source: &str,
+        offset: usize,
+        context: &CompletionContext,
+    ) -> Vec<CompletionItem> {
+        let mut items = self.complete(source, offset);
+        let mut cursor = offset.min(source.len());
+        while !source.is_char_boundary(cursor) { cursor -= 1; }
+        let tokens = lex(source).tokens;
+        let active = tokens.iter().find(|token| {
+            token.range.start <= cursor && cursor <= token.range.end
+        });
+        let replacement = active.map(|token| token.range)
+            .unwrap_or(TextRange::new(cursor, cursor));
+        let prefix = active
+            .filter(|token| matches!(token.kind, TokenKind::Word | TokenKind::String))
+            .map(|token| source[token.range.start..cursor.min(token.range.end)].to_owned())
+            .unwrap_or_default();
+        let previous = tokens.iter()
+            .filter(|token| token.range.end <= cursor && !active.is_some_and(|current| std::ptr::eq(current, *token)))
+            .collect::<Vec<_>>();
+        let last = previous.last().map(|token| token.value.as_str());
+        let where_index = previous.iter().rposition(|token| is_word(token, "where"));
+        let Some(where_index) = where_index else { return items; };
+        let predicate_tokens = &previous[where_index + 1..];
+
+        let mut suggestions = Vec::<(String, String, CompletionKind)>::new();
+        if matches!(last, Some("where" | "and" | "or" | "(")) {
+            suggestions.extend(context.attribute_names.iter().filter(|name| {
+                !name.trim().is_empty() && !name.starts_with("attribute.")
+            }).map(|name| (
+                format!("attribute.{name}"),
+                format!("Provider-supplied '{name}' resource attribute."),
+                CompletionKind::Field,
+            )));
+        } else if matches!(
+            last,
+            Some("=" | "==" | "!=" | ">" | ">=" | "<" | "<=" | "contains" | "starts-with" | "ends-with")
+        ) {
+            if predicate_tokens.len() >= 2 {
+                let field = predicate_tokens[predicate_tokens.len() - 2].value.as_str();
+                let values = if field == "type" {
+                    context.resource_kinds.iter().collect::<Vec<_>>()
+                } else if let Some(name) = field.strip_prefix("attribute.") {
+                    context.attribute_values.get(name).into_iter().flatten().collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                suggestions.extend(values.into_iter().map(|value| (
+                    value.clone(),
+                    format!("Provider-supplied value for '{field}'."),
+                    CompletionKind::Value,
+                )));
+            }
+        }
+
+        for (label, detail, kind) in suggestions {
+            if label.starts_with(&prefix) && !items.iter().any(|item| item.label == label) {
+                items.push(CompletionItem {
+                    label: label.clone(),
+                    insert_text: label,
+                    detail,
+                    kind,
+                    replace_range: replacement,
+                });
+            }
+        }
+        items.sort_by(|left, right| left.label.cmp(&right.label));
+        items.dedup_by(|left, right| left.label == right.label);
+        items
+    }
+
     /// Return documentation for the token at or immediately before a byte offset.
     pub fn hover(&self, source: &str, offset: usize) -> Option<HoverInfo> {
         let mut cursor = offset.min(source.len());
@@ -936,6 +1025,43 @@ impl LanguageService {
             _ => return None,
         };
         Some(HoverInfo { range: token.range, contents: contents.to_owned() })
+    }
+}
+
+#[cfg(test)]
+mod provider_completion_tests {
+    use super::*;
+
+    #[test]
+    fn provider_context_completes_resource_kinds_and_attribute_names() {
+        let service = LanguageService;
+        let context = CompletionContext {
+            resource_kinds: vec!["database_row".into(), "background_job".into()],
+            attribute_names: vec!["status".into(), "owner".into()],
+            attribute_values: Default::default(),
+        };
+        let source = "find resource . where type = data";
+        let kinds = service.complete_with_context(source, source.len(), &context);
+        assert!(kinds.iter().any(|item| item.label == "database_row"));
+        let source = "find resource . where ";
+        let fields = service.complete_with_context(source, source.len(), &context);
+        assert!(fields.iter().any(|item| item.label == "attribute.status"));
+        assert!(fields.iter().any(|item| item.label == "attribute.owner"));
+    }
+
+    #[test]
+    fn provider_context_completes_attribute_values_without_changing_default_api() {
+        let service = LanguageService;
+        let context = CompletionContext {
+            attribute_values: std::collections::BTreeMap::from([
+                ("status".into(), vec!["queued".into(), "running".into()]),
+            ]),
+            ..CompletionContext::default()
+        };
+        let source = "find job . where attribute.status = run";
+        let items = service.complete_with_context(source, source.len(), &context);
+        assert!(items.iter().any(|item| item.label == "running"));
+        assert!(service.complete(source, source.len()).iter().all(|item| item.label != "running"));
     }
 }
 
