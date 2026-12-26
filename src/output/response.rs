@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(value["stderr"][0], "one path failed");
         assert_eq!(value["metadata"]["command"], "create");
         assert_eq!(value["metadata"]["cwd"], "/workspace");
-        assert_eq!(value["output"]["schema_version"], 1);
+        assert_eq!(value["output"]["schema_version"], 2);
         assert_eq!(value["output"]["resources"][0]["resource_type"], "file");
         assert!(value["metadata"]["finished_at_unix_ms"].is_number());
         let legacy = serde_json::json!({
