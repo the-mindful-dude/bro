@@ -1,7 +1,7 @@
 use crate::app::context::AppContext;
 use crate::utils::diagnostics::format_error;
 use crate::filesystem::delete::{delete_dir, delete_file, quarantine};
-use crate::output::{contract::CommandOutput, filesystem::ResourceType as OutputResourceType, report::CommandReport};
+use crate::output::{filesystem::ResourceType as OutputResourceType, report::CommandReport};
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
