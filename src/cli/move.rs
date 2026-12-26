@@ -170,7 +170,7 @@ fn preflight_move_batch(
     let mut destinations: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
     let source_paths: std::collections::HashSet<PathBuf> = sources.iter()
         .map(|path| ctx.resolve_path(path))
-        .map(|path| fs::canonicalize(path))
+        .map(fs::canonicalize)
         .collect::<std::io::Result<_>>()?;
     for input in sources {
         let source = ctx.resolve_path(input);
