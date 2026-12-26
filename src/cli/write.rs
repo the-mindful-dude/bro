@@ -128,8 +128,8 @@ mod tests {
         let report = WriteManager.execute(&context(temp.path().to_path_buf()), WriteArgs { paths: vec!["new.txt".into()], content: "Hello".into() })?;
         assert_eq!(report.exit_code, 0);
         assert_eq!(fs::read_to_string(path)?, "Hello");
-        assert_eq!(report.output.as_ref().unwrap().resources.len(), 1);
-        assert_eq!(report.output.as_ref().unwrap().resources[0].resource_type, ResourceType::File);
+        assert_eq!(report.output.as_ref().unwrap().items.len(), 1);
+        assert_eq!(report.output.as_ref().unwrap().items[0].kind.as_str(), "file");
         Ok(())
     }
 
