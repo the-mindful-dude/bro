@@ -202,7 +202,8 @@ impl PipelineStage {
             Self::Create(_, _) => Some(ResourceType::Directory),
             Self::Write(_) => Some(ResourceType::File),
             Self::Delete(Some(kind)) => Some(*kind),
-            Self::CopyTo(_) | Self::MoveTo(_) | Self::Delete(None) | Self::Keep(_) => None,
+            Self::CopyTo(_) | Self::MoveTo(_) | Self::Delete(None) | Self::Keep(_)
+            | Self::Take(_) | Self::Skip(_) | Self::Reverse => None,
         }
     }
 
@@ -297,8 +298,7 @@ fn hoist_global_options(mut segments: Vec<Vec<OsString>>) -> (Vec<Vec<OsString>>
             let is_flag = matches!(text.as_ref(), "--force" | "-f" | "--recursive" | "-r" | "--verbose" | "-v" | "--quiet" | "-q" | "--yes" | "-y" | "--json" | "--dry-run" | "--exclude-defaults");
             if takes_value {
                 globals.push(token);
-                if let Some(value) = iter.next() { globals.push(value); }
-            } else if is_flag || text.starts_with("--cwd=") || text.starts_with("--config=") || text.starts_with("--exclude=") {
+                if let Some(value) = iter.next() { globals.push(value); }            } else if is_flag || text.starts_with("--cwd=") || text.starts_with("--config=") || text.starts_with("--exclude=") {
                 globals.push(token);
             } else {
                 kept.push(token);
@@ -646,8 +646,7 @@ mod tests {
         let args = ["copy", "to", "new-packages/"].map(OsString::from);
         assert!(matches!(PipelineStage::parse(&args).unwrap(), PipelineStage::CopyTo(_)));
     }
-    #[test] fn rejects_create_path_traversal() {
-        let args = ["create", "file", "../outside"].map(OsString::from);
+    #[test] fn rejects_create_path_traversal() {        let args = ["create", "file", "../outside"].map(OsString::from);
         assert!(PipelineStage::parse(&args).is_err());
     }
 
