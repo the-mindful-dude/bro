@@ -98,7 +98,6 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::anyhow;
 
     #[test]
     fn missing_path_errors_explain_how_to_check_or_create_the_path() {
