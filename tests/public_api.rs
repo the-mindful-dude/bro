@@ -47,7 +47,7 @@ fn serialized_output_round_trips_through_the_public_contract() -> anyhow::Result
 #[test]
 fn public_diagnostics_can_be_used_without_cli_or_terminal_state() {
     let message = bro::diagnostics::format_message("destination already exists");
-    assert!(message.contains("Choose another destination"));
+    assert!(message.contains("Choose a different destination"));
 }
 
 #[test]
