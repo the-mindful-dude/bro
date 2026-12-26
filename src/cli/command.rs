@@ -685,6 +685,41 @@ mod tests {
     }
 
     #[test]
+    fn where_supports_and_or_with_sql_precedence_and_metadata() -> anyhow::Result<()> {
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        std::fs::write(temp.path().join("main.rs"), "fn main() {}")?;
+        std::fs::write(temp.path().join("notes.md"), "notes")?;
+        std::fs::create_dir(temp.path().join("README-folder"))?;
+        let tokens = ["where", "type", "=", "file", "and", "extension", "=", "rs", "or", "name", "contains", "README"]
+            .map(OsString::from);
+        let expression = WhereExpr::parse(&tokens)?;
+        let main = ResourceRef::new(temp.path().join("main.rs"), ResourceType::File);
+        let notes = ResourceRef::new(temp.path().join("notes.md"), ResourceType::File);
+        let readme = ResourceRef::new(temp.path().join("README-folder"), ResourceType::Directory);
+        assert!(expression.matches(&main));
+        assert!(!expression.matches(&notes));
+        assert!(expression.matches(&readme));
+        let size = WhereExpr::parse(&["where", "size", ">=", "1B"].map(OsString::from))?;
+        assert!(size.matches(&main));
+        assert_eq!(parse_size("2KiB")?, 2048);
+        assert_eq!(parse_size("2MB")?, 2_000_000);
+        assert!(parse_size("-1").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn standalone_where_starts_a_pipeline_and_boolean_and_is_not_a_stage_separator() -> anyhow::Result<()> {
+        let args = ["bro", "list", ".", "where", "type", "=", "file", "and", "extension", "=", "rs", "or", "name", "contains", "README", "and", "copy", "to", "backup/"].map(OsString::from);
+        let segments = split_pipeline(&args)?;
+        assert_eq!(segments.len(), 2);
+        let expression = PipelineStage::parse(&segments[1])?;
+        assert!(matches!(expression, PipelineStage::Where(_)));
+        assert!(matches!(WhereExpr::parse(&segments[1])?, WhereExpr::Or(_, _)));
+        Ok(())
+    }
+
+    #[test]
     fn name_and_path_predicates_filter_typed_resources() {
         let resources = [
             ResourceRef::new("/workspace/src/main.rs", ResourceType::File),
@@ -760,7 +795,7 @@ mod tests {
             std::fs::write(temp.path().join(name), name)?;
         }
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: false, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -808,7 +843,7 @@ mod tests {
         std::fs::create_dir(temp.path().join("folder"))?;
         std::fs::write(temp.path().join("note.txt"), "old")?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: true, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -843,7 +878,7 @@ mod tests {
         let temp = tempdir()?;
         std::fs::create_dir(temp.path().join("docs"))?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: true, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -866,7 +901,7 @@ mod tests {
         std::fs::create_dir_all(temp.path().join("packages/nested"))?;
         std::fs::write(temp.path().join("packages/nested/file.txt"), "payload")?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: false, recursive: false, yes: false, json: false, dry_run: false,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
@@ -885,7 +920,7 @@ mod tests {
         let temp = tempdir()?;
         std::fs::create_dir(temp.path().join("docs"))?;
         let context = AppContext {
-            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            cwd: temp.path().to_path_buf(), config_path: PathBuf::new(), config: ConfigFile::default(), env: Default::default(), verbose: false, quiet: true,
             force: true, recursive: false, yes: false, json: false, dry_run: true,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         };
