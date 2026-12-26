@@ -6,6 +6,7 @@ use bro::provider::{ExecutionPlan, OperationRequest, PlannedOperation};
 use bro::execution::{ExecutionEngine, ProviderExecutionEngine};
 use std::sync::Arc;
 use super::context::AppContext;
+use crate::language::PipelineStage;
 
 pub struct Application {
     context: AppContext,
@@ -15,7 +16,6 @@ impl Application {
     pub fn new(context: AppContext) -> Self { Self { context, engine: None } }
 
     /// Construct the CLI application with a host-supplied execution engine.
-    #[allow(dead_code)] // Host injection is exercised by tests and intended for embedding hosts.
     /// The default constructor selects Bro's provider-backed filesystem engine.
     pub fn with_execution_engine(
         context: AppContext,
@@ -23,6 +23,19 @@ impl Application {
     ) -> Self {
         Self { context, engine: Some(engine) }
     }
+    pub(crate) fn execute_pipeline(
+        &self,
+        first: Commands,
+        stages: Vec<PipelineStage>,
+    ) -> anyhow::Result<CommandReport> {
+        crate::cli::execution::execute_pipeline_with_engine(
+            &self.context,
+            first,
+            stages,
+            self.engine.clone(),
+        )
+    }
+
     pub fn execute(&self, command: Commands) -> anyhow::Result<CommandReport> {
         match command {
             Commands::Create(args) => self.execute_provider(args.into_provider_request(&self.context)?),
