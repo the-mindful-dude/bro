@@ -737,6 +737,33 @@ mod tests {
     }
 
     #[test]
+    fn config_and_env_commands_persist_typed_values() -> anyhow::Result<()> {
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        let path = temp.path().join("bro/config.json");
+        let mut config = ConfigFile::default();
+        let set = execute_config_command(ConfigCommand::Set { key: "recursive".into(), value: "true".into() }, &mut config, &path);
+        assert_eq!(set.exit_code, 0);
+        let env = execute_env_command(EnvCommand::Set { name: "RETRY_LIMIT".into(), value: "5".into() }, &mut config, &path);
+        assert_eq!(env.exit_code, 0);
+        let loaded = ConfigFile::load(&path)?;
+        assert!(loaded.bool_setting("recursive"));
+        assert_eq!(loaded.get_env("RETRY_LIMIT"), Some(&Value::from(5)));
+        assert_eq!(execute_env_command(EnvCommand::Get { name: "RETRY_LIMIT".into() }, &mut config, &path).exit_code, 0);
+        assert_eq!(execute_config_command(ConfigCommand::Unset { key: "recursive".into() }, &mut config, &path).exit_code, 0);
+        assert!(!ConfigFile::load(&path)?.bool_setting("recursive"));
+        Ok(())
+    }
+
+    #[test]
+    fn cli_parses_config_and_env_management_commands() {
+        assert!(Cli::try_parse_from(["bro", "config", "set", "recursive", "true"]).is_ok());
+        assert!(Cli::try_parse_from(["bro", "config", "get", "recursive"]).is_ok());
+        assert!(Cli::try_parse_from(["bro", "env", "set", "PORT", "8080"]).is_ok());
+        assert!(Cli::try_parse_from(["bro", "env", "list"]).is_ok());
+    }
+
+    #[test]
     fn parses_sequence_pipeline_stages_and_rejects_invalid_counts() -> anyhow::Result<()> {
         assert!(matches!(PipelineStage::parse(&["take", "3"].map(OsString::from))?, PipelineStage::Take(3)));
         assert!(matches!(PipelineStage::parse(&["skip", "0"].map(OsString::from))?, PipelineStage::Skip(0)));
