@@ -271,7 +271,7 @@ bro restore .bro-trash-123-456-0-notes.txt
 bro restore "$RECOVERY_PATH" ./archive/restored-notes.txt
 ```
 
-For legacy recovery names without an encoded original basename, provide the destination explicitly. To configure a retention threshold and apply it only when requested:
+For legacy recovery names without an encoded original basename, provide the destination explicitly. Their timestamps remain available for age-based retention cleanup. To configure a retention threshold and apply it only when requested:
 
 ```bash
 bro config set recovery.retention_days 30
