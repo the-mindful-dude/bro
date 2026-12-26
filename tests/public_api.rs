@@ -302,3 +302,91 @@ fn public_language_service_converts_utf8_source_positions_safely() {
     let (line, column) = bro::language::line_column(source, offset);
     assert_eq!(bro::language::offset_at_line_column(source, line, column), offset);
 }
+
+#[test]
+fn external_hosts_can_replace_the_execution_engine_without_implementing_providers() -> anyhow::Result<()> {
+    use bro::execution::ExecutionEngine;
+    use bro::provider::{
+        ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult,
+        OperationKind, OperationRequest, PlannedOperation,
+    };
+
+    struct HostEngine;
+
+    impl ExecutionEngine for HostEngine {
+        fn id(&self) -> &str { "host.custom-engine" }
+
+        fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+            plan.validate()?;
+            Ok(ExecutionPlanPreview {
+                version: plan.version,
+                steps: plan.steps.iter().enumerate().map(|(index, step)| {
+                    ExecutionPlanStepPreview {
+                        step_index: index,
+                        provider: step.provider.clone(),
+                        operation: step.request.kind,
+                        inputs: step.request.inputs.clone(),
+                        parameters: step.request.parameters.clone(),
+                    }
+                }).collect(),
+            })
+        }
+
+        fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+            self.preview(plan)?;
+            Ok(plan.steps.iter().enumerate().map(|(index, step)| ExecutionStepResult {
+                step_index: index,
+                provider: step.provider.clone(),
+                output: step.request.inputs.clone(),
+                payloads: Vec::new(),
+                metadata: Some(serde_json::json!({"engine": self.id()})),
+            }).collect())
+        }
+    }
+
+    let resource = ResourceDescriptor::new("records/1", "record", Some("host://records/1"))?
+        .with_provider("host-store");
+    let mut plan = ExecutionPlan::new();
+    plan.push(PlannedOperation {
+        provider: "host-store".into(),
+        request: OperationRequest::new(OperationKind::Discover).with_inputs([resource.clone()]),
+    });
+
+    let engine = HostEngine;
+    assert_eq!(engine.id(), "host.custom-engine");
+    let preview = engine.preview(&plan)?;
+    assert_eq!(preview.steps[0].provider, "host-store");
+    let results = engine.execute(&plan)?;
+    assert_eq!(results[0].output, vec![resource]);
+    assert_eq!(results[0].metadata.as_ref().unwrap()["engine"], "host.custom-engine");
+    Ok(())
+}
+
+#[test]
+fn built_in_provider_execution_engine_is_an_optional_engine_implementation() -> anyhow::Result<()> {
+    use bro::execution::{ExecutionEngine, ProviderExecutionEngine};
+    use bro::provider::{ExecutionPlan, OperationKind, OperationRequest, PlannedOperation, ProviderCapabilities, ResourceProvider};
+
+    struct EmptyProvider;
+    impl ResourceProvider for EmptyProvider {
+        fn id(&self) -> &str { "empty" }
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities::new([OperationKind::Discover])
+        }
+        fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+            Ok(Vec::new())
+        }
+    }
+
+    let mut engine = ProviderExecutionEngine::empty();
+    engine.register_provider(std::sync::Arc::new(EmptyProvider))?;
+    let mut plan = ExecutionPlan::new();
+    plan.push(PlannedOperation {
+        provider: "empty".into(),
+        request: OperationRequest::new(OperationKind::Discover),
+    });
+    assert_eq!(engine.id(), "bro.provider-engine");
+    assert_eq!(engine.preview(&plan)?.steps.len(), 1);
+    assert!(engine.execute(&plan)?[0].output.is_empty());
+    Ok(())
+}
