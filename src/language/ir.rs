@@ -663,7 +663,8 @@ mod tests {
         let go = std::sync::Arc::new(TaggedBackend { id: "go", language: "go", calls: AtomicUsize::new(0) });
         let mut registry = CompilerRegistry::new();
         registry.register("rust", rust).unwrap();
-        assert_eq!(registry.register("rust", std::sync::Arc::clone(&go)).unwrap_err().code, "IR_BACKEND_LANGUAGE_MISMATCH");
+        let mismatched: std::sync::Arc<dyn CompilerBackend> = go;
+        assert_eq!(registry.register("rust", mismatched).unwrap_err().code, "IR_BACKEND_LANGUAGE_MISMATCH");
         let other = std::sync::Arc::new(TaggedBackend { id: "rust-other", language: "rust", calls: AtomicUsize::new(0) });
         assert_eq!(registry.register("rust", other).unwrap_err().code, "IR_DUPLICATE_BACKEND");
     }
