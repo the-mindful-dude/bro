@@ -40,7 +40,7 @@ Editor and embedded clients should pass source text directly to `bro::language`;
 
 All offsets and ranges use UTF-8 byte positions. Consumers must not interpret them as UTF-16 code units. Convert offsets at the UI bridge boundary when an editor uses a different indexing convention.
 
-The parser currently preserves command-stage tokens instead of building every command-specific semantic node. The next language work is to enrich the AST, validate command-specific grammar, and make diagnostics/completions semantic rather than keyword-only.
+The parser currently preserves command-stage tokens and builds a structured predicate/boolean AST for `where`; AND binds more tightly than OR, and parenthesized groups are retained. `WhereExpression::matches` evaluates against the public provider-neutral `ResourceDescriptor`, including provider-defined `attribute.KEY` values. Filesystem-only metadata predicates return no match when the provider omits that metadata. The existing CLI shell-token parser remains as a compatibility front end, but its predicate matching now delegates to the same core evaluator. The next language work is to enrich command-specific AST nodes, validate command grammar, and make diagnostics/completions semantic rather than keyword-only.
 
 ## Provider planning and execution
 
@@ -50,7 +50,7 @@ A provider advertises supported `OperationKind` values through `ProviderCapabili
 
 Providers own the interpretation of their parameters and locators, as well as transactional and safety guarantees. The core does not turn opaque locations into filesystem paths.
 
-The current provider interface is an initial stable contract. The filesystem command managers have not yet been migrated behind it; that migration and a concrete in-memory provider are tracked separately.
+The current provider interface is an initial stable contract. The filesystem command managers have not yet been migrated behind it, and execution plans are not yet the CLI pipeline's execution path; that migration and a concrete in-memory provider are tracked separately.
 
 ## Desktop IDE direction
 
