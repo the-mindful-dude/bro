@@ -70,7 +70,7 @@ impl ResourceRef {
             location.clone(),
             self.resource_type.label(),
             Some(location),
-        ).expect("filesystem resource kinds are always valid");
+        ).expect("filesystem resource kinds are always valid").with_provider("filesystem");
         for (key, value) in attributes {
             descriptor = descriptor.with_attribute(key, value);
         }
