@@ -107,6 +107,7 @@ pub(crate) fn execute_env_command(action: EnvCommand, config: &mut ConfigFile, p
     report
 }
 
+#[cfg(test)]
 pub(crate) fn execute_pipeline(
     context: &AppContext,
     first: Commands,
