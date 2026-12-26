@@ -111,8 +111,10 @@ impl ResourceRef {
         if let Some(name) = self.path.file_name() {
             attributes.insert("name".to_owned(), Value::String(name.to_string_lossy().into_owned()));
         }
-        if let Some(extension) = self.path.extension() {
-            attributes.insert("extension".to_owned(), Value::String(extension.to_string_lossy().into_owned()));
+        if self.resource_type == ResourceType::File {
+            if let Some(extension) = self.path.extension() {
+                attributes.insert("extension".to_owned(), Value::String(extension.to_string_lossy().into_owned()));
+            }
         }
         if let Ok(metadata) = std::fs::metadata(&self.path) {
             if metadata.is_file() {
