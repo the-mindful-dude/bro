@@ -67,6 +67,23 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [x] Add public API integration coverage for registry-driven in-memory resource lifecycle.
 - [ ] Add mixed-provider pipeline semantics and persistent provider state where required; the current filesystem adapter is live and filesystem-backed but intentionally has no separate persistence layer.
 
+## Phase 4A — Replaceable execution engines
+
+**Tracking issue:** [#7 — Decouple language plans from replaceable execution engines](https://github.com/the-mindful-dude/bro/issues/7)
+
+- [x] Define a public `ExecutionEngine` trait over serializable execution plans and typed results.
+- [x] Provide `ProviderExecutionEngine` as an optional default adapter over `ProviderRegistry`.
+- [x] Allow external Rust hosts to implement an engine without implementing `ResourceProvider`.
+- [x] Allow the CLI application host to inject an engine.
+- [x] Route provider-backed CLI pipeline stages through the engine interface.
+- [x] Add external-consumer tests for custom engines and the built-in provider engine.
+- [ ] Make language plan construction and compilation demonstrably independent from engine selection.
+- [ ] Thread one host-injected engine through both top-level and pipeline command execution.
+- [ ] Add typed execution context, cancellation, progress/events, and engine capability/version negotiation.
+- [ ] Document engine API stability and external-host integration.
+
+**Boundary rule:** language frontends produce plans; execution engines consume them; providers are optional backends used by a particular engine. No engine or provider implementation is mandatory for the language service.
+
 ## Phase 5 — CLI integration, compatibility, documentation, and end-to-end verification
 
 **Tracking issue:** [#6 — Integrate the language and provider core with CLI compatibility, docs, and end-to-end tests](https://github.com/the-mindful-dude/bro/issues/6)
@@ -74,10 +91,10 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 - [ ] Route CLI interpretation through the shared grammar and semantic rules.
 - [x] Route provider-backed CLI pipeline mutations through shared execution plans and the provider registry; pure selection/transformation stages remain in the language execution layer.
 - [x] Route top-level create, copy, move, delete, and write commands through the provider registry using the same filesystem adapter and operation contracts as pipelines.
-- [ ] Route top-level find through provider-backed discovery/search requests and shared execution plans.
+- [x] Route top-level find through the filesystem provider's Search capability and shared execution plans, preserving name/content matches, case handling, exclusions, typed output, and match metadata.
 - [x] Route top-level list through provider-backed discovery requests while preserving the CLI list response schema and recursive/exclusion behavior.
 - [ ] Preserve command syntax, shorthand inference, explicit file/dir restrictions, `where`, configuration precedence, and output formats.
-- [ ] Expand end-to-end parse → analyze → plan → execute coverage; filesystem provider lifecycle, pipeline mutation paths, and top-level create/copy/move/delete/write paths now have integration-style tests.
+- [ ] Expand end-to-end parse → analyze → plan → execute coverage; filesystem provider lifecycle, pipeline mutation paths, and top-level create/copy/move/delete/write/find/list paths now have integration-style tests.
 - [ ] Add compatibility tests for the current output schema and existing consumers.
 - [x] Document the library API, grammar/spans, language-service API, provider capabilities, execution planning, and current filesystem adapter boundaries.
 - [ ] Update README and architecture documentation for future Tauri/TypeScript integration without implementing the desktop UI here.
