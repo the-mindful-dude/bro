@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(temp.path().join("alpha.txt"))?, "old");
         assert_eq!(std::fs::read_to_string(temp.path().join("beta.txt"))?, "old");
         assert_eq!(std::fs::read_to_string(temp.path().join("gamma.txt"))?, "updated");
-        assert_eq!(report.output.as_ref().unwrap().resources.len(), 1);
+        assert_eq!(report.output.as_ref().unwrap().items.len(), 1);
         Ok(())
     }
 
@@ -572,8 +572,8 @@ mod tests {
         ];
         let report = execute_pipeline(&context, first, stages)?;
         assert_eq!(report.exit_code, 0);
-        let copied = &report.output.as_ref().unwrap().resources;
-        assert_eq!(copied.iter().map(|item| item.path.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>(), ["gamma.txt", "beta.txt"]);
+        let copied = &report.output.as_ref().unwrap().items;
+        assert_eq!(copied.iter().map(|item| std::path::Path::new(item.location.as_deref().unwrap()).file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>(), ["gamma.txt", "beta.txt"]);
         assert_eq!(std::fs::read_to_string(temp.path().join("backup/gamma.txt"))?, "gamma.txt");
         assert_eq!(std::fs::read_to_string(temp.path().join("backup/beta.txt"))?, "beta.txt");
         Ok(())
@@ -589,13 +589,13 @@ mod tests {
         let mut reversed = resources.clone();
         reversed.reverse();
         let report = selection_report("reverse", "reversed resource order".to_string(), reversed);
-        assert_eq!(report.output.unwrap().resources, vec![
-            ResourceRef::new("/workspace/c", ResourceType::File),
-            ResourceRef::new("/workspace/b", ResourceType::File),
-            ResourceRef::new("/workspace/a", ResourceType::File),
+        assert_eq!(report.output.unwrap().items, vec![
+            ResourceRef::new("/workspace/c", ResourceType::File).descriptor(),
+            ResourceRef::new("/workspace/b", ResourceType::File).descriptor(),
+            ResourceRef::new("/workspace/a", ResourceType::File).descriptor(),
         ]);
         let empty = selection_report("take", "first 0 resources".to_string(), resources.into_iter().take(0).collect());
-        assert!(empty.output.unwrap().resources.is_empty());
+        assert!(empty.output.unwrap().items.is_empty());
         Ok(())
     }
 
@@ -621,8 +621,8 @@ mod tests {
         assert_eq!(report.exit_code, 0);
         assert_eq!(std::fs::read_to_string(temp.path().join("note.txt"))?, "updated");
         assert!(temp.path().join("folder").is_dir());
-        assert_eq!(report.output.as_ref().unwrap().resources.len(), 1);
-        assert_eq!(report.output.as_ref().unwrap().resources[0].resource_type, ResourceType::File);
+        assert_eq!(report.output.as_ref().unwrap().items.len(), 1);
+        assert_eq!(report.output.as_ref().unwrap().items[0].kind.as_str(), "file");
         Ok(())
     }
 
@@ -697,12 +697,12 @@ mod tests {
         assert_eq!(report.exit_code, 0);
         assert!(!temp.path().join("docs/README.md").exists());
         let output = report.output.as_ref().unwrap();
-        assert_eq!(output.resources.len(), 1);
-        assert_eq!(output.resources[0].resource_type, ResourceType::File);
+        assert_eq!(output.items.len(), 1);
+        assert_eq!(output.items[0].kind.as_str(), "file");
         let data = report.data.as_ref().unwrap();
         assert_eq!(data["stages"][1]["data"]["items"][0]["status"], "planned");
         assert_eq!(data["stages"][2]["data"]["items"][0]["status"], "planned");
-        assert_eq!(data["stages"][2]["output"]["resources"][0]["resource_type"], "file");
+        assert_eq!(data["stages"][2]["output"]["items"][0]["kind"], "file");
         Ok(())
     }
 
@@ -743,7 +743,7 @@ mod tests {
         assert_eq!(report.exit_code, 0);
         assert!(temp.path().join("docs/notes.txt").is_file());
         assert!(!temp.path().join("backup/notes.txt").exists());
-        assert!(report.output.as_ref().unwrap().resources.is_empty());
+        assert!(report.output.as_ref().unwrap().items.is_empty());
         Ok(())
     }
 
