@@ -30,7 +30,7 @@ A normal delete renames each resource to a unique hidden sibling path named `.br
 Restore a resource with the existing move command, using the reported path:
 
 ```bash
-bro move "$RECOVERY_PATH" old-notes.txt
+bro restore "$RECOVERY_PATH" old-notes.txt
 ```
 
 Choose a destination that does not already exist. For a recovery directory, the same command restores its entire tree. Do not remove a `.bro-trash-*` path until you are certain it is no longer needed.
