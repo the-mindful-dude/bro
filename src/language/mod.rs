@@ -291,7 +291,7 @@ impl PipelineStage {
             Self::CopyTo(_) | Self::MoveTo(_) => input,
             Self::Delete(_) => Some(Vec::new()),
             Self::Create(kind, _) => Some(vec![kind.clone()]),
-            Self::Write(_) => Some(vec![ResourceType::File]),
+            Self::Write(_) => Some(vec!["file".to_owned()]),
             Self::Where(expression) => match (input, expression.known_types()) {
                 (Some(types), Some(selected)) => Some(types.into_iter().filter(|kind| selected.contains(kind)).collect()),
                 (Some(types), None) => Some(types),
