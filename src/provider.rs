@@ -21,6 +21,7 @@ pub const EXECUTION_PLAN_VERSION: u32 = 1;
 pub enum OperationKind {
     Discover,
     Read,
+    Search,
     Create,
     Copy,
     Move,
@@ -33,6 +34,7 @@ impl OperationKind {
         match self {
             Self::Discover => "discover",
             Self::Read => "read",
+            Self::Search => "search",
             Self::Create => "create",
             Self::Copy => "copy",
             Self::Move => "move",
