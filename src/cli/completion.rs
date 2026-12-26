@@ -88,6 +88,8 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
             Some("size")|Some("modified") => out.extend(["=".into(),">".into(),">=".into(),"<".into(),"<=".into()]),
             Some("=")|Some("==") if expr.len()>1 && expr[expr.len()-2]=="type" => out.extend(["file".into(),"dir".into()]),
             Some("=")|Some("==") if expr.len()>1 && expr[expr.len()-2]=="extension" => out.extend(["rs".into(),"ts".into(),"js".into(),"json".into(),"md".into(),"toml".into()]),
+            Some("=")|Some("==") if expr.len()>1 && (expr[expr.len()-2]=="name" || expr[expr.len()-2]=="path") => out.extend(paths(current)),
+            Some("contains"|"starts-with"|"ends-with") => out.extend(paths(current)),
             Some(">")|Some(">=")|Some("<")|Some("<=") => out.extend(["1KB".into(),"10KB".into(),"1MB".into(),"1d".into(),"7d".into(),"24h".into()]),
             _ => out.extend(["and".into(),"or".into(),")".into()]),
         }
@@ -201,8 +203,15 @@ mod tests {
         assert!(complete("bro completions ", 16).contains(&"bash".to_owned()));
     }
     #[test] fn nested_commands_and_where_values_complete() { assert!(complete("bro create ",11).contains(&"file".into())); assert!(complete("bro list . where ",18).contains(&"type".into())); assert!(complete("bro list . where type = ",25).contains(&"file".into())); }
+    #[test] fn completes_where_name_values_and_extensions() {
+        assert!(complete("bro list . where name contains ", 32).iter().any(|value| value.starts_with("Cargo")));
+        assert!(complete("bro list . where name = ", 25).iter().any(|value| value.starts_with("Cargo")));
+        for extension in ["rs","ts","js","json","md","toml"] {
+            assert!(complete("bro list . where extension = ", 29).contains(&extension.to_owned()));
+        }
+    }
     #[test] fn pipeline_completion_understands_copy_to() { assert!(complete("bro list . where type = file and ",35).contains(&"copy".into())); assert!(complete("bro list . where type = file and copy ",41).contains(&"to".into())); }
-    #[test] fn tokenizes_quotes_and_escaped_spaces() { let (words,current,_) = tokenize("bro write file 'hello world'"); assert_eq!(words,["bro","write","file"]); assert_eq!(current,"hello world"); }
+    #[test] fn tokenizes_quotes_and_escaped_spaces() { let (words,current,_) = tokenize("bro write file 'hello world'"); assert_eq!(words,vec!["bro".to_owned(),"write".to_owned(),"file".to_owned()]); assert_eq!(current,"hello world"); }
     #[test] fn scripts_exist_for_supported_shells() {
         for shell in ["bash","zsh","fish","powershell"] { assert!(script(shell).is_some()); }
         assert!(script("unknown").is_none());
