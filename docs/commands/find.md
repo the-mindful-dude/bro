@@ -39,3 +39,9 @@ bro find file TODO ./src/ where name ends-with .rs
 - File content matching is not a general regular-expression engine.
 - Symbolic links are not followed.
 - `where` filters the matches returned by find; it does not alter the search query or search root.
+
+## Execution behavior
+
+The CLI translates find syntax into a provider `search` operation and executes it through the configured execution engine. The filesystem provider implements the current filesystem search behavior. Search is an optional provider capability; a provider that does not advertise it is rejected during plan preflight rather than silently falling back to filesystem access.
+
+The language frontend does not perform filesystem traversal or content reads. Embedded hosts may use a different execution engine and provider implementation while retaining the same language and resource contracts.
