@@ -17,7 +17,7 @@ pub(crate) enum MatchOperator {
 }
 
 impl MatchOperator {
-    pub(crate) pub(crate) fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "contains" => Some(Self::Contains),
             "equals" => Some(Self::Equals),
@@ -45,7 +45,7 @@ pub(crate) enum SortField {
 }
 
 impl SortField {
-    pub(crate) pub(crate) fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "name" => Some(Self::Name),
             "path" => Some(Self::Path),
@@ -68,7 +68,7 @@ pub(crate) enum SortDirection {
 }
 
 impl SortDirection {
-    pub(crate) pub(crate) fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "asc" => Some(Self::Ascending),
             "desc" => Some(Self::Descending),
