@@ -31,15 +31,15 @@ struct Data { resource_type: String, total: usize, succeeded: usize, failed: usi
 
 impl MoveArgs {
     pub(crate) fn into_provider_request(self, context: &AppContext) -> anyhow::Result<bro::provider::OperationRequest> {
-        let (sources, destination) = match self.action {
-            Some(MoveCommands::File { sources, to }) => (sources, to),
-            Some(MoveCommands::Dir { source, to }) => (vec![source], to),
+        let (sources, destination, kind) = match self.action {
+            Some(MoveCommands::File { sources, to }) => (sources, to, Some("file")),
+            Some(MoveCommands::Dir { source, to }) => (vec![source], to, Some("directory")),
             None => match self.to {
-                Some(destination) if !self.paths.is_empty() => (self.paths, destination),
+                Some(destination) if !self.paths.is_empty() => (self.paths, destination, None),
                 Some(_) => anyhow::bail!("provide at least one source path before --to"),
                 None if self.paths.len() == 2 => {
                     let mut paths = self.paths.into_iter();
-                    (vec![paths.next().expect("length checked")], paths.next().expect("length checked"))
+                    (vec![paths.next().expect("length checked")], paths.next().expect("length checked"), None)
                 }
                 None => anyhow::bail!("use 'bro move <SOURCE> <DESTINATION>' for one source, or provide --to/-t when moving multiple sources"),
             },
@@ -53,9 +53,11 @@ impl MoveArgs {
                 path.to_string_lossy().into_owned(), kind, Some(path.to_string_lossy().into_owned())
             )?.with_provider("filesystem"))
         }).collect::<anyhow::Result<Vec<_>>>()?;
-        Ok(bro::provider::OperationRequest::new(bro::provider::OperationKind::Move)
+        let mut request = bro::provider::OperationRequest::new(bro::provider::OperationKind::Move)
             .with_inputs(inputs)
-            .with_parameter("destination", context.resolve_path(destination).to_string_lossy().into_owned()))
+            .with_parameter("destination", context.resolve_path(destination).to_string_lossy().into_owned());
+        if let Some(kind) = kind { request = request.with_parameter("kind", kind); }
+        Ok(request)
     }
 }
 
@@ -71,6 +73,20 @@ impl MoveManager {
                 None => bail!("use 'bro move <SOURCE> <DESTINATION>' for one source, or provide --to/-t when moving multiple sources"),
             }
         }
+    }
+
+    pub(crate) fn execute_provider(
+        &self,
+        ctx: &AppContext,
+        sources: Vec<PathBuf>,
+        destination: PathBuf,
+        expected: Option<ResourceType>,
+    ) -> anyhow::Result<CommandReport> {
+        let expected = expected.map(|kind| match kind {
+            ResourceType::File => Kind::File,
+            ResourceType::Directory => Kind::Directory,
+        });
+        self.move_many(ctx, sources, destination, expected)
     }
 
     pub(crate) fn execute_pipeline(&self, ctx: &AppContext, sources: Vec<PathBuf>, destination: PathBuf) -> anyhow::Result<CommandReport> {
