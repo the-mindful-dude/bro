@@ -658,6 +658,7 @@ mod tests {
 #[cfg(test)]
 mod cli_parse_tests {
     use super::*;
+    use crate::language::{hoist_global_options, split_pipeline};
     #[test] fn parses_shorthand_create() { assert!(Cli::try_parse_from(["bro", "create", "main.ts", "packages/"]).is_ok()); }
     #[test] fn parses_shorthand_copy() { assert!(Cli::try_parse_from(["bro", "copy", "src/", "resource/"]).is_ok()); }
     #[test] fn parses_multiple_copy_sources() { assert!(Cli::try_parse_from(["bro", "copy", "src/", "packages/", "-t", "project/"]).is_ok()); }
