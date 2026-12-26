@@ -352,6 +352,20 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_input_identities_are_rejected_before_mutation() -> anyhow::Result<()> {
+        let provider = Arc::new(MemoryProvider::new());
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone())?;
+        let created = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("records/1")?)?))?;
+        let request = super::super::OperationRequest::new(OperationKind::Delete)
+            .with_inputs([created[0].clone(), created[0].clone()]);
+        assert!(execute(&registry, provider.as_ref(), request).is_err());
+        assert_eq!(provider.len()?, 1);
+        Ok(())
+    }
+
+    #[test]
     fn batch_write_validates_all_inputs_before_committing() -> anyhow::Result<()> {
         let provider = Arc::new(MemoryProvider::new());
         let mut registry = ProviderRegistry::new();
