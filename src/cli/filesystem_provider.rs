@@ -697,7 +697,7 @@ mod tests {
         let temp = tempdir()?;
         let directory = temp.path().join("folder");
         std::fs::create_dir(&directory)?;
-        let (registry, provider) = registry(context(temp.path().to_path_buf(), false));
+        let (registry, _) = registry(context(temp.path().to_path_buf(), false));
         for request in [
             OperationRequest::new(OperationKind::Read),
             OperationRequest::new(OperationKind::Read).with_inputs([resource(&directory, "directory")]),
