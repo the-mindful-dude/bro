@@ -1,6 +1,6 @@
 use crate::{
     app::context::AppContext,
-    filesystem::delete::restore_quarantined,
+    filesystem::delete::{original_path, restore_quarantined},
     output::{
         contract::{CommandOutput, ResourceRef, ResourceType},
         report::CommandReport,
@@ -17,7 +17,7 @@ pub(crate) struct RestoreArgs {
     #[arg(value_name = "RECOVERY_PATH")]
     recovery_path: PathBuf,
     #[arg(value_name = "DESTINATION")]
-    destination: PathBuf,
+    destination: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize)]
@@ -37,7 +37,13 @@ impl RestoreManager {
         args: RestoreArgs,
     ) -> anyhow::Result<CommandReport> {
         let recovery = context.resolve_path(args.recovery_path);
-        let destination = context.resolve_path(args.destination);
+        let inferred_destination = original_path(&recovery);
+        let destination = match args.destination {
+            Some(path) => context.resolve_path(path),
+            None => inferred_destination.clone().ok_or_else(|| anyhow::anyhow!(
+                "this recovery entry uses a legacy name without its original basename; provide DESTINATION explicitly"
+            ))?,
+        };
         let recovery_name = recovery.file_name().and_then(|value| value.to_str()).unwrap_or_default();
         if !recovery_name.starts_with(".bro-trash-") {
             anyhow::bail!("restore source is not a bro recovery path: {}", recovery.display());
@@ -135,7 +141,7 @@ mod tests {
             &context(temp.path().to_path_buf()),
             RestoreArgs {
                 recovery_path: recovery.file_name().unwrap().into(),
-                destination: PathBuf::from("notes.txt"),
+                destination: Some(PathBuf::from("notes.txt")),
             },
         )?;
         assert_eq!(fs::read_to_string(original)?, "recover this");
@@ -158,7 +164,7 @@ mod tests {
             &ctx,
             RestoreArgs {
                 recovery_path: recovery.file_name().unwrap().into(),
-                destination: PathBuf::from("cache"),
+                destination: Some(PathBuf::from("cache")),
             },
         );
         assert!(failed.is_err());
@@ -188,11 +194,40 @@ mod tests {
             &context(temp.path().to_path_buf()),
             RestoreArgs {
                 recovery_path: recovery.file_name().unwrap().into(),
-                destination: PathBuf::from("link.txt"),
+                destination: Some(PathBuf::from("link.txt")),
             },
         )?;
         assert!(fs::symlink_metadata(&original_link)?.file_type().is_symlink());
         assert_eq!(fs::read_to_string(target)?, "target data");
+        Ok(())
+    }
+
+    #[test]
+    fn infers_original_sibling_destination_when_omitted() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let original = temp.path().join("report-final.txt");
+        fs::write(&original, "recover without typing destination")?;
+        let recovery = crate::filesystem::delete::quarantine(&original)?;
+        let report = RestoreManager.execute(
+            &context(temp.path().to_path_buf()),
+            RestoreArgs { recovery_path: recovery.file_name().unwrap().into(), destination: None },
+        )?;
+        assert_eq!(fs::read_to_string(&original)?, "recover without typing destination");
+        assert_eq!(report.data.as_ref().unwrap()["destination"], original.display().to_string());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_recovery_requires_explicit_destination() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let legacy = temp.path().join(".bro-trash-12-123456789-0");
+        fs::write(&legacy, "legacy")?;
+        let result = RestoreManager.execute(
+            &context(temp.path().to_path_buf()),
+            RestoreArgs { recovery_path: legacy.file_name().unwrap().into(), destination: None },
+        );
+        assert!(result.unwrap_err().to_string().contains("legacy name"));
+        assert!(legacy.exists());
         Ok(())
     }
 
@@ -208,7 +243,7 @@ mod tests {
             &ctx,
             RestoreArgs {
                 recovery_path: recovery.file_name().unwrap().into(),
-                destination: PathBuf::from("item.txt"),
+                destination: Some(PathBuf::from("item.txt")),
             },
         )?;
         assert!(recovery.exists());
