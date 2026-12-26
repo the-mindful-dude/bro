@@ -15,7 +15,6 @@ use crate::{
     app::context::AppContext,
     language::PipelineStage,
     output::{
-        contract::ResourceDescriptor,
         filesystem::{ResourceRef, ResourceType},
         report::CommandReport,
     },
@@ -24,6 +23,7 @@ use crate::{
     },
 };
 use anyhow::{Context, bail};
+use bro::resource::ResourceDescriptor;
 use serde_json::{Value, json};
 use std::{path::{Component, Path, PathBuf}, sync::Mutex};
 
@@ -151,7 +151,15 @@ impl ResourceProvider for FilesystemProvider {
             operation.request.kind.as_str()
         ))?;
         output.validate()?;
-        let resources = output.items.clone();
+        let resources = output.items.iter().map(|resource| {
+            Ok(ResourceDescriptor {
+                id: resource.id.clone(),
+                kind: bro::resource::ResourceKind(resource.kind.0.clone()),
+                provider: resource.provider.clone(),
+                location: resource.location.clone(),
+                attributes: resource.attributes.clone(),
+            })
+        }).collect::<anyhow::Result<Vec<_>>>()?;
         *self.last_report.lock()
             .map_err(|_| anyhow::anyhow!("filesystem provider report lock was poisoned"))? = Some(report);
         Ok(resources)
@@ -268,7 +276,7 @@ impl FilesystemProvider {
 /// stages intentionally return None because they are pure language operations.
 pub(crate) fn request_for_stage(
     stage: &PipelineStage,
-    resources: &[ResourceDescriptor],
+    resources: &[crate::output::contract::ResourceDescriptor],
 ) -> anyhow::Result<Option<bro::provider::OperationRequest>> {
     use bro::provider::OperationRequest;
     let request = match stage {
@@ -293,7 +301,14 @@ pub(crate) fn request_for_stage(
         PipelineStage::Where(_) | PipelineStage::Take(_) | PipelineStage::Skip(_)
         | PipelineStage::Reverse | PipelineStage::Sort(_, _) => return Ok(None),
     };
-    Ok(Some(request.with_inputs(resources.iter().cloned())))
+    let inputs = resources.iter().map(|resource| ResourceDescriptor {
+        id: resource.id.clone(),
+        kind: bro::resource::ResourceKind(resource.kind.0.clone()),
+        provider: resource.provider.clone(),
+        location: resource.location.clone(),
+        attributes: resource.attributes.clone(),
+    }).collect::<Vec<_>>();
+    Ok(Some(request.with_inputs(inputs)))
 }
 
 #[cfg(test)]
