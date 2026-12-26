@@ -125,3 +125,14 @@ A `CompilerBackend` is independently replaceable. It declares language/target su
 This is an initial composition contract, not a claim that arbitrary languages can safely call one another without an ABI. Direct calls require a backend/host guarantee; serialized boundaries require an explicit format; foreign-function boundaries require an explicit ABI. Memory ownership, error translation, async behavior, calling conventions, and schema evolution need further contracts before broad interoperability is promised.
 
 No downstream runtime is privileged by this model. A runtime project may consume generated artifacts or define an adapter/backend of its own, but the language core must not import that runtime's manifest, scheduler, executor, or lifecycle types.
+
+
+## Stable language, replaceable implementation
+
+A language definition and its implementation are separate compatibility surfaces. The language contract describes syntax, typing, observable semantics, standard capabilities, and versioned interfaces. A compiler backend or execution host is an implementation choice. Replacing an implementation is safe only when the replacement satisfies the same declared language contract and component interface contracts.
+
+The initial `CompilerRegistry` selects a backend independently for each component language. Hosts can register distinct Rust, Go, C, or custom backends, and replace one language's backend without changing source components or unrelated backend registrations. The registry preflights backend availability, target support, and both sides of every declared cross-language boundary before invoking any compiler. It compiles each component independently and returns the selected backend identity with its artifacts. The host remains responsible for linking, packaging, deployment, and execution; this registry does not claim to solve those runtime concerns.
+
+This is the first step toward implementation portability, not a guarantee of behavioral equivalence. A new compiler/runtime may differ in bugs, undefined behavior, floating-point details, concurrency scheduling, resource limits, ABI, or standard-library behavior. Bro must eventually define versioned semantic contracts and conformance suites, plus explicit interface compatibility and migration policies. A backend should declare which language semantic versions and features it implements; a host should be able to reject an implementation that does not satisfy the program's required contract. Differential tests and conformance suites can provide strong evidence, but cannot prove equivalence for arbitrary programs.
+
+Stable source syntax alone is insufficient. The source language's observable semantics and public component interfaces must remain stable, while implementation details remain replaceable. When a program relies on backend-specific extensions, those dependencies must be explicit and detectable rather than silently changing the language's meaning.
