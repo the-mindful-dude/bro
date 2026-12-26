@@ -9,7 +9,7 @@ The package builds a library and the existing `bro` executable.
 - `src/lib.rs` is the embedding boundary.
 - `bro::resource` exposes `ResourceKind`, `ResourceDescriptor`, `CommandOutput`, and the output schema version.
 - `bro::language` exposes source lexing, source parsing, diagnostics, editor completion, and hover information.
-- `bro::provider` exposes provider capabilities, operation requests, execution plans, and the provider execution contract.
+- `bro::provider` exposes provider capabilities, operation requests, execution plans, a duplicate-safe `ProviderRegistry`, and the provider execution contract. The registry resolves all providers and capabilities before execution; returned resources are checked for valid descriptors, provider ownership, and duplicate identities.
 - `bro::diagnostics` exposes actionable diagnostic formatting without terminal rendering.
 
 The CLI's Clap types, process lifecycle, terminal UI, and filesystem command managers are not part of the public library surface. The CLI should progressively become a consumer of these shared core APIs rather than defining a second grammar or execution model.
