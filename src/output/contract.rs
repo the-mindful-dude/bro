@@ -62,6 +62,19 @@ impl ResourceDescriptor {
         self.attributes.insert(key.into(), value.into());
         self
     }
+
+    /// Validate invariants that can be checked without consulting a provider.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.id.trim().is_empty(), "resource identity cannot be empty");
+        anyhow::ensure!(!self.kind.as_str().trim().is_empty(), "resource kind cannot be empty");
+        if let Some(provider) = &self.provider {
+            anyhow::ensure!(!provider.trim().is_empty(), "resource provider cannot be empty");
+        }
+        if let Some(location) = &self.location {
+            anyhow::ensure!(!location.trim().is_empty(), "resource location cannot be empty when present");
+        }
+        Ok(())
+    }
 }
 
 /// Typed, versioned output shared by command execution, JSON clients, and pipelines.
@@ -83,11 +96,7 @@ impl CommandOutput {
             self.schema_version, COMMAND_OUTPUT_SCHEMA_VERSION
         );
         for item in &self.items {
-            anyhow::ensure!(!item.id.trim().is_empty(), "command output resource identity cannot be empty");
-            anyhow::ensure!(!item.kind.as_str().trim().is_empty(), "command output resource kind cannot be empty");
-            if let Some(provider) = &item.provider {
-                anyhow::ensure!(!provider.trim().is_empty(), "command output provider cannot be empty");
-            }
+            item.validate()?;
         }
         Ok(())
     }
