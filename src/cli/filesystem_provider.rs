@@ -693,7 +693,10 @@ mod tests {
             OperationRequest::new(OperationKind::Read).with_inputs([resource(&directory, "directory")]),
         ] {
             let mut plan = ExecutionPlan::new();
-            plan.push(plan_operation(provider.as_ref(), request)?);
+            plan.push(bro::provider::PlannedOperation {
+                provider: "filesystem".to_owned(),
+                request,
+            });
             assert!(registry.preview(&plan).is_err());
         }
         Ok(())
