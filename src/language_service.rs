@@ -293,6 +293,197 @@ pub fn line_column(source: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
+
+/// Completion category suitable for editor clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionKind { Command, Keyword, Field, Operator, Value, Flag }
+
+/// A completion candidate and the exact range it replaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletionItem {
+    pub label: String,
+    pub insert_text: String,
+    pub detail: String,
+    pub kind: CompletionKind,
+    pub replace_range: TextRange,
+}
+
+/// Hover documentation for the token at a source position.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoverInfo {
+    pub range: TextRange,
+    pub contents: String,
+}
+
+/// Stateless language service shared by CLI integrations and editor clients.
+///
+/// All cursor offsets and replacement ranges are UTF-8 byte positions.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LanguageService;
+
+impl LanguageService {
+    /// Analyze a complete or incomplete source buffer.
+    pub fn analyze(&self, source: &str) -> Document { parse(source) }
+
+    /// Return deterministic, context-sensitive completions at a byte offset.
+    pub fn complete(&self, source: &str, offset: usize) -> Vec<CompletionItem> {
+        const COMMANDS: &[(&str, &str)] = &[
+            ("create", "Create a resource."),
+            ("copy", "Copy resources."),
+            ("move", "Move resources."),
+            ("delete", "Delete or quarantine resources."),
+            ("find", "Find resources."),
+            ("list", "List resources."),
+            ("write", "Write content to resources."),
+            ("restore", "Restore a quarantined resource."),
+            ("recover", "List or purge recovery resources."),
+            ("where", "Filter resources with predicates."),
+            ("take", "Keep the first N resources in a pipeline."),
+            ("skip", "Skip the first N resources in a pipeline."),
+            ("reverse", "Reverse pipeline result order."),
+            ("sort", "Sort pipeline results."),
+        ];
+        const FIELDS: &[(&str, &str)] = &[
+            ("type", "Match a provider-defined resource kind."),
+            ("name", "Match the resource name attribute."),
+            ("location", "Match the provider-owned opaque resource locator."),
+            ("attribute.", "Match a provider-defined string attribute."),
+            ("extension", "Match a filesystem extension when supplied by the provider."),
+            ("size", "Compare size metadata when supplied by the provider."),
+            ("modified", "Compare modification age when supplied by the provider."),
+        ];
+        const OPERATORS: &[(&str, &str)] = &[
+            ("=", "Exact equality."),
+            ("contains", "Substring match."),
+            ("starts-with", "Prefix match."),
+            ("ends-with", "Suffix match."),
+            (">", "Greater than."),
+            (">=", "Greater than or equal."),
+            ("<", "Less than."),
+            ("<=", "Less than or equal."),
+        ];
+
+        let mut cursor = offset.min(source.len());
+        while !source.is_char_boundary(cursor) { cursor -= 1; }
+        let lexed = lex(source);
+        let active = lexed.tokens.iter().find(|token| {
+            token.range.start <= cursor && cursor <= token.range.end
+        });
+        let replacement = active.map(|token| token.range).unwrap_or(TextRange::new(cursor, cursor));
+        let prefix = active
+            .filter(|token| token.kind == TokenKind::Word || token.kind == TokenKind::String)
+            .map(|token| source[token.range.start..cursor.min(token.range.end)].to_owned())
+            .unwrap_or_default();
+        let previous = lexed.tokens.iter()
+            .filter(|token| token.range.end <= cursor && !active.is_some_and(|current| std::ptr::eq(current, *token)))
+            .collect::<Vec<_>>();
+        let last = previous.last().map(|token| token.value.as_str());
+        let stage_start = previous.iter().rposition(|token| {
+            is_word(token, "where") || (is_word(token, "and") && previous.iter().any(|next| {
+                next.range.start > token.range.end && PIPELINE_COMMANDS.contains(&next.value.as_str())
+            }))
+        }).unwrap_or(0);
+        let stage_tokens = &previous[stage_start..];
+        let stage_command = stage_tokens.first().map(|token| token.value.as_str()).unwrap_or_default();
+
+        let mut candidates: Vec<(&str, &str, CompletionKind)> = Vec::new();
+        if previous.is_empty() {
+            candidates.extend(COMMANDS.iter().map(|(label, detail)| (*label, *detail, CompletionKind::Command)));
+        } else if stage_command == "where" {
+            let field = stage_tokens.get(1).map(|token| token.value.as_str());
+            match last {
+                Some("where") | Some("and") | Some("or") | Some("(") => {
+                    candidates.extend(FIELDS.iter().map(|(label, detail)| (*label, *detail, CompletionKind::Field)));
+                }
+                Some("=") | Some("==") | Some("contains") | Some("starts-with") | Some("ends-with")
+                | Some(">") | Some(">=") | Some("<") | Some("<=") => {
+                    let values: &[(&str, &str)] = match field {
+                        Some("type") => &[("file", "Filesystem file kind."), ("dir", "Directory kind.")],
+                        Some("extension") => &[("rs", "Rust source extension."), ("ts", "TypeScript source extension.")],
+                        Some("size") => &[("1kb", "Size threshold."), ("1mb", "Size threshold.")],
+                        Some("modified") => &[("1d", "Age threshold."), ("7d", "Age threshold.")],
+                        _ => &[],
+                    };
+                    candidates.extend(values.iter().map(|(label, detail)| (*label, *detail, CompletionKind::Value)));
+                }
+                _ if field.is_some_and(|value| FIELDS.iter().any(|(candidate, _)| *candidate == value)) => {
+                    candidates.extend(OPERATORS.iter().map(|(label, detail)| (*label, *detail, CompletionKind::Operator)));
+                }
+                _ => {
+                    candidates.extend(FIELDS.iter().map(|(label, detail)| (*label, *detail, CompletionKind::Field)));
+                }
+            }
+        } else if last == Some("and") {
+            candidates.extend(COMMANDS.iter()
+                .filter(|(label, _)| PIPELINE_COMMANDS.contains(label))
+                .map(|(label, detail)| (*label, *detail, CompletionKind::Command)));
+        } else if stage_command == "create" && stage_tokens.len() == 1 {
+            candidates.extend([
+                ("file", "Create a file.", CompletionKind::Value),
+                ("dir", "Create a directory.", CompletionKind::Value),
+            ]);
+        } else if matches!(stage_command, "copy" | "move") && stage_tokens.len() == 1 {
+            candidates.push(("to", "Set the destination for this pipeline stage.", CompletionKind::Keyword));
+        } else {
+            candidates.extend([
+                ("--force", "Replace a compatible existing destination.", CompletionKind::Flag),
+                ("--recursive", "Include directory contents recursively.", CompletionKind::Flag),
+                ("--dry-run", "Show the planned operation without applying mutations.", CompletionKind::Flag),
+                ("--json", "Emit machine-readable JSON.", CompletionKind::Flag),
+            ]);
+        }
+
+        candidates.into_iter()
+            .filter(|(label, _, _)| label.starts_with(&prefix))
+            .map(|(label, detail, kind)| CompletionItem {
+                label: label.to_owned(),
+                insert_text: label.to_owned(),
+                detail: detail.to_owned(),
+                kind,
+                replace_range: replacement,
+            })
+            .collect()
+    }
+
+    /// Return documentation for the token at or immediately before a byte offset.
+    pub fn hover(&self, source: &str, offset: usize) -> Option<HoverInfo> {
+        let mut cursor = offset.min(source.len());
+        while !source.is_char_boundary(cursor) { cursor -= 1; }
+        let tokens = lex(source).tokens;
+        let token = tokens.iter().find(|token| {
+            token.range.start <= cursor && cursor < token.range.end
+        }).or_else(|| tokens.iter().rev().find(|token| token.range.end == cursor))?;
+        let contents = match token.value.as_str() {
+            "create" => "Create a resource. Use 'create file PATH' or 'create dir PATH'; shorthand resource inference is also supported.",
+            "copy" => "Copy selected resources. Pipeline stages can use 'copy to DESTINATION'.",
+            "move" => "Move selected resources. Pipeline stages can use 'move to DESTINATION'.",
+            "delete" => "Delete selected resources. Normal deletion uses recoverable quarantine; permanent deletion must be explicit.",
+            "find" => "Find resources matching a name, type, or content query.",
+            "list" => "List resources from a provider.",
+            "where" => "Filter resources with SQL-like predicates. AND binds more tightly than OR; parentheses group expressions.",
+            "type" => "Match the provider-defined resource kind. Common filesystem kinds are file and directory.",
+            "name" => "Match the resource name attribute when the provider supplies one.",
+            "location" | "path" => "Match the resource's opaque provider-owned location. It is not necessarily a filesystem path.",
+            "attribute." => "Match a provider-defined string attribute, for example attribute.status = active.",
+            "extension" => "Match extension metadata when the provider supplies it; this is commonly filesystem-specific.",
+            "size" => "Compare size metadata when the provider supplies it.",
+            "modified" => "Compare modification age when the provider supplies it.",
+            "contains" => "Substring comparison operator.",
+            "starts-with" => "Prefix comparison operator.",
+            "ends-with" => "Suffix comparison operator.",
+            "take" => "Keep the first N resources in the current pipeline.",
+            "skip" => "Skip the first N resources in the current pipeline.",
+            "reverse" => "Reverse the current resource ordering.",
+            "sort" => "Sort the current resources by a supported field.",
+            "restore" => "Restore a resource from its Bro recovery path without overwriting an existing destination.",
+            "recover" => "Inspect or explicitly purge quarantined resources.",
+            _ => return None,
+        };
+        Some(HoverInfo { range: token.range, contents: contents.to_owned() })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
