@@ -448,6 +448,35 @@ mod tests {
     }
 
     #[test]
+    fn dry_run_pipeline_propagates_planned_resources_without_mutating() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        std::fs::create_dir(temp.path().join("docs"))?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            force: true, recursive: false, yes: false, json: false, dry_run: true,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "find", "dir", "docs/", "."])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["create", "file", "README.md"].map(OsString::from))?,
+            PipelineStage::parse(&["write", "file", "Hello"].map(OsString::from))?,
+        ];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 0);
+        assert!(!temp.path().join("docs/README.md").exists());
+        let output = report.output.as_ref().unwrap();
+        assert_eq!(output.resources.len(), 1);
+        assert_eq!(output.resources[0].resource_type, ResourceType::File);
+        let data = report.data.as_ref().unwrap();
+        assert_eq!(data["stages"][1]["data"]["items"][0]["status"], "planned");
+        assert_eq!(data["stages"][2]["data"]["items"][0]["status"], "planned");
+        assert_eq!(data["stages"][2]["output"]["resources"][0]["resource_type"], "file");
+        Ok(())
+    }
+
+    #[test]
     fn statically_invalid_pipeline_is_rejected_before_initial_command_mutates() -> anyhow::Result<()> {
         use crate::utils::ui::Ui;
         use tempfile::tempdir;
