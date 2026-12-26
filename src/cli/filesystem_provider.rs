@@ -19,7 +19,7 @@ use crate::{
         report::CommandReport,
     },
 };
-use bro::provider::{OperationKind, PlannedOperation, ProviderCapabilities, ResourceProvider};
+use bro::provider::{OperationKind, PlannedOperation, ProviderCapabilities, ProviderExecutionOutput, ResourcePayload, ResourceProvider};
 use anyhow::{Context, bail};
 use bro::resource::ResourceDescriptor;
 use serde_json::{Value, json};
@@ -83,6 +83,7 @@ impl ResourceProvider for FilesystemProvider {
             OperationKind::Delete,
             OperationKind::Write,
             OperationKind::Discover,
+            OperationKind::Read,
         ])
     }
 
@@ -136,13 +137,26 @@ impl ResourceProvider for FilesystemProvider {
                 }
             }
             OperationKind::Read => {
-                bail!("filesystem provider does not support 'read' operations");
+                anyhow::ensure!(!operation.request.inputs.is_empty(),
+                    "filesystem read requires at least one file resource");
+                for resource in &operation.request.inputs {
+                    anyhow::ensure!(resource.kind.as_str() == "file",
+                        "filesystem read only supports file resources; '{}' is a {}",
+                        resource.id, resource.kind.as_str());
+                }
+                if let Some(limit) = operation.request.parameters.get("max_bytes") {
+                    let limit = limit.as_u64().context("filesystem read max_bytes must be a positive integer")?;
+                    anyhow::ensure!(limit > 0, "filesystem read max_bytes must be greater than zero");
+                }
             }
         }
         Ok(())
     }
 
     fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        if operation.request.kind == OperationKind::Read {
+            return Ok(self.read_output(operation)?.resources);
+        }
         let report = self.execute_report(operation)?;
         let output = report.output.as_ref().with_context(|| format!(
             "filesystem {} operation did not return typed resource output",
@@ -162,9 +176,49 @@ impl ResourceProvider for FilesystemProvider {
             .map_err(|_| anyhow::anyhow!("filesystem provider report lock was poisoned"))? = Some(report);
         Ok(resources)
     }
+
+    fn execute_with_data(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
+        if operation.request.kind == OperationKind::Read {
+            return self.read_output(operation);
+        }
+        self.execute(operation).map(ProviderExecutionOutput::resources)
+    }
 }
 
 impl FilesystemProvider {
+    /// Read regular files as opaque bytes. A bounded default protects the CLI
+    /// and embedded hosts from accidentally loading very large resources.
+    fn read_output(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
+        self.validate(operation)?;
+        let max_bytes = operation.request.parameters.get("max_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(16 * 1024 * 1024);
+        let paths = self.paths(&operation.request.inputs)?;
+        let mut payloads = Vec::with_capacity(paths.len());
+        for (resource, path) in operation.request.inputs.iter().zip(paths) {
+            let metadata = std::fs::symlink_metadata(&path)
+                .with_context(|| format!("could not inspect file resource '{}'", path.display()))?;
+            anyhow::ensure!(!metadata.file_type().is_symlink() && metadata.is_file(),
+                "filesystem read refuses non-regular or symbolic-link resource '{}'",
+                path.display());
+            anyhow::ensure!(metadata.len() <= max_bytes,
+                "filesystem read limit exceeded for '{}': {} bytes is greater than max_bytes {}",
+                path.display(), metadata.len(), max_bytes);
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("could not read file resource '{}'", path.display()))?;
+            anyhow::ensure!(bytes.len() as u64 <= max_bytes,
+                "filesystem read limit exceeded while reading '{}': file grew beyond max_bytes {}",
+                path.display(), max_bytes);
+            let payload = ResourcePayload::new(resource.id.clone(), bytes)?
+                .with_media_type(media_type_for_path(&path))?;
+            payloads.push(payload);
+        }
+        Ok(ProviderExecutionOutput {
+            resources: operation.request.inputs.clone(),
+            payloads,
+        })
+    }
+
     fn discover_report(&self, operation: &PlannedOperation) -> anyhow::Result<CommandReport> {
         let root = PathBuf::from(Self::string_parameter(operation, "root")?);
         let metadata = std::fs::symlink_metadata(&root)
@@ -268,6 +322,24 @@ impl FilesystemProvider {
         };
         Ok(report)
     }
+}
+
+fn media_type_for_path(path: &Path) -> String {
+    match path.extension().and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase).as_deref()
+    {
+        Some("txt" | "md" | "rs" | "ts" | "tsx" | "js" | "jsx" | "json" | "toml" | "yaml" | "yml" | "xml" | "csv" | "html" | "css" | "sql" | "sh") => "text/plain",
+        Some("html" | "htm") => "text/html",
+        Some("json") => "application/json",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("pdf") => "application/pdf",
+        Some("wasm") => "application/wasm",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    }.to_owned()
 }
 
 /// Translate a filesystem pipeline stage into a provider request. Selection
