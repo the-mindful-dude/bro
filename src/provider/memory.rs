@@ -1,0 +1,350 @@
+//! A transactional, process-local provider used by tests, examples, and
+//! embedders that need a concrete provider without an external service.
+//!
+//! The provider is intentionally ephemeral. It demonstrates the provider
+//! contract; it is not a persistent storage backend.
+
+use super::{
+    OperationKind, PlannedOperation, ProviderCapabilities, ResourceProvider,
+};
+use crate::resource::ResourceDescriptor;
+use anyhow::{Context, bail};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+/// Provider identifier used by the built-in in-memory backend.
+pub const MEMORY_PROVIDER_ID: &str = "memory";
+
+/// Thread-safe in-memory resource provider.
+///
+/// Each operation is applied under one lock. Batch writes, moves, copies, and
+/// deletes validate every input before committing any change, so a failed
+/// operation does not leave a partially-mutated store.
+#[derive(Debug, Default)]
+pub struct MemoryProvider {
+    resources: Mutex<BTreeMap<String, ResourceDescriptor>>,
+}
+
+impl MemoryProvider {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> anyhow::Result<usize> {
+        Ok(self.lock()?.len())
+    }
+
+    pub fn is_empty(&self) -> anyhow::Result<bool> {
+        Ok(self.lock()?.is_empty())
+    }
+
+    pub fn snapshot(&self) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        Ok(self.lock()?.values().cloned().collect())
+    }
+
+    fn lock(&self) -> anyhow::Result<std::sync::MutexGuard<'_, BTreeMap<String, ResourceDescriptor>>> {
+        self.resources.lock().map_err(|_| anyhow::anyhow!("memory provider state lock was poisoned"))
+    }
+
+    fn parameter<'a>(operation: &'a PlannedOperation, name: &str) -> anyhow::Result<&'a Value> {
+        operation.request.parameters.get(name)
+            .with_context(|| format!("memory provider requires parameter '{name}'"))
+    }
+
+    fn string_parameter(operation: &PlannedOperation, name: &str) -> anyhow::Result<String> {
+        Self::parameter(operation, name)?
+            .as_str()
+            .map(str::to_owned)
+            .with_context(|| format!("memory provider parameter '{name}' must be a string"))
+    }
+
+    fn require_inputs(operation: &PlannedOperation) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !operation.request.inputs.is_empty(),
+            "memory provider '{}' operation requires at least one input resource",
+            operation.request.kind.as_str()
+        );
+        Ok(())
+    }
+
+    fn create(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        anyhow::ensure!(operation.request.inputs.is_empty(), "memory create does not accept input resources");
+        let value = Self::parameter(operation, "resource")?;
+        let mut resource: ResourceDescriptor = serde_json::from_value(value.clone())
+            .context("memory create parameter 'resource' must be a resource descriptor")?;
+        anyhow::ensure!(
+            resource.provider.as_deref().is_none_or(|provider| provider == MEMORY_PROVIDER_ID),
+            "memory provider cannot create a resource owned by another provider"
+        );
+        resource.provider = Some(MEMORY_PROVIDER_ID.to_owned());
+        resource.validate()?;
+
+        let mut store = self.lock()?;
+        anyhow::ensure!(
+            !store.contains_key(&resource.id),
+            "memory resource '{}' already exists",
+            resource.id
+        );
+        store.insert(resource.id.clone(), resource.clone());
+        Ok(vec![resource])
+    }
+
+    fn read(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        Self::require_inputs(operation)?;
+        let store = self.lock()?;
+        operation.request.inputs.iter().map(|input| {
+            store.get(&input.id).cloned()
+                .with_context(|| format!("memory resource '{}' does not exist", input.id))
+        }).collect()
+    }
+
+    fn write(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        Self::require_inputs(operation)?;
+        let attributes = operation.request.parameters.get("attributes")
+            .map(|value| value.as_object())
+            .transpose()
+            .map_err(|_| anyhow::anyhow!("memory write parameter 'attributes' must be an object"))?;
+        let location = operation.request.parameters.get("location")
+            .map(|value| value.as_str().map(str::to_owned)
+                .context("memory write parameter 'location' must be a string"))
+            .transpose()?;
+
+        let mut store = self.lock()?;
+        let mut updated = Vec::with_capacity(operation.request.inputs.len());
+        for input in &operation.request.inputs {
+            let mut resource = store.get(&input.id).cloned()
+                .with_context(|| format!("memory resource '{}' does not exist", input.id))?;
+            if let Some(attributes) = attributes {
+                for (key, value) in attributes {
+                    resource.attributes.insert(key.clone(), value.clone());
+                }
+            }
+            if let Some(location) = &location {
+                resource.location = Some(location.clone());
+            }
+            resource.validate()?;
+            updated.push(resource);
+        }
+        for resource in &updated {
+            store.insert(resource.id.clone(), resource.clone());
+        }
+        Ok(updated)
+    }
+
+    fn copy(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        anyhow::ensure!(operation.request.inputs.len() == 1, "memory copy requires exactly one input resource");
+        let input = &operation.request.inputs[0];
+        let new_id = Self::string_parameter(operation, "new_id")?;
+        let new_location = operation.request.parameters.get("new_location")
+            .map(|value| value.as_str().map(str::to_owned)
+                .context("memory copy parameter 'new_location' must be a string"))
+            .transpose()?;
+
+        let mut store = self.lock()?;
+        let mut resource = store.get(&input.id).cloned()
+            .with_context(|| format!("memory resource '{}' does not exist", input.id))?;
+        anyhow::ensure!(!store.contains_key(&new_id), "memory resource '{new_id}' already exists");
+        resource.id = new_id.clone();
+        if let Some(location) = new_location {
+            resource.location = Some(location);
+        }
+        resource.validate()?;
+        store.insert(new_id, resource.clone());
+        Ok(vec![resource])
+    }
+
+    fn move_resource(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        anyhow::ensure!(operation.request.inputs.len() == 1, "memory move requires exactly one input resource");
+        let input = &operation.request.inputs[0];
+        let new_id = Self::string_parameter(operation, "new_id")?;
+        let new_location = operation.request.parameters.get("new_location")
+            .map(|value| value.as_str().map(str::to_owned)
+                .context("memory move parameter 'new_location' must be a string"))
+            .transpose()?;
+
+        let mut store = self.lock()?;
+        let mut resource = store.get(&input.id).cloned()
+            .with_context(|| format!("memory resource '{}' does not exist", input.id))?;
+        anyhow::ensure!(input.id == new_id || !store.contains_key(&new_id), "memory resource '{new_id}' already exists");
+        resource.id = new_id.clone();
+        if let Some(location) = new_location {
+            resource.location = Some(location);
+        }
+        resource.validate()?;
+
+        store.remove(&input.id);
+        store.insert(new_id, resource.clone());
+        Ok(vec![resource])
+    }
+
+    fn delete(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        Self::require_inputs(operation)?;
+        let mut store = self.lock()?;
+        let mut removed = Vec::with_capacity(operation.request.inputs.len());
+        for input in &operation.request.inputs {
+            let resource = store.get(&input.id).cloned()
+                .with_context(|| format!("memory resource '{}' does not exist", input.id))?;
+            removed.push(resource);
+        }
+        for resource in &removed {
+            store.remove(&resource.id);
+        }
+        Ok(removed)
+    }
+}
+
+impl ResourceProvider for MemoryProvider {
+    fn id(&self) -> &str {
+        MEMORY_PROVIDER_ID
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities::new([
+            OperationKind::Discover,
+            OperationKind::Read,
+            OperationKind::Create,
+            OperationKind::Copy,
+            OperationKind::Move,
+            OperationKind::Delete,
+            OperationKind::Write,
+        ])
+    }
+
+    fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        anyhow::ensure!(
+            operation.provider == MEMORY_PROVIDER_ID,
+            "memory provider received operation assigned to '{}'",
+            operation.provider
+        );
+        match operation.request.kind {
+            OperationKind::Discover => {
+                anyhow::ensure!(operation.request.inputs.is_empty(), "memory discover does not accept input resources");
+                Ok(self.snapshot()?)
+            }
+            OperationKind::Read => self.read(operation),
+            OperationKind::Create => self.create(operation),
+            OperationKind::Copy => self.copy(operation),
+            OperationKind::Move => self.move_resource(operation),
+            OperationKind::Delete => self.delete(operation),
+            OperationKind::Write => self.write(operation),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::{plan_operation, ProviderRegistry};
+    use std::sync::Arc;
+
+    fn execute(
+        registry: &ProviderRegistry,
+        provider: &MemoryProvider,
+        request: super::super::OperationRequest,
+    ) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        let step = plan_operation(provider, request)?;
+        let mut plan = super::super::ExecutionPlan::new();
+        plan.push(step);
+        registry.execute(&plan).map(|results| results.into_iter().next().unwrap().output)
+    }
+
+    fn resource(id: &str) -> anyhow::Result<ResourceDescriptor> {
+        ResourceDescriptor::new(id, "record", Some(format!("memory://{id}")))
+            .map(|resource| resource.with_attribute("status", "new"))
+    }
+
+    #[test]
+    fn provider_supports_complete_resource_lifecycle() -> anyhow::Result<()> {
+        let provider = Arc::new(MemoryProvider::new());
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone())?;
+
+        let initial = resource("records/1")?;
+        let created = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(&initial)?))?;
+        assert_eq!(created[0].provider.as_deref(), Some(MEMORY_PROVIDER_ID));
+
+        let read = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Read)
+            .with_inputs([created[0].clone()]))?;
+        assert_eq!(read, created);
+
+        let copied = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Copy)
+            .with_inputs([created[0].clone()])
+            .with_parameter("new_id", "records/2"))?;
+        assert_eq!(copied[0].id, "records/2");
+        assert_eq!(provider.len()?, 2);
+
+        let moved = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Move)
+            .with_inputs([copied[0].clone()])
+            .with_parameter("new_id", "records/3"))?;
+        assert_eq!(moved[0].id, "records/3");
+        assert_eq!(provider.len()?, 2);
+
+        let written = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Write)
+            .with_inputs([moved[0].clone()])
+            .with_parameter("attributes", serde_json::json!({"status":"updated","revision":2})))?;
+        assert_eq!(written[0].attributes["status"], "updated");
+        assert_eq!(written[0].attributes["revision"], 2);
+
+        let deleted = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Delete)
+            .with_inputs([written[0].clone()]))?;
+        assert_eq!(deleted[0].id, "records/3");
+        assert_eq!(provider.len()?, 1);
+
+        let discovered = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Discover))?;
+        assert_eq!(discovered.len(), 1);
+        assert_eq!(discovered[0].id, "records/1");
+        Ok(())
+    }
+
+    #[test]
+    fn batch_delete_is_atomic_when_one_resource_is_missing() -> anyhow::Result<()> {
+        let provider = Arc::new(MemoryProvider::new());
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone())?;
+        let created = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("records/1")?)?))?;
+        let missing = resource("records/missing")?;
+        let request = super::super::OperationRequest::new(OperationKind::Delete)
+            .with_inputs([created[0].clone(), missing]);
+        assert!(execute(&registry, provider.as_ref(), request).is_err());
+        assert_eq!(provider.len()?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_move_does_not_remove_the_source() -> anyhow::Result<()> {
+        let provider = Arc::new(MemoryProvider::new());
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone())?;
+        let created = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("records/1")?)?))?;
+        execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("records/2")?)?))?;
+        let request = super::super::OperationRequest::new(OperationKind::Move)
+            .with_inputs([created[0].clone()])
+            .with_parameter("new_id", "records/2");
+        assert!(execute(&registry, provider.as_ref(), request).is_err());
+        assert_eq!(provider.len()?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn batch_write_validates_all_inputs_before_committing() -> anyhow::Result<()> {
+        let provider = Arc::new(MemoryProvider::new());
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone())?;
+        let first = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("records/1")?)?))?;
+        let second = resource("records/missing")?;
+        let request = super::super::OperationRequest::new(OperationKind::Write)
+            .with_inputs([first[0].clone(), second])
+            .with_parameter("attributes", serde_json::json!({"status":"changed"}));
+        assert!(execute(&registry, provider.as_ref(), request).is_err());
+        let actual = execute(&registry, provider.as_ref(), super::super::OperationRequest::new(OperationKind::Read)
+            .with_inputs([first[0].clone()]))?;
+        assert_eq!(actual[0].attributes["status"], "new");
+        Ok(())
+    }
+}
