@@ -53,6 +53,12 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("destination already exists") => Some(
             "Choose another destination, or add --force to replace the existing compatible resource. Use 'bro --dry-run ...' first if you want to review the planned changes."
         ),
+        _ if lower.contains("batch sources") && lower.contains("same destination") => Some(
+            "Two or more sources have the same basename and would overwrite the same target. Rename one source, or move/copy them in separate commands with distinct destination paths."
+        ),
+        _ if lower.contains("destination") && lower.contains("also a source in this batch") => Some(
+            "A batch move cannot safely swap or overwrite another source in the same batch. Move the resources through a separate temporary directory, or run the moves as separate commands after verifying each destination."
+        ),
         _ if lower.contains("multiple sources") && (lower.contains("directory") || lower.contains("--to")) => Some(
             "Provide a directory destination with --to/-t, for example: 'bro copy a.txt b.txt --to backup/' or 'bro move a.txt b.txt -t archive/'."
         ),
