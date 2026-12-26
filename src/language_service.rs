@@ -5,6 +5,7 @@
 //! byte offsets, tokens retain source ranges, and incomplete input is reported
 //! as diagnostics rather than treated as a process-level failure.
 
+use crate::resource::ResourceDescriptor;
 use serde::{Deserialize, Serialize};
 
 /// Half-open UTF-8 byte range in the original source buffer.
@@ -224,6 +225,108 @@ impl WhereExpression {
             Self::And { range, .. } | Self::Or { range, .. } | Self::Group { range, .. } => *range,
         }
     }
+
+    /// Evaluate this expression against provider-neutral resource metadata.
+    ///
+    /// Filesystem-only fields such as extension, size, and modified are matched
+    /// only when the provider supplies the corresponding attributes.
+    pub fn matches(&self, resource: &ResourceDescriptor) -> bool {
+        match self {
+            Self::Predicate(predicate) => predicate.matches(resource),
+            Self::And { left, right, .. } => left.matches(resource) && right.matches(resource),
+            Self::Or { left, right, .. } => left.matches(resource) || right.matches(resource),
+            Self::Group { expression, .. } => expression.matches(resource),
+        }
+    }
+}
+
+impl WherePredicate {
+    fn matches(&self, resource: &ResourceDescriptor) -> bool {
+        match self.field.as_str() {
+            "type" => compare_text(resource.kind.as_str(), &self.operator, &self.value),
+            "name" => resource.attributes.get("name").and_then(serde_json::Value::as_str)
+                .is_some_and(|actual| compare_text(actual, &self.operator, &self.value)),
+            "location" | "path" => resource.location.as_deref()
+                .is_some_and(|actual| compare_text(actual, &self.operator, &self.value)),
+            "extension" => resource.attributes.get("extension").and_then(serde_json::Value::as_str)
+                .is_some_and(|actual| compare_text(actual, &self.operator, self.value.trim_start_matches('.'))),
+            "size" => resource.attributes.get("size_bytes").and_then(serde_json::Value::as_u64)
+                .zip(parse_size_bytes(&self.value))
+                .is_some_and(|(actual, expected)| compare_number(actual, &self.operator, expected)),
+            "modified" => resource.attributes.get("modified_age_seconds").and_then(serde_json::Value::as_u64)
+                .zip(parse_age_seconds(&self.value))
+                .is_some_and(|(actual, expected)| match self.operator.as_str() {
+                    "=" => actual.abs_diff(expected) <= 1,
+                    "!=" => actual.abs_diff(expected) > 1,
+                    ">" => actual < expected,
+                    ">=" => actual <= expected,
+                    "<" => actual > expected,
+                    "<=" => actual >= expected,
+                    _ => false,
+                }),
+            field if field.starts_with("attribute.") => {
+                let key = field.trim_start_matches("attribute.");
+                !key.is_empty() && resource.attributes.get(key).and_then(serde_json::Value::as_str)
+                    .is_some_and(|actual| compare_text(actual, &self.operator, &self.value))
+            }
+            _ => false,
+        }
+    }
+}
+
+fn compare_text(actual: &str, operator: &str, expected: &str) -> bool {
+    match operator {
+        "=" | "==" => actual == expected,
+        "!=" => actual != expected,
+        "contains" => actual.contains(expected),
+        "starts-with" => actual.starts_with(expected),
+        "ends-with" => actual.ends_with(expected),
+        _ => false,
+    }
+}
+
+fn compare_number(actual: u64, operator: &str, expected: u64) -> bool {
+    match operator {
+        "=" | "==" => actual == expected,
+        "!=" => actual != expected,
+        ">" => actual > expected,
+        ">=" => actual >= expected,
+        "<" => actual < expected,
+        "<=" => actual <= expected,
+        _ => false,
+    }
+}
+
+fn parse_size_bytes(raw: &str) -> Option<u64> {
+    let value = raw.trim();
+    let split = value.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(value.len());
+    let amount = value[..split].parse::<u64>().ok()?;
+    let multiplier = match value[split..].trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 1,
+        "k" | "kb" => 1_000,
+        "m" | "mb" => 1_000_000,
+        "g" | "gb" => 1_000_000_000,
+        "kib" => 1_024,
+        "mib" => 1_048_576,
+        "gib" => 1_073_741_824,
+        _ => return None,
+    };
+    amount.checked_mul(multiplier)
+}
+
+fn parse_age_seconds(raw: &str) -> Option<u64> {
+    let value = raw.trim();
+    let split = value.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(value.len());
+    let amount = value[..split].parse::<u64>().ok()?;
+    let multiplier = match value[split..].to_ascii_lowercase().as_str() {
+        "s" | "sec" | "secs" => 1,
+        "m" | "min" | "mins" => 60,
+        "h" | "hr" | "hrs" => 3_600,
+        "d" | "day" | "days" => 86_400,
+        "w" | "week" | "weeks" => 604_800,
+        _ => return None,
+    };
+    amount.checked_mul(multiplier)
 }
 
 struct WhereParser<'a> {
