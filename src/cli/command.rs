@@ -4,12 +4,16 @@ use super::delete::DeleteArgs;
 use super::find::FindArgs;
 use super::list::ListArgs;
 use super::r#move::MoveArgs;
+use super::write::WriteArgs;
 use crate::app::{application::Application, context::AppContext};
-use crate::output::{report::CommandReport, response::CommandResponse};
+use crate::output::{report::{CommandReport, MessageLevel}, response::CommandResponse};
 use crate::utils::{time::unix_timestamp_ms, ui::Ui};
+use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -45,16 +49,79 @@ pub(crate) enum Commands {
     Find(FindArgs),
     /// List files or directories as a tree.
     List(ListArgs),
+    /// Write UTF-8 content to one or more files.
+    Write(WriteArgs),
 }
 impl Commands {
     fn name(&self) -> &'static str {
-        match self { Self::Create(_) => "create", Self::Delete(_) => "delete", Self::Copy(_) => "copy", Self::Move(_) => "move", Self::Find(_) => "find", Self::List(_) => "list" }
+        match self {
+            Self::Create(_) => "create", Self::Delete(_) => "delete", Self::Copy(_) => "copy",
+            Self::Move(_) => "move", Self::Find(_) => "find", Self::List(_) => "list", Self::Write(_) => "write",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResourceKind { File, Directory }
+impl ResourceKind {
+    fn parse(value: &str) -> Option<Self> {
+        match value { "file" => Some(Self::File), "directory" | "dir" => Some(Self::Directory), _ => None }
+    }
+    fn label(self) -> &'static str { match self { Self::File => "file", Self::Directory => "directory" } }
+    fn cli_name(self) -> &'static str { match self { Self::File => "file", Self::Directory => "dir" } }
+}
+
+#[derive(Debug, Clone)]
+struct PipelineResource { path: PathBuf, kind: ResourceKind }
+
+#[derive(Debug)]
+enum PipelineStage {
+    CopyTo(PathBuf),
+    MoveTo(PathBuf),
+    Delete(Option<ResourceKind>),
+    Create(ResourceKind, PathBuf),
+    Write(String),
+}
+
+impl PipelineStage {
+    fn parse(tokens: &[OsString]) -> anyhow::Result<Self> {
+        let words = tokens.iter().map(|token| token.to_str().context("pipeline stage arguments must be valid UTF-8")).collect::<anyhow::Result<Vec<_>>>()?;
+        match words.as_slice() {
+            ["copy", "to", destination] if !destination.is_empty() => Ok(Self::CopyTo(PathBuf::from(destination))),
+            ["move", "to", destination] if !destination.is_empty() => Ok(Self::MoveTo(PathBuf::from(destination))),
+            ["delete"] => Ok(Self::Delete(None)),
+            ["delete", kind] if ResourceKind::parse(kind).is_some() => Ok(Self::Delete(ResourceKind::parse(kind))),
+            ["create", kind, name] if ResourceKind::parse(kind).is_some() && !name.is_empty() => {
+                let name = PathBuf::from(name);
+                if name.is_absolute() || name.components().count() != 1 || !matches!(name.components().next(), Some(Component::Normal(_))) {
+                    bail!("pipeline create expects a single child name, not a path: {}", name.display());
+                }
+                Ok(Self::Create(ResourceKind::parse(kind).expect("validated kind"), name))
+            }
+            ["write", "file", content] => Ok(Self::Write((*content).to_string())),
+            _ => bail!("invalid pipeline stage. Use 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write" }
     }
 }
 
 pub(crate) fn run_cli() -> ExitCode {
-    let cli = Cli::parse();
-    let command_name = cli.command.name();
+    let raw = std::env::args_os().collect::<Vec<_>>();
+    let segments = match split_pipeline(&raw) {
+        Ok(segments) => segments,
+        Err(error) => { eprintln!("[error] {error:#}"); return ExitCode::FAILURE; }
+    };
+    let is_pipeline = segments.len() > 1;
+    let (segments, global_args) = hoist_global_options(segments);
+    let mut first = vec![OsString::from("bro")];
+    first.extend(global_args);
+    first.extend(segments.first().cloned().unwrap_or_default());
+    let cli = Cli::parse_from(first);
+
+    let command_name = if is_pipeline { "pipeline" } else { cli.command.name() };
     let started_at = unix_timestamp_ms();
     let timer = Instant::now();
     let current_dir = std::env::current_dir();
@@ -63,7 +130,15 @@ pub(crate) fn run_cli() -> ExitCode {
     let config_path = cli.config.map(|path| if path.is_absolute() { path } else { cwd.join(path) });
     let ui = Ui::new(cli.quiet || cli.json, cli.verbose);
     let context = AppContext { cwd: cwd.clone(), config_path, verbose: cli.verbose, quiet: cli.quiet, force: cli.force, recursive: cli.recursive, yes: cli.yes, json: cli.json, dry_run: cli.dry_run, excludes: cli.excludes, exclude_defaults: cli.exclude_defaults, ui: ui.clone() };
+
     let report = match current_dir {
+        Ok(_) if is_pipeline => {
+            let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
+            match stages {
+                Ok(stages) => execute_pipeline(&context, cli.command, stages).unwrap_or_else(|error| CommandReport::failure(format!("{error:#}"))),
+                Err(error) => CommandReport::failure(format!("{error:#}")),
+            }
+        }
         Ok(_) => Application::new(context).execute(cli.command).unwrap_or_else(|error| CommandReport::failure(format!("{error:#}"))),
         Err(error) => CommandReport::failure(format!("Could not determine the current working directory: {error}")),
     };
@@ -74,14 +149,289 @@ pub(crate) fn run_cli() -> ExitCode {
     } else { report.render_human(&ui); }
     ExitCode::from(report.exit_code.clamp(0, 255) as u8)
 }
+
+fn split_pipeline(raw: &[OsString]) -> anyhow::Result<Vec<Vec<OsString>>> {
+    let mut segments = vec![Vec::new()];
+    for (index, token) in raw.iter().enumerate().skip(1) {
+        if token == "and" && raw.get(index + 1).is_some_and(|next| next == "and") { bail!("empty pipeline stage between consecutive separators"); }
+        let next_is_stage = raw.get(index + 1).is_some_and(|next| {
+            matches!(next.to_str(), Some("copy" | "move" | "delete" | "create" | "write"))
+        });
+        if token == "and" && next_is_stage {
+            if segments.last().is_some_and(Vec::is_empty) { bail!("'and' must separate two commands"); }
+            segments.push(Vec::new());
+        } else {
+            segments.last_mut().expect("initial segment exists").push(token.clone());
+        }
+    }
+    if segments.len() > 1 && segments.last().is_some_and(Vec::is_empty) { bail!("pipeline cannot end with 'and'"); }
+    Ok(segments)
+}
+
+fn hoist_global_options(mut segments: Vec<Vec<OsString>>) -> (Vec<Vec<OsString>>, Vec<OsString>) {
+    let mut globals = Vec::new();
+    for segment in segments.iter_mut().skip(1) {
+        let mut kept = Vec::new();
+        let mut iter = segment.drain(..).peekable();
+        while let Some(token) = iter.next() {
+            let text = token.to_string_lossy();
+            let takes_value = matches!(text.as_ref(), "--cwd" | "--config" | "--exclude" | "-e");
+            let is_flag = matches!(text.as_ref(), "--force" | "-f" | "--recursive" | "-r" | "--verbose" | "-v" | "--quiet" | "-q" | "--yes" | "-y" | "--json" | "--dry-run" | "--exclude-defaults");
+            if takes_value {
+                globals.push(token);
+                if let Some(value) = iter.next() { globals.push(value); }
+            } else if is_flag || text.starts_with("--cwd=") || text.starts_with("--config=") || text.starts_with("--exclude=") {
+                globals.push(token);
+            } else {
+                kept.push(token);
+            }
+        }
+        *segment = kept;
+    }
+    (segments, globals)
+}
+
+fn execute_pipeline(context: &AppContext, first: Commands, stages: Vec<PipelineStage>) -> anyhow::Result<CommandReport> {
+    let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
+    let first_name = first.name().to_string();
+    let current = Application::new(context.clone_for_pipeline()).execute(first)?;
+    let mut resources = resources_from_report(&current);
+    reports.push((first_name, current));
+
+    for stage in stages {
+        if reports.last().is_some_and(|(_, report)| report.exit_code != 0) { break; }
+        if resources.is_empty() {
+            let mut empty = CommandReport::empty();
+            empty.info(format!("Skipped {}: the previous command produced no resources", stage.name()));
+            reports.push((stage.name().to_string(), empty));
+            continue;
+        }
+        validate_stage_input(&stage, &resources)?;
+        let command = command_for_stage(&stage, &resources)?;
+        let report = Application::new(context.clone_for_pipeline()).execute(command)?;
+        resources = resources_from_report(&report);
+        let failed = report.exit_code != 0;
+        reports.push((stage.name().to_string(), report));
+        if failed { break; }
+    }
+
+    let mut combined = CommandReport::empty();
+    let mut stage_data = Vec::new();
+    let mut final_data = Value::Null;
+    for (name, mut report) in reports {
+        if report.exit_code != 0 { combined.exit_code = report.exit_code; }
+        if !report.streamed {
+            for message in report.messages.drain(..) {
+                match message.level {
+                    MessageLevel::Info => combined.info(message.text),
+                    MessageLevel::Success => combined.success(message.text),
+                    MessageLevel::Error => combined.error(message.text),
+                }
+            }
+        }
+        final_data = report.data.clone().unwrap_or(Value::Null);
+        stage_data.push(json!({"command": name, "exit_code": report.exit_code, "data": report.data}));
+    }
+    combined.data = Some(json!({"stages": stage_data, "result": final_data}));
+    Ok(combined)
+}
+
+fn validate_stage_input(stage: &PipelineStage, resources: &[PipelineResource]) -> anyhow::Result<()> {
+    let expected = match stage {
+        PipelineStage::Create(_, _) => Some(ResourceKind::Directory),
+        PipelineStage::Write(_) => Some(ResourceKind::File),
+        PipelineStage::Delete(Some(kind)) => Some(*kind),
+        _ => None,
+    };
+    if let Some(expected) = expected {
+        if let Some(resource) = resources.iter().find(|resource| resource.kind != expected) {
+            bail!("{} stage requires {} input, but previous output contains {}: {}", stage.name(), expected.label(), resource.kind.label(), resource.path.display());
+        }
+    }
+    Ok(())
+}
+
+fn command_for_stage(stage: &PipelineStage, resources: &[PipelineResource]) -> anyhow::Result<Commands> {
+    let mut args = vec![OsString::from("bro")];
+    match stage {
+        PipelineStage::CopyTo(destination) => {
+            args.push("copy".into());
+            for resource in resources { args.push(resource.path.as_os_str().to_os_string()); }
+            args.push("--to".into());
+            args.push(destination.as_os_str().to_os_string());
+        }
+        PipelineStage::MoveTo(destination) => {
+            args.push("move".into());
+            for resource in resources { args.push(resource.path.as_os_str().to_os_string()); }
+            args.push("--to".into());
+            args.push(destination.as_os_str().to_os_string());
+        }
+        PipelineStage::Delete(kind) => {
+            args.push("delete".into());
+            if let Some(kind) = kind { args.push(kind.cli_name().into()); }
+            for resource in resources { args.push(resource.path.as_os_str().to_os_string()); }
+        }
+        PipelineStage::Create(kind, name) => {
+            args.push("create".into());
+            args.push(kind.cli_name().into());
+            for resource in resources { args.push(resource.path.join(name).into_os_string()); }
+        }
+        PipelineStage::Write(content) => {
+            args.push("write".into());
+            for resource in resources { args.push(resource.path.as_os_str().to_os_string()); }
+            args.push("--content".into());
+            args.push(content.into());
+        }
+    }
+    let parsed = Cli::try_parse_from(args).context("could not construct a valid command from pipeline input")?;
+    Ok(parsed.command)
+}
+
+fn resources_from_report(report: &CommandReport) -> Vec<PipelineResource> {
+    let Some(data) = report.data.as_ref() else { return Vec::new(); };
+    let mut output = Vec::new();
+    if let Some(matches) = data.get("matches").and_then(Value::as_array) {
+        for item in matches { push_resource(&mut output, item, "path"); }
+    }
+    if let Some(entries) = data.get("entries").and_then(Value::as_array) {
+        for item in entries { push_resource(&mut output, item, "path")?; }
+    }
+    if let Some(items) = data.get("items").and_then(Value::as_array) {
+        for item in items {
+            if item.get("status").and_then(Value::as_str) == Some("failed") { continue; }
+            let key = if item.get("destination").and_then(Value::as_str).is_some() { "destination" } else { "path" };
+            push_resource(&mut output, item, key);
+        }
+    }
+    output
+}
+
+fn push_resource(output: &mut Vec<PipelineResource>, item: &Value, path_key: &str) {
+    let Some(path) = item.get(path_key).and_then(Value::as_str) else { return; };
+    let kind = item.get("resource_type").and_then(Value::as_str)
+        .or_else(|| if path_key == "destination" || item.get("bytes_written").is_some() { Some("file") } else { None })
+        .and_then(ResourceKind::parse);
+    if let Some(kind) = kind { output.push(PipelineResource { path: PathBuf::from(path), kind }); }
+}
+
 fn write_json(response: &CommandResponse) -> io::Result<()> {
     let stdout = io::stdout(); let mut output = stdout.lock();
     serde_json::to_writer_pretty(&mut output, response).map_err(io::Error::other)?;
     output.write_all(b"\n")
 }
 
+trait PipelineContextClone {
+    fn clone_for_pipeline(&self) -> AppContext;
+}
+impl PipelineContextClone for AppContext {
+    fn clone_for_pipeline(&self) -> AppContext {
+        AppContext { cwd: self.cwd.clone(), config_path: self.config_path.clone(), verbose: self.verbose, quiet: self.quiet, force: self.force, recursive: self.recursive, yes: self.yes, json: self.json, dry_run: self.dry_run, excludes: self.excludes.clone(), exclude_defaults: self.exclude_defaults, ui: self.ui.clone() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test] fn splits_pipeline_stages() {
+        let args = ["bro", "find", "dir", "docs", ".", "and", "copy", "to", "backup/"].map(OsString::from);
+        let segments = split_pipeline(&args).unwrap();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[1], ["copy", "to", "backup/"].map(OsString::from));
+    }
+    #[test] fn rejects_empty_pipeline_stage() {
+        let args = ["bro", "find", "docs", "and", "and", "delete"].map(OsString::from);
+        assert!(split_pipeline(&args).is_err());
+    }
+    #[test] fn parses_copy_stage_contract() {
+        let args = ["copy", "to", "new-packages/"].map(OsString::from);
+        assert!(matches!(PipelineStage::parse(&args).unwrap(), PipelineStage::CopyTo(_)));
+    }
+    #[test] fn rejects_create_path_traversal() {
+        let args = ["create", "file", "../outside"].map(OsString::from);
+        assert!(PipelineStage::parse(&args).is_err());
+    }
+
+    #[test]
+    fn executes_find_create_write_pipeline() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        std::fs::create_dir(temp.path().join("docs"))?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            force: true, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "find", "dir", "docs/", "."])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["create", "file", "README.md"].map(OsString::from))?,
+            PipelineStage::parse(&["write", "file", "Hello"].map(OsString::from))?,
+        ];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(std::fs::read_to_string(temp.path().join("docs/README.md"))?, "Hello");
+        Ok(())
+    }
+
+    #[test]
+    fn pipeline_copy_consumes_find_directory_results() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        std::fs::create_dir_all(temp.path().join("packages/nested"))?;
+        std::fs::write(temp.path().join("packages/nested/file.txt"), "payload")?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            force: false, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "find", "dir", "packages/", "."])?.command;
+        let stages = vec![PipelineStage::parse(&["copy", "to", "backup/"].map(OsString::from))?];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(std::fs::read_to_string(temp.path().join("backup/packages/nested/file.txt"))?, "payload");
+        Ok(())
+    }
+
+    #[test]
+    fn pipeline_directory_stages_use_cli_dir_keyword() -> anyhow::Result<()> {
+        let input = vec![PipelineResource { path: PathBuf::from("parent"), kind: ResourceKind::Directory }];
+        let create = command_for_stage(&PipelineStage::Create(ResourceKind::Directory, PathBuf::from("child")), &input)?;
+        assert!(matches!(create, Commands::Create(_)));
+        let delete = command_for_stage(&PipelineStage::Delete(Some(ResourceKind::Directory)), &input)?;
+        assert!(matches!(delete, Commands::Delete(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_pipeline_stage_prevents_later_mutations() -> anyhow::Result<()> {
+        use crate::utils::ui::Ui;
+        use tempfile::tempdir;
+        let temp = tempdir()?;
+        std::fs::create_dir(temp.path().join("docs"))?;
+        std::fs::write(temp.path().join("docs/README.md"), "preserve")?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(), config_path: None, verbose: false, quiet: true,
+            force: false, recursive: false, yes: false, json: false, dry_run: false,
+            excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let first = Cli::try_parse_from(["bro", "find", "dir", "docs", "."])?.command;
+        let stages = vec![
+            PipelineStage::parse(&["create", "file", "README.md"].map(OsString::from))?,
+            PipelineStage::parse(&["write", "file", "overwrite"].map(OsString::from))?,
+        ];
+        let report = execute_pipeline(&context, first, stages)?;
+        assert_eq!(report.exit_code, 1);
+        assert_eq!(std::fs::read_to_string(temp.path().join("docs/README.md"))?, "preserve");
+        Ok(())
+    }
+
+}
+
+
+#[cfg(test)]
+mod cli_parse_tests {
     use super::*;
     #[test] fn parses_shorthand_create() { assert!(Cli::try_parse_from(["bro", "create", "main.ts", "packages/"]).is_ok()); }
     #[test] fn parses_shorthand_copy() { assert!(Cli::try_parse_from(["bro", "copy", "src/", "resource/"]).is_ok()); }
@@ -95,10 +445,15 @@ mod tests {
     #[test] fn parses_typed_directory_find() { assert!(Cli::try_parse_from(["bro", "find", "dir", "packages", "./"]).is_ok()); }
     #[test] fn parses_find_file_listing() { assert!(Cli::try_parse_from(["bro", "find", "file"]).is_ok()); }
     #[test] fn parses_find_directory_listing() { assert!(Cli::try_parse_from(["bro", "find", "dir"]).is_ok()); }
-    #[test] fn parses_recursive_list_with_repeated_excludes() {
-        assert!(Cli::try_parse_from(["bro", "list", "dir", ".", "-r", "-e", "node_modules", "-e", "docs", "--exclude-defaults"]).is_ok());
-    }
+    #[test] fn parses_recursive_list_with_repeated_excludes() { assert!(Cli::try_parse_from(["bro", "list", "dir", ".", "-r", "-e", "node_modules", "-e", "docs", "--exclude-defaults"]).is_ok()); }
     #[test] fn parses_file_list_with_path() { assert!(Cli::try_parse_from(["bro", "list", "file", "./src"]).is_ok()); }
     #[test] fn parses_shorthand_list_path() { assert!(Cli::try_parse_from(["bro", "list", "."]).is_ok()); }
     #[test] fn parses_shorthand_recursive_list_path() { assert!(Cli::try_parse_from(["bro", "list", ".", "-r"]).is_ok()); }
+    #[test] fn treats_terminal_and_as_a_write_value() { let args = ["bro", "find", "file", "needle", "and"].map(OsString::from); assert_eq!(split_pipeline(&args).unwrap().len(), 1); }
+    #[test] fn parses_write_command() { assert!(Cli::try_parse_from(["bro", "write", "README.md", "--content", "Hello"]).is_ok()); }
+    #[test] fn parses_pipeline_global_force_after_final_stage() {
+        let segments = vec![vec!["find", "dir", "docs"].map(OsString::from), vec!["write", "file", "Hello", "--force"].map(OsString::from)];
+        let (_, globals) = hoist_global_options(segments);
+        assert_eq!(globals, vec![OsString::from("--force")]);
+    }
 }

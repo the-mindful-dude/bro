@@ -67,6 +67,9 @@ impl FindManager {
             Some(FindCommands::Dir { query, search_from, auto }) => (query, search_from, Some(FindType::Directory), auto),
             None => (Some(args.query.context("provide a search query, or use 'bro find file' / 'bro find dir' to list a resource type")?), args.search_from, None, args.auto),
         };
+        let query = if expected == Some(FindType::Directory) {
+            query.map(|value| value.trim_end_matches(|character| character == '/' || character == char::from(92)).to_string())
+        } else { query };
         if query.as_deref() == Some("") { bail!("search query cannot be empty"); }
         let root = context.resolve_path(search_from.unwrap_or_else(|| PathBuf::from(".")));
         let metadata = fs::metadata(&root).with_context(|| format!("could not inspect search directory '{}'", root.display()))?;

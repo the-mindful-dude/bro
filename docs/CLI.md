@@ -34,7 +34,7 @@ bro find file hello . --exclude-defaults
 
 ## Global options
 
-- `-f, --force`: replace conflicting destinations for copy and move; for create, replace an existing regular file with an empty file.
+- `-f, --force`: replace conflicting destinations for copy and move; for create, replace an existing regular file with an empty file; for write, replace existing file content.
 - `-r, --recursive`: remove non-empty directories during delete; include nested directories when listing.
 - `-v, --verbose`: show additional diagnostics. For `list`, show direct-child file/directory counts for each directory and human-readable sizes.
 - `-q, --quiet`: suppress routine human-readable messages. Errors remain visible.
