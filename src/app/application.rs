@@ -38,16 +38,16 @@ impl Application {
         providers.register(filesystem.clone())?;
         let planned = match plan_operation(filesystem.as_ref(), request) {
             Ok(planned) => planned,
-            Err(error) => return Ok(CommandReport::failure(format_message(&error))),
+            Err(error) => return Ok(CommandReport::failure(format_message(&format!("{error:#}")))),
         };
         let mut plan = ExecutionPlan::new();
         plan.push(planned);
         if let Err(error) = providers.preview(&plan) {
-            return Ok(CommandReport::failure(format_message(&error)));
+            return Ok(CommandReport::failure(format_message(&format!("{error:#}"))));
         }
         let results = match providers.execute(&plan) {
             Ok(results) => results,
-            Err(error) => return Ok(CommandReport::failure(format_message(&error))),
+            Err(error) => return Ok(CommandReport::failure(format_message(&format!("{error:#}")))),
         };
         anyhow::ensure!(results.len() == 1, "filesystem provider returned an unexpected number of execution results");
         FilesystemProvider::report_from_execution(&results[0])
