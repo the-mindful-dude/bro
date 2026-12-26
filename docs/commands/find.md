@@ -16,6 +16,7 @@ bro find dir [QUERY] [SEARCH_FROM] [--auto]
 bro find README .
 bro find file rust ./src/
 bro find dir packages . --auto
+bro find file . ./src/ -e '*.log' -e 'src/**/*.generated.ts'
 bro find file
 bro find dir
 bro find file TODO ./src/ where name ends-with .rs
