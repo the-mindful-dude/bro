@@ -30,6 +30,11 @@ impl ConfigFile {
         let bytes = serde_json::to_vec_pretty(&Value::Object(root))?;
         let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
         fs::write(&temporary, bytes).with_context(|| format!("could not write temporary config {}", temporary.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))?;
+        }
         if let Err(error) = fs::rename(&temporary, path) {
             let _ = fs::remove_file(&temporary);
             return Err(error).with_context(|| format!("could not replace config {}", path.display()));
@@ -42,7 +47,7 @@ impl ConfigFile {
     pub fn unset_setting(&mut self, key: &str) -> bool { unset_nested(&mut self.settings, key) }
     pub fn get_env(&self, name: &str) -> Option<&Value> { self.env.get(name) }
     pub fn set_env(&mut self, name: &str, value: Value) -> anyhow::Result<()> {
-        validate_key(name)?;
+        validate_env_name(name)?;
         self.env.insert(name.to_string(), value);
         Ok(())
     }
@@ -64,6 +69,15 @@ pub fn default_config_path() -> PathBuf {
 
 pub fn parse_typed_value(raw: &str) -> Value {
     serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
+}
+
+fn validate_env_name(name: &str) -> anyhow::Result<()> {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else { bail!("environment names cannot be empty"); };
+    if !(first == '_' || first.is_ascii_alphabetic()) || !chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric()) {
+        bail!("environment names must start with a letter or underscore and contain only letters, digits, and underscores");
+    }
+    Ok(())
 }
 
 fn validate_key(key: &str) -> anyhow::Result<()> {
@@ -130,6 +144,14 @@ mod tests {
         assert!(config.set_setting("display.color", Value::from("blue")).is_err());
         assert!(config.set_setting("display..color", Value::Null).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn environment_names_follow_portable_identifier_rules() {
+        let mut config = ConfigFile::default();
+        assert!(config.set_env("APP_PORT", Value::from(8080)).is_ok());
+        assert!(config.set_env("2PORT", Value::from(8080)).is_err());
+        assert!(config.set_env("APP-PORT", Value::from(8080)).is_err());
     }
 
     #[test]
