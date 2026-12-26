@@ -812,6 +812,50 @@ mod tests {
     }
 
     #[test]
+    fn where_ast_uses_sql_boolean_precedence() {
+        let document = parse(
+            "find file . where type = file or name contains README and extension = rs",
+        );
+        assert!(document.diagnostics.is_empty());
+        let expression = document.stages[1].expression.as_ref().unwrap();
+        match expression {
+            WhereExpression::Or { right, .. } => {
+                assert!(matches!(right.as_ref(), WhereExpression::And { .. }));
+            }
+            other => panic!("expected OR root with AND on the right, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn where_ast_preserves_parenthesized_groups_and_pipeline_boundaries() {
+        let document = parse(
+            "find file . where (type = file or name contains README) and extension = rs and take 5",
+        );
+        assert_eq!(document.stages.len(), 3);
+        let expression = document.stages[1].expression.as_ref().unwrap();
+        match expression {
+            WhereExpression::And { left, .. } => {
+                assert!(matches!(left.as_ref(), WhereExpression::Group { expression, .. }
+                    if matches!(expression.as_ref(), WhereExpression::Or { .. })));
+            }
+            other => panic!("expected AND root with a grouped OR on the left, got {other:?}"),
+        }
+        assert_eq!(document.stages[2].command, "take");
+    }
+
+    #[test]
+    fn where_parser_reports_missing_values_and_unclosed_groups() {
+        let missing = parse("find file . where type =");
+        assert!(missing.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "PARSE_WHERE_EXPECTED_VALUE"
+        }));
+        let unclosed = parse("find file . where (type = file");
+        assert!(unclosed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "PARSE_WHERE_UNCLOSED_GROUP"
+        }));
+    }
+
+    #[test]
     fn language_service_hover_returns_documentation_and_source_range() {
         let service = LanguageService;
         let source = "find file src/";
