@@ -108,6 +108,29 @@ mod tests {
     }
 
     #[test]
+    fn provider_translation_preserves_explicit_copy_and_move_kind_constraints() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let root = temp.path();
+        std::fs::create_dir(root.join("directory"))?;
+        let app = Application::new(context(root.to_path_buf(), false, false));
+
+        let copy = Cli::try_parse_from(["bro", "copy", "file", "directory", "--to", "copy-target"])?;
+        let Commands::Copy(copy) = copy.command else { unreachable!() };
+        let report = app.execute(Commands::Copy(copy))?;
+        assert_ne!(report.exit_code, 0);
+        assert!(root.join("directory").is_dir());
+        assert!(!root.join("copy-target").exists());
+
+        let move_args = Cli::try_parse_from(["bro", "move", "file", "directory", "--to", "move-target"])?;
+        let Commands::Move(move_args) = move_args.command else { unreachable!() };
+        let report = app.execute(Commands::Move(move_args))?;
+        assert_ne!(report.exit_code, 0);
+        assert!(root.join("directory").is_dir());
+        assert!(!root.join("move-target").exists());
+        Ok(())
+    }
+
+    #[test]
     fn provider_backed_top_level_commands_preserve_dry_run_semantics() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let root = temp.path();
