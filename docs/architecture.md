@@ -50,7 +50,7 @@ An engine owns plan validation and execution policy. It may execute locally, del
 
 `ProviderExecutionEngine` is Bro's optional default implementation. It delegates plan steps to a `ProviderRegistry`; each `ResourceProvider` implements operations against a resource system. A provider is not an execution engine, and an engine is not required to use Bro's provider registry. External hosts can implement `ExecutionEngine` directly without implementing `ResourceProvider`.
 
-The CLI application accepts a host-supplied engine and otherwise constructs the default provider-backed filesystem engine. CLI pipeline provider operations also use the engine interface. This is a Rust trait-based extension boundary; it does not imply dynamic library loading or a stable third-party binary plugin ABI.
+The CLI application accepts a host-supplied engine and otherwise constructs the default provider-backed filesystem engine. A host-supplied engine instance is shared by the initial pipeline command and all provider-backed pipeline stages. CLI pipeline provider operations use the same engine interface. This is a Rust trait-based extension boundary; it does not imply dynamic library loading or a stable third-party binary plugin ABI.
 
 ## Provider planning and execution
 
