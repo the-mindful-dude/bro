@@ -1,4 +1,4 @@
-use crate::cli::{command::Commands, create::CreateManager, delete::DeleteManager, find::FindManager, list::ListManager, restore::RestoreManager, recover::RecoverManager};
+use crate::cli::{command::Commands, find::FindManager, list::ListManager, restore::RestoreManager, recover::RecoverManager};
 use crate::output::report::CommandReport;
 use crate::cli::filesystem_provider::FilesystemProvider;
 use bro::provider::{ExecutionPlan, OperationRequest, ProviderRegistry, plan_operation};
@@ -10,10 +10,10 @@ impl Application {
     pub fn new(context: AppContext) -> Self { Self { context } }
     pub fn execute(&self, command: Commands) -> anyhow::Result<CommandReport> {
         match command {
-            Commands::Create(args) => CreateManager.execute(&self.context, args),
+            Commands::Create(args) => self.execute_provider(args.into_provider_request(&self.context)?),
             Commands::Copy(args) => self.execute_provider(args.into_provider_request(&self.context)?),
 
-            Commands::Delete(args) => DeleteManager.execute(&self.context, args),
+            Commands::Delete(args) => self.execute_provider(args.into_provider_request(&self.context)?),
             Commands::Restore(args) => RestoreManager.execute(&self.context, args),
             Commands::Recover(args) => RecoverManager.execute(&self.context, args),
             Commands::Move(args) => self.execute_provider(args.into_provider_request(&self.context)?),
