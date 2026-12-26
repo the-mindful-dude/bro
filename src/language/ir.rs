@@ -577,6 +577,97 @@ mod tests {
         assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
     }
 
+    struct TaggedBackend {
+        id: &'static str,
+        language: &'static str,
+        calls: AtomicUsize,
+    }
+
+    impl CompilerBackend for TaggedBackend {
+        fn id(&self) -> &str { self.id }
+        fn supports(&self, language: &str, _: Option<&str>) -> bool { language == self.language }
+        fn supports_boundary(&self, from: &str, to: &str, boundary: &BoundaryContract) -> bool {
+            from == "rust" && to == "go"
+                && matches!(boundary, BoundaryContract::Serialized { format } if format == "json")
+        }
+        fn compile(&self, unit: &CompilationUnit, _: &CompileOptions) -> Result<CompilationOutput, Vec<IrDiagnostic>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(CompilationOutput {
+                artifacts: vec![CompilationArtifact {
+                    id: format!("{}:{}", self.id, unit.components[0].id),
+                    media_type: "application/octet-stream".into(),
+                    bytes: Vec::new(),
+                    metadata: BTreeMap::new(),
+                }],
+                diagnostics: Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn registry_selects_a_different_backend_for_each_component_language() {
+        let rust = std::sync::Arc::new(TaggedBackend { id: "rust-compiler", language: "rust", calls: AtomicUsize::new(0) });
+        let go = std::sync::Arc::new(TaggedBackend { id: "go-compiler", language: "go", calls: AtomicUsize::new(0) });
+        let mut registry = CompilerRegistry::new();
+        registry.register("rust", rust.clone()).unwrap();
+        registry.register("go", go.clone()).unwrap();
+
+        let output = registry.compile(&unit(), &CompileOptions::default()).unwrap();
+        assert_eq!(output.components.len(), 2);
+        assert_eq!(output.components[0].backend_id, "rust-compiler");
+        assert_eq!(output.components[1].backend_id, "go-compiler");
+        assert_eq!(rust.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(go.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn replacing_one_language_backend_does_not_replace_other_language_backends() {
+        let rust = std::sync::Arc::new(TaggedBackend { id: "rust-v1", language: "rust", calls: AtomicUsize::new(0) });
+        let go_v1 = std::sync::Arc::new(TaggedBackend { id: "go-v1", language: "go", calls: AtomicUsize::new(0) });
+        let go_v2 = std::sync::Arc::new(TaggedBackend { id: "go-v2", language: "go", calls: AtomicUsize::new(0) });
+        let mut registry = CompilerRegistry::new();
+        registry.register("rust", rust.clone()).unwrap();
+        registry.register("go", go_v1.clone()).unwrap();
+        assert_eq!(registry.replace("go", go_v2.clone()).unwrap().unwrap().id(), "go-v1");
+
+        let output = registry.compile(&unit(), &CompileOptions::default()).unwrap();
+        assert_eq!(output.components[0].backend_id, "rust-v1");
+        assert_eq!(output.components[1].backend_id, "go-v2");
+        assert_eq!(rust.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(go_v1.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(go_v2.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn registry_preflights_all_languages_and_boundaries_before_invoking_any_backend() {
+        let rust = std::sync::Arc::new(TaggedBackend { id: "rust", language: "rust", calls: AtomicUsize::new(0) });
+        let mut registry = CompilerRegistry::new();
+        registry.register("rust", rust.clone()).unwrap();
+        let errors = registry.compile(&unit(), &CompileOptions::default()).unwrap_err();
+        assert!(errors.iter().any(|error| error.code == "IR_NO_BACKEND"));
+        assert_eq!(rust.calls.load(Ordering::SeqCst), 0);
+
+        let go = std::sync::Arc::new(TaggedBackend { id: "go", language: "go", calls: AtomicUsize::new(0) });
+        registry.register("go", go.clone()).unwrap();
+        let mut incompatible = unit();
+        incompatible.bindings[0].boundary = BoundaryContract::Direct;
+        let errors = registry.compile(&incompatible, &CompileOptions::default()).unwrap_err();
+        assert!(errors.iter().any(|error| error.code == "IR_BACKEND_BOUNDARY_MISMATCH"));
+        assert_eq!(rust.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(go.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn registry_rejects_duplicate_and_mismatched_language_registrations() {
+        let rust = std::sync::Arc::new(TaggedBackend { id: "rust", language: "rust", calls: AtomicUsize::new(0) });
+        let go = std::sync::Arc::new(TaggedBackend { id: "go", language: "go", calls: AtomicUsize::new(0) });
+        let mut registry = CompilerRegistry::new();
+        registry.register("rust", rust).unwrap();
+        assert_eq!(registry.register("rust", std::sync::Arc::clone(&go)).unwrap_err().code, "IR_BACKEND_LANGUAGE_MISMATCH");
+        let other = std::sync::Arc::new(TaggedBackend { id: "rust-other", language: "rust", calls: AtomicUsize::new(0) });
+        assert_eq!(registry.register("rust", other).unwrap_err().code, "IR_DUPLICATE_BACKEND");
+    }
+
     #[test]
     fn rejects_backends_that_cannot_compile_every_component_language() {
         struct RustOnly;
