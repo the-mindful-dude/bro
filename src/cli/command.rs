@@ -454,7 +454,7 @@ fn execute_config_command(action: ConfigCommand, config: &mut ConfigFile, path: 
         ConfigCommand::Set { key, value } => {
             let value = parse_typed_value(&value);
             if let Err(error) = config.set_setting(&key, value.clone()).and_then(|_| config.save(path)) {
-                return CommandReport::failure(format!("{error:#}"));
+                return CommandReport::failure(format_error(&error));
             }
             report.success(format!("Set config '{key}'"));
             report.data = Some(json!({"key": key, "value": value}));
@@ -464,7 +464,7 @@ fn execute_config_command(action: ConfigCommand, config: &mut ConfigFile, path: 
                 report.info(format!("{key} = {value}"));
                 report.data = Some(json!({"key": key, "value": value}));
             }
-            None => return CommandReport::failure(format!("config key '{key}' is not set")),
+            None => return CommandReport::failure(crate::utils::diagnostics::format_message(&format!("config key '{key}' is not set"))),
         },
         ConfigCommand::List => {
             report.info(serde_json::to_string_pretty(&config.settings).unwrap_or_else(|_| "{}".into()));
@@ -500,7 +500,7 @@ fn execute_env_command(action: EnvCommand, config: &mut ConfigFile, path: &Path)
                 report.info(format!("{name} = {value}"));
                 report.data = Some(json!({"name": name, "value": value}));
             }
-            None => return CommandReport::failure(format!("bro env '{name}' is not set")),
+            None => return CommandReport::failure(crate::utils::diagnostics::format_message(&format!("bro env '{name}' is not set"))),
         },
         EnvCommand::List => {
             report.info(serde_json::to_string_pretty(&config.env).unwrap_or_else(|_| "{}".into()));
