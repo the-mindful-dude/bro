@@ -144,9 +144,6 @@ impl FilesystemProvider {
     }
 }
 
-
-}
-
 /// Translate a filesystem pipeline stage into a provider request. Selection
 /// stages intentionally return None because they are pure language operations.
 pub(crate) fn request_for_stage(
