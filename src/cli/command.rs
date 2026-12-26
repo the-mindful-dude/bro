@@ -168,14 +168,18 @@ impl CompareOperator {
  fn matches(self,a:u64,b:u64)->bool{match self{Self::Equal=>a==b,Self::Greater=>a>b,Self::GreaterEqual=>a>=b,Self::Less=>a<b,Self::LessEqual=>a<=b}}
 }
 #[derive(Debug)]
-enum WherePredicate { Type(ResourceType), Name(MatchOperator,String), Path(MatchOperator,String), Extension(String), Size(CompareOperator,u64) }
+enum WherePredicate { Type(ResourceType), Name(MatchOperator,String), Path(MatchOperator,String), Extension(String), Size(CompareOperator,u64), Modified(CompareOperator,std::time::Duration) }
 impl WherePredicate {
  fn matches(&self,r:&ResourceRef)->bool{match self{
   Self::Type(k)=>r.resource_type==*k,
   Self::Name(op,v)=>r.path.file_name().is_some_and(|n|op.matches(n.to_string_lossy().as_ref(),v)),
   Self::Path(op,v)=>op.matches(r.path.to_string_lossy().as_ref(),v),
-  Self::Extension(v)=>r.path.extension().is_some_and(|e|e.to_string_lossy()==v.trim_start_matches('.')),
+  Self::Extension(v)=>r.resource_type==ResourceType::File && r.path.extension().is_some_and(|e|e.to_string_lossy()==v.trim_start_matches('.')),
   Self::Size(op,v)=>std::fs::metadata(&r.path).ok().filter(|m|m.is_file()).is_some_and(|m|op.matches(m.len(),*v)),
+  Self::Modified(op,age)=>std::fs::metadata(&r.path).and_then(|m|m.modified()).ok().is_some_and(|modified| {
+   let cutoff=std::time::SystemTime::now().checked_sub(*age).unwrap_or(std::time::UNIX_EPOCH);
+   match op { CompareOperator::Equal=>modified.duration_since(cutoff).map(|d|d.as_secs()<=1).unwrap_or(false), CompareOperator::Greater=>modified>cutoff, CompareOperator::GreaterEqual=>modified>=cutoff, CompareOperator::Less=>modified<cutoff, CompareOperator::LessEqual=>modified<=cutoff }
+  }),
  }}
 }
 #[derive(Debug)]
@@ -210,7 +214,8 @@ impl WhereExpr {
     "name"|"path"=>{let op=if matches!(o,"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(o).context("name/path operators: =, contains, starts-with, ends-with")?};if f=="name"{WherePredicate::Name(op,v.into())}else{WherePredicate::Path(op,v.into())}},
     "extension" if matches!(o,"="|"==")=>WherePredicate::Extension(v.trim_start_matches('.').into()),
     "size"=>WherePredicate::Size(CompareOperator::parse(o).context("size operators: =, >, >=, <, <=")?,parse_size(v)?),
-    _=>bail!("unsupported where predicate '{f} {o}'. Fields: type, name, path, extension, size"),
+    "modified"=>WherePredicate::Modified(CompareOperator::parse(o).context("modified operators: =, >, >=, <, <=")?,parse_age(v)?),
+    _=>bail!("unsupported where predicate '{f} {o}'. Fields: type, name, path, extension, size, modified"),
    };
    let expr=WhereExpr::Predicate(p);
    ands=Some(match ands.take(){Some(a)=>WhereExpr::And(Box::new(a),Box::new(expr)),None=>expr});
@@ -223,6 +228,21 @@ impl WhereExpr {
   Ok(ors.into_iter().reduce(|a,b|WhereExpr::Or(Box::new(a),Box::new(b))).expect("non-empty"))
  }
 }
+fn parse_age(raw:&str)->anyhow::Result<std::time::Duration>{
+ let value=raw.trim();
+ let split=value.find(|ch:char|!ch.is_ascii_digit()).unwrap_or(value.len());
+ let amount=value[..split].parse::<u64>().context("age must start with a non-negative integer")?;
+ let multiplier=match value[split..].to_ascii_lowercase().as_str(){
+  "s"|"sec"|"secs"=>1,
+  "m"|"min"|"mins"=>60,
+  "h"|"hr"|"hrs"=>3_600,
+  "d"|"day"|"days"=>86_400,
+  "w"|"week"|"weeks"=>604_800,
+  _=>bail!("unknown age unit; use s, m, h, d, or w"),
+ };
+ Ok(std::time::Duration::from_secs(amount.checked_mul(multiplier).context("age value is too large")?))
+}
+
 fn parse_size(raw:&str)->anyhow::Result<u64>{
  let v=raw.trim();let i=v.find(|c:char|!c.is_ascii_digit()).unwrap_or(v.len());
  let n=v[..i].parse::<u64>().context("size must start with a non-negative integer")?;
@@ -295,7 +315,7 @@ impl PipelineStage {
                 Ok(Self::Sort(field, direction))
             }
             ("where", _) => Ok(Self::Where(WhereExpr::parse(tokens)?)),
-            _ => bail!("invalid pipeline stage. Use 'where type = file|dir', 'where name|path contains|= VALUE', 'where extension = EXT', 'where size >|>=|=|<|<= SIZE', 'and take COUNT', 'and skip COUNT', 'and reverse', 'and sort name|path [asc|desc]', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
+            _ => bail!("invalid pipeline stage. Use 'where type = file|dir', 'where name|path contains|= VALUE', 'where extension = EXT', 'where size >|>=|=|<|<= SIZE', 'where modified >|>=|=|<|<= AGE', 'and take COUNT', 'and skip COUNT', 'and reverse', 'and sort name|path [asc|desc]', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
         }
     }
 
@@ -788,6 +808,20 @@ mod tests {
         assert_eq!(parse_size("2KiB")?, 2048);
         assert_eq!(parse_size("2MB")?, 2_000_000);
         assert!(parse_size("-1").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn modified_predicate_uses_relative_age_windows_and_extension_excludes_directories() -> anyhow::Result<()> {
+        use std::time::Duration;
+        assert!(matches!(PipelineStage::parse(&["where","modified",">","7d"].map(OsString::from))?,PipelineStage::Where(_)));
+        assert_eq!(parse_age("2w")?,Duration::from_secs(1_209_600));
+        assert_eq!(parse_age("24h")?,Duration::from_secs(86_400));
+        assert!(parse_age("-1d").is_err());
+        assert!(parse_age("2months").is_err());
+        let extension=WhereExpr::parse(&["where","extension","=","rs"].map(OsString::from))?;
+        let directory=ResourceRef::new("/workspace/folder.rs",ResourceType::Directory);
+        assert!(!extension.matches(&directory));
         Ok(())
     }
 
