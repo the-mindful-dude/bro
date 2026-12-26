@@ -114,6 +114,55 @@ mod tests {
     }
 
     #[test]
+    fn application_accepts_a_host_engine_without_registering_filesystem_providers() -> anyhow::Result<()> {
+        use bro::provider::{ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct HostEngine(Arc<AtomicUsize>);
+        impl ExecutionEngine for HostEngine {
+            fn id(&self) -> &str { "test.host-engine" }
+
+            fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+                plan.validate()?;
+                Ok(ExecutionPlanPreview {
+                    version: plan.version,
+                    steps: plan.steps.iter().enumerate().map(|(index, step)| ExecutionPlanStepPreview {
+                        step_index: index,
+                        provider: step.provider.clone(),
+                        operation: step.request.kind,
+                        inputs: step.request.inputs.clone(),
+                        parameters: step.request.parameters.clone(),
+                    }).collect(),
+                })
+            }
+
+            fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(plan.steps.iter().enumerate().map(|(index, step)| ExecutionStepResult {
+                    step_index: index,
+                    provider: step.provider.clone(),
+                    output: Vec::new(),
+                    payloads: Vec::new(),
+                    metadata: None,
+                }).collect())
+            }
+        }
+
+        let temp = tempdir()?;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let engine: Arc<dyn ExecutionEngine> = Arc::new(HostEngine(calls.clone()));
+        let app = Application::with_execution_engine(context(temp.path().to_path_buf(), false, false), engine);
+        let args = Cli::try_parse_from(["bro", "write", "virtual.txt", "--content", "handled by host"])?;
+        let Commands::Write(args) = args.command else { unreachable!() };
+        let report = app.execute(Commands::Write(args))?;
+
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(!temp.path().join("virtual.txt").exists());
+        Ok(())
+    }
+
+    #[test]
     fn top_level_list_uses_provider_discovery_and_preserves_list_contract() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let root = temp.path();
