@@ -46,6 +46,20 @@ pub fn quarantine(path: &Path) -> io::Result<PathBuf> {
     Err(io::Error::new(io::ErrorKind::AlreadyExists, "could not reserve a unique recovery path"))
 }
 
+/// Recover the original sibling path encoded in a current quarantine name.
+/// Legacy quarantine names do not contain a basename and return None.
+pub fn original_path(source: &Path) -> Option<PathBuf> {
+    let name = source.file_name()?.to_str()?.strip_prefix(".bro-trash-")?;
+    let mut parts = name.splitn(3, '-');
+    let _pid = parts.next()?.parse::<u32>().ok()?;
+    let _timestamp = parts.next()?.parse::<u128>().ok()?;
+    let sequence_and_name = parts.next()?;
+    let (sequence, original_name) = sequence_and_name.split_once('-')?;
+    sequence.parse::<u64>().ok()?;
+    if original_name.is_empty() { return None; }
+    Some(source.parent()?.join(original_name))
+}
+
 /// Restore a quarantined resource. The original path must not already exist.
 pub fn restore_quarantined(source: &Path, destination: &Path) -> io::Result<()> {
     let name = source.file_name().and_then(|value| value.to_str()).unwrap_or_default();
@@ -99,6 +113,16 @@ mod tests {
             assert!(fs::symlink_metadata(&recovered_link)?.file_type().is_symlink());
             assert_eq!(fs::read_to_string(target)?, "target");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn original_path_is_decoded_for_new_names_and_legacy_names_are_unknown() -> io::Result<()> {
+        let parent = Path::new("/workspace");
+        assert_eq!(original_path(&parent.join(".bro-trash-123-456789-7-report-final.txt")), Some(parent.join("report-final.txt")));
+        assert_eq!(original_path(&parent.join(".bro-trash-123-456789-7")), None);
+        assert_eq!(original_path(&parent.join(".bro-trash-123-456789-7-")), None);
+        assert_eq!(original_path(&parent.join(".bro-trash-invalid-456789-7-file")), None);
         Ok(())
     }
 
