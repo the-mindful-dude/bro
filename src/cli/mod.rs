@@ -1,4 +1,5 @@
 pub(crate) mod command;
+pub(crate) mod completion;
 pub(crate) mod create;
 pub(crate) mod delete;
 pub(crate) mod copy;
