@@ -1,0 +1,136 @@
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+
+pub(crate) fn handle_internal(args: &[OsString]) -> bool {
+    match args.get(1).and_then(|value| value.to_str()) {
+        Some("__complete") => {
+            let line = args.get(2).and_then(|value| value.to_str()).unwrap_or_default();
+            let cursor = args.get(3).and_then(|value| value.to_str()).and_then(|value| value.parse::<usize>().ok()).unwrap_or(line.len());
+            for value in complete(line, cursor) { println!("{value}"); }
+            true
+        }
+        Some("completions") => {
+            let shell = args.get(2).and_then(|value| value.to_str()).unwrap_or_default();
+            match script(shell) { Some(value) => print!("{value}"), None => { eprintln!("supported shells: bash, zsh, fish, powershell"); std::process::exit(2); } }
+            true
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn complete(line: &str, cursor: usize) -> Vec<String> {
+    let cursor = cursor.min(line.len());
+    let (mut words, current, trailing) = tokenize(&line[..cursor]);
+    if words.first().is_some_and(|word| word == "bro") { words.remove(0); }
+    let mut candidates = candidates(&words, &current, trailing);
+    candidates.sort(); candidates.dedup();
+    rank(candidates, &current)
+}
+
+fn tokenize(line: &str) -> (Vec<String>, String, bool) {
+    let mut words = Vec::new(); let mut current = String::new(); let mut quote = None; let mut escaped = false; let mut started = false;
+    for ch in line.chars() {
+        if escaped { current.push(ch); escaped = false; started = true; continue; }
+        if ch == '\\' && quote != Some('\'') { escaped = true; started = true; continue; }
+        if let Some(active) = quote { if ch == active { quote = None; } else { current.push(ch); } started = true; continue; }
+        if ch == '\'' || ch == '"' { quote = Some(ch); started = true; }
+        else if ch.is_whitespace() { if started { words.push(std::mem::take(&mut current)); started = false; } }
+        else { current.push(ch); started = true; }
+    }
+    if escaped { current.push('\\'); }
+    let trailing = !started && !line.is_empty();
+    (words, current, trailing)
+}
+
+fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
+    const COMMANDS: &[&str] = &["create", "copy", "move", "delete", "find", "list", "write", "config", "env"];
+    const FLAGS: &[&str] = &["--force", "-f", "--recursive", "-r", "--verbose", "-v", "--quiet", "-q", "--yes", "-y", "--json", "--dry-run", "--exclude", "-e", "--exclude-defaults", "--cwd", "--config", "--help", "-h", "--version", "-V"];
+    const FIELDS: &[&str] = &["type", "name", "path", "extension", "size", "modified"];
+    const STAGES: &[&str] = &["where", "copy", "move", "delete", "create", "write", "take", "skip", "reverse", "sort"];
+    if words.is_empty() { return COMMANDS.iter().map(|v| (*v).into()).collect(); }
+    let mut out = FLAGS.iter().map(|v| (*v).into()).collect::<Vec<String>>();
+    let command = words[0].as_str(); let args = &words[1..];
+    if args.is_empty() {
+        out.extend(match command { "create"|"copy"|"move"|"delete"|"find"|"list" => vec!["file".into(), "dir".into()], "config"|"env" => vec!["set".into(), "get".into(), "list".into(), "unset".into()], _ => Vec::new() });
+        out.extend(paths(current)); return out;
+    }
+    if let Some(index) = args.iter().rposition(|v| v == "where") {
+        let expr = &args[index+1..];
+        match expr.last().map(String::as_str) {
+            None|Some("and")|Some("or")|Some("(") => { out.extend(FIELDS.iter().map(|v| (*v).into())); out.push("(".into()); out.extend(STAGES.iter().map(|v| (*v).into())); }
+            Some("type") => out.push("=".into()),
+            Some("name")|Some("path") => out.extend(["=".into(),"contains".into(),"starts-with".into(),"ends-with".into()]),
+            Some("extension") => out.push("=".into()),
+            Some("size")|Some("modified") => out.extend(["=".into(),">".into(),">=".into(),"<".into(),"<=".into()]),
+            Some("=")|Some("==") if expr.len()>1 && expr[expr.len()-2]=="type" => out.extend(["file".into(),"dir".into()]),
+            Some("=")|Some("==") if expr.len()>1 && expr[expr.len()-2]=="extension" => out.extend(["rs".into(),"ts".into(),"js".into(),"json".into(),"md".into(),"toml".into()]),
+            Some(">")|Some(">=")|Some("<")|Some("<=") => out.extend(["1KB".into(),"10KB".into(),"1MB".into(),"1d".into(),"7d".into(),"24h".into()]),
+            _ => out.extend(["and".into(),"or".into(),")".into()]),
+        }
+        if expr.last().is_some_and(|v| v == "and") && trailing { out.extend(FIELDS.iter().map(|v| (*v).into())); }
+        return out;
+    }
+    match args.last().map(String::as_str) {
+        Some("copy"|"move") => out.push("to".into()),
+        Some("sort") => out.extend(["name".into(),"path".into()]),
+        Some("config"|"env") => out.extend(["set".into(),"get".into(),"list".into(),"unset".into()]),
+        Some("write") => out.push("file".into()),
+        Some("file"|"dir"|"directory"|"to") => out.extend(paths(current)),
+        Some("name"|"path") => out.extend(["=".into(),"contains".into(),"starts-with".into(),"ends-with".into()]),
+        Some("type"|"extension") => out.push("=".into()),
+        Some("size"|"modified") => out.extend(["=".into(),">".into(),">=".into(),"<".into(),"<=".into()]),
+        _ => { out.extend(STAGES.iter().map(|v| (*v).into())); out.extend(paths(current)); }
+    }
+    out
+}
+
+fn paths(current: &str) -> Vec<String> {
+    let path = Path::new(current); let parent = path.parent().filter(|v| !v.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let prefix = path.file_name().and_then(|v| v.to_str()).unwrap_or_default();
+    let Ok(entries) = fs::read_dir(parent) else { return Vec::new() };
+    entries.flatten().filter_map(|entry| {
+        let name = entry.file_name(); let name = name.to_str()?;
+        if !name.to_lowercase().starts_with(&prefix.to_lowercase()) { return None; }
+        let mut value = if parent == Path::new(".") { name.to_owned() } else { parent.join(name).to_string_lossy().into_owned() };
+        if entry.file_type().ok()?.is_dir() { value.push('/'); }
+        Some(value)
+    }).collect()
+}
+
+fn rank(values: Vec<String>, current: &str) -> Vec<String> {
+    let needle = current.to_lowercase();
+    let mut scored = values.into_iter().filter_map(|value| {
+        let lower = value.to_lowercase();
+        let score = if needle.is_empty() || lower.starts_with(&needle) { 0 }
+            else if lower.contains(&needle) { 1 }
+            else { let distance = distance(&needle, &lower); if distance > (needle.len()/3).max(1) { return None; } 2+distance };
+        Some((score,value))
+    }).collect::<Vec<_>>();
+    scored.sort_by(|a,b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().map(|v| v.1).collect()
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let b = b.chars().collect::<Vec<_>>(); let mut prev = (0..=b.len()).collect::<Vec<_>>();
+    for (i, ch) in a.chars().enumerate() { let mut row = vec![i+1;b.len()+1]; for (j, other) in b.iter().enumerate() { row[j+1]=(row[j]+1).min(prev[j+1]+1).min(prev[j]+usize::from(ch!=*other)); } prev=row; }
+    prev[b.len()]
+}
+
+fn script(shell: &str) -> Option<&'static str> {
+    match shell { "bash" => Some(BASH), "zsh" => Some(ZSH), "fish" => Some(FISH), "powershell"|"pwsh" => Some(POWERSHELL), _ => None }
+}
+const BASH: &str = "_bro_complete() {\n  local item; COMPREPLY=();\n  while IFS= read -r item; do [[ -n \\\"$item\\\" ]] && COMPREPLY+=(\\\"$item\\\"); done < <(bro __complete \\\"$COMP_LINE\\\" \\\"$COMP_POINT\\\");\n}\ncomplete -o filenames -F _bro_complete bro\n";
+const ZSH: &str = "_bro_complete() { local -a items; items=(\\\"${(@f)$(bro __complete \\\"$BUFFER\\\" \\\"$CURSOR\\\")}\\\"); _describe 'bro suggestions' items; }\ncompdef _bro_complete bro\n";
+const FISH: &str = "function __bro_complete\n  set -l line (commandline -cp)\n  bro __complete \\\"$line\\\" (string length -- \\\"$line\\\")\nend\ncomplete -c bro -f -a '(__bro_complete)'\n";
+const POWERSHELL: &str = "Register-ArgumentCompleter -Native -CommandName bro -ScriptBlock { param($wordToComplete,$commandAst,$cursorPosition); $line=$commandAst.ToString(); bro __complete $line $cursorPosition | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_,$_,'ParameterValue',$_) } }\n";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn prefix_and_typo_completion_work() { assert!(complete("bro cop",7).contains(&"copy".into())); assert!(complete("bro copu",8).contains(&"copy".into())); }
+    #[test] fn nested_commands_and_where_values_complete() { assert!(complete("bro create ",11).contains(&"file".into())); assert!(complete("bro list . where ",18).contains(&"type".into())); assert!(complete("bro list . where type = ",25).contains(&"file".into())); }
+    #[test] fn pipeline_completion_understands_copy_to() { assert!(complete("bro list . where type = file and ",35).contains(&"copy".into())); assert!(complete("bro list . where type = file and copy ",41).contains(&"to".into())); }
+    #[test] fn tokenizes_quotes_and_escaped_spaces() { let (words,current,_) = tokenize("bro write file 'hello world'"); assert_eq!(words,["bro","write","file"]); assert_eq!(current,"hello world"); }
+    #[test] fn scripts_exist_for_supported_shells() { for shell in ["bash","zsh","fish","powershell"] { assert!(script(shell).is_some()); } assert!(script("unknown").is_none()); }
+}
