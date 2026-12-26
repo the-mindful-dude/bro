@@ -314,9 +314,9 @@ mod tests {
     use super::*;
     use crate::{
         config::ConfigFile,
-        provider::{ExecutionPlan, OperationRequest, ProviderRegistry, plan_operation},
         utils::ui::Ui,
     };
+    use bro::provider::{ExecutionPlan, OperationRequest, ProviderRegistry, plan_operation};
     use serde_json::Map;
     use std::sync::Arc;
     use tempfile::tempdir;
