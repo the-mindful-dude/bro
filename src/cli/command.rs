@@ -68,7 +68,7 @@ impl Commands {
     fn name(&self) -> &'static str {
         match self {
             Self::Create(_) => "create", Self::Delete(_) => "delete", Self::Copy(_) => "copy",
-            Self::Move(_) => "move", Self::Find(_) => "find", Self::List(_) => "list", Self::Write(_) => "write", Self::Config(_) => "config", Self::Env(_) => "env",
+            Self::Move(_) => "move", Self::Find(_) => "find", Self::List(_) => "list", Self::Write(_) => "write", Self::Config(_) => "config", Self::Env(_) => "env", Self::Completions => "completions",
         }
     }
 
@@ -79,7 +79,7 @@ impl Commands {
             Self::Find(args) => args.known_output_types(),
             Self::List(args) => args.known_output_types(),
             Self::Write(args) => args.known_output_types(),
-            Self::Copy(_) | Self::Move(_) | Self::Config(_) | Self::Env(_) => None,
+            Self::Copy(_) | Self::Move(_) | Self::Config(_) | Self::Env(_) | Self::Completions => None,
         }
     }
 }
