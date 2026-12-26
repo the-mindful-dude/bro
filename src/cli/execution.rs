@@ -9,7 +9,8 @@ use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, parse_typed_value};
 use crate::utils::diagnostics::format_error;
 use crate::language::{PipelineStage, SortDirection, SortField};
-use bro::provider::{ExecutionPlan, ProviderRegistry, plan_operation};
+use bro::provider::{ExecutionPlan, PlannedOperation};
+use bro::execution::{ExecutionEngine, ProviderExecutionEngine};
 use crate::output::{contract::ResourceDescriptor, report::{CommandReport, MessageLevel}};
 use std::path::Path;
 use anyhow::{Context, bail};
@@ -114,15 +115,15 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
     // data-dependent; actual ownership and resource validation is repeated
     // against each stage's live inputs immediately before execution.
     let filesystem = Arc::new(FilesystemProvider::new(context.clone_for_pipeline()));
-    let mut providers = ProviderRegistry::new();
-    providers.register(filesystem.clone())?;
+    let mut engine = ProviderExecutionEngine::empty();
+    engine.register_provider(filesystem.clone())?;
     let mut provider_preflight = ExecutionPlan::new();
     for stage in &stages {
         if let Some(request) = request_for_stage(stage, &[])? {
-            provider_preflight.push(plan_operation(filesystem.as_ref(), request)?);
+            provider_preflight.push(PlannedOperation { provider: filesystem.id().to_owned(), request });
         }
     }
-    providers.preview(&provider_preflight)?;
+    engine.preview(&provider_preflight)?;
 
     let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
     let first_name = first.name().to_string();
@@ -140,7 +141,7 @@ pub(crate) fn execute_pipeline(context: &AppContext, first: Commands, stages: Ve
             continue;
         }
         validate_stage_input(&stage, &resources)?;
-        let report = execute_pipeline_stage(&providers, &stage, &resources)?;
+        let report = execute_pipeline_stage(&engine, &stage, &resources)?;
         let stage_name = stage.name().to_string();
         resources = resources_from_report(&report, &stage_name)?;
         final_output = report.output.clone();
@@ -187,7 +188,7 @@ fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceDescriptor])
 }
 
 fn execute_pipeline_stage(
-    providers: &ProviderRegistry,
+    engine: &dyn ExecutionEngine,
     stage: &PipelineStage,
     resources: &[ResourceDescriptor],
 ) -> anyhow::Result<CommandReport> {
@@ -229,14 +230,11 @@ fn execute_pipeline_stage(
         }
         PipelineStage::CopyTo(_) | PipelineStage::MoveTo(_) | PipelineStage::Delete(_)
         | PipelineStage::Create(_, _) | PipelineStage::Write(_) => {
-            let provider = providers.get("filesystem")
-                .context("filesystem provider was not registered for this pipeline")?;
             let request = request_for_stage(stage, resources)?
                 .context("expected a provider-backed filesystem stage")?;
-            let planned = plan_operation(provider.as_ref(), request)?;
             let mut plan = ExecutionPlan::new();
-            plan.push(planned);
-            let results = providers.execute(&plan)?;
+            plan.push(PlannedOperation { provider: "filesystem".into(), request });
+            let results = engine.execute(&plan)?;
             anyhow::ensure!(results.len() == 1,
                 "filesystem provider returned an unexpected number of execution results");
             // The provider returns its structured command metadata alongside
