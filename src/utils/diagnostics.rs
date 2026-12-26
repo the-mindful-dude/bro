@@ -50,7 +50,7 @@ fn format_message_with_kind(message: &str, kind: Option<io::ErrorKind>) -> Strin
         _ if lower.contains("into itself") || lower.contains("descendant") => Some(
             "Choose a destination outside the source directory. For example, copy 'src/' to 'backup/src/' rather than to 'src/backup/'."
         ),
-        _ if lower.contains("where clause") || lower.contains("where predicate") || lower.contains("unsupported where") => Some(
+        _ if lower.contains("config key") && lower.contains("not set") => Some(\n            "Inspect available settings with `bro config list`, or create the key with `bro config set KEY VALUE`. Use `bro config unset KEY` only for keys that are already present."\n        ),\n        _ if lower.contains("bro env") && lower.contains("not set") => Some(\n            "Inspect stored values with `bro env list`, or create the value with `bro env set NAME VALUE`. Names use letters, digits, and underscores, and must not start with a digit."\n        ),\n        _ if lower.contains("invalid") && lower.contains("environment") && lower.contains("name") => Some(\n            "Use an environment name beginning with an ASCII letter or underscore, followed only by ASCII letters, digits, or underscores. Example: `bro env set API_TOKEN VALUE`."\n        ),\n        _ if lower.contains("where clause") || lower.contains("where predicate") || lower.contains("unsupported where") => Some(
             "Check the predicate grammar. Examples: 'where type = file', 'where name contains README', and 'where size >= 10KB'. Quote '(' and ')' as separate shell arguments when grouping expressions."
         ),
         _ if lower.contains("pipeline stage") || lower.contains("invalid pipeline") => Some(
