@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)]
 pub struct AppContext {
     pub cwd: PathBuf,
-    pub config_path: PathBuf,
+    pub config_path: Option<PathBuf>,
     pub config: ConfigFile,
     pub env: Map<String, Value>,
     pub verbose: bool,
