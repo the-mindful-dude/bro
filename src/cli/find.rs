@@ -1,6 +1,6 @@
 use crate::app::context::AppContext;
 use crate::utils::diagnostics::format_message;
-use crate::output::{contract::{CommandOutput, ResourceRef, ResourceType}, report::CommandReport};
+use crate::output::{contract::CommandOutput, filesystem::{ResourceRef, ResourceType}, report::CommandReport};
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand};
 use serde::Serialize;
