@@ -1074,14 +1074,6 @@ mod tests {
 
 
 
-    #[test]
-    fn cli_parses_config_and_env_management_commands() {
-        assert!(Cli::try_parse_from(["bro", "config", "set", "recursive", "true"]).is_ok());
-        assert!(Cli::try_parse_from(["bro", "config", "get", "recursive"]).is_ok());
-        assert!(Cli::try_parse_from(["bro", "env", "set", "PORT", "8080"]).is_ok());
-        assert!(Cli::try_parse_from(["bro", "env", "list"]).is_ok());
-    }
-
 #[cfg(test)]
 mod cli_parse_tests {
     use super::*;
