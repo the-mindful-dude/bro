@@ -550,7 +550,7 @@ mod tests {
     fn test_context(cwd: PathBuf) -> AppContext {
         AppContext {
             cwd,
-            config_path: None,
+            config_path: None, config: crate::config::ConfigFile::default(), env: Default::default(),
             verbose: false,
             quiet: true,
             force: false,
