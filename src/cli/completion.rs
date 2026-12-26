@@ -52,6 +52,12 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
     if words.is_empty() { return COMMANDS.iter().map(|v| (*v).into()).collect(); }
     let mut out = FLAGS.iter().map(|v| (*v).into()).collect::<Vec<String>>();
     let command = words[0].as_str(); let args = &words[1..];
+    match command {
+        "copy" | "move" => out.extend(["--to".into(), "-t".into()]),
+        "find" => out.push("--auto".into()),
+        "write" => out.push("--content".into()),
+        _ => {}
+    }
     if args.is_empty() {
         out.extend(match command { "create"|"copy"|"move"|"delete"|"find"|"list" => vec!["file".into(), "dir".into()], "config"|"env" => vec!["set".into(), "get".into(), "list".into(), "unset".into()], _ => Vec::new() });
         out.extend(paths(current)); return out;
@@ -60,6 +66,11 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         let expr = &args[index+1..];
         match expr.last().map(String::as_str) {
             None|Some("and")|Some("or")|Some("(") => { out.extend(FIELDS.iter().map(|v| (*v).into())); out.push("(".into()); out.extend(STAGES.iter().map(|v| (*v).into())); }
+            Some("copy" | "move") => out.push("to".into()),
+            Some("create" | "write") => out.extend(["file".into(), "dir".into()]),
+            Some("sort") => out.extend(["name".into(), "path".into()]),
+            Some("take" | "skip") => out.extend(["1".into(), "5".into(), "10".into(), "20".into()]),
+            Some("to") => out.extend(paths(current)),
             Some("type") => out.push("=".into()),
             Some("name")|Some("path") => out.extend(["=".into(),"contains".into(),"starts-with".into(),"ends-with".into()]),
             Some("extension") => out.push("=".into()),
@@ -77,6 +88,7 @@ fn candidates(words: &[String], current: &str, trailing: bool) -> Vec<String> {
         Some("sort") => out.extend(["name".into(),"path".into()]),
         Some("config"|"env") => out.extend(["set".into(),"get".into(),"list".into(),"unset".into()]),
         Some("write") => out.push("file".into()),
+        Some("--cwd" | "--config" | "--exclude" | "-e" | "--to" | "-t") => out.extend(paths(current)),
         Some("file"|"dir"|"directory"|"to") => out.extend(paths(current)),
         Some("name"|"path") => out.extend(["=".into(),"contains".into(),"starts-with".into(),"ends-with".into()]),
         Some("type"|"extension") => out.push("=".into()),
