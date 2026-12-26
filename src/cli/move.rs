@@ -60,7 +60,7 @@ impl MoveManager {
             }
         }
         // Validate every source and destination before moving the first resource.
-        preflight_move_batch(ctx, &sources, &destination, multiple, expected)?;
+        preflight_move_batch(ctx, &sources, &destination, multiple, expected)\n            .map_err(|error| anyhow::anyhow!(format_error(&error)))?;
 
         let mut report = CommandReport::empty();
         let mut items = Vec::new();
@@ -275,12 +275,12 @@ mod tests {
         fs::write(t.path().join("same"), "keep")?;
         let mut context = ctx(t.path().to_path_buf());
         context.force = true;
-        let r = MoveManager.execute(&context, MoveArgs {
+        let error = MoveManager.execute(&context, MoveArgs {
             action: None,
             paths: vec!["same".into(), "same".into()],
             to: None,
-        })?;
-        assert_eq!(r.exit_code, 1);
+        }).expect_err("self-move must be rejected");
+        assert!(error.to_string().contains("same path"));
         assert_eq!(fs::read_to_string(t.path().join("same"))?, "keep");
         Ok(())
     }
@@ -291,18 +291,16 @@ mod tests {
         let t = tempdir()?;
         fs::write(t.path().join("source.txt"), "source")?;
         fs::write(t.path().join("destination.txt"), "destination")?;
-        let report = MoveManager.execute(
+        let error = MoveManager.execute(
             &ctx(t.path().to_path_buf()),
             MoveArgs {
                 action: None,
                 paths: vec!["source.txt".into(), "destination.txt".into()],
                 to: None,
             },
-        )?;
-        assert_eq!(report.exit_code, 1);
-        let errors = report.stderr().join("\\n");
-        assert!(errors.contains("help:"));
-        assert!(errors.contains("--force"));
+        ).expect_err("existing destination must reject a batch without force");
+        assert!(error.to_string().contains("help:"));
+        assert!(error.to_string().contains("--force"));
         assert_eq!(fs::read_to_string(t.path().join("source.txt"))?, "source");
         assert_eq!(fs::read_to_string(t.path().join("destination.txt"))?, "destination");
         Ok(())
