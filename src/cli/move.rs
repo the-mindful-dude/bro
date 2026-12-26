@@ -125,39 +125,54 @@ impl MoveManager {
         }
         if ctx.dry_run { return Ok((kind, target, Status::Planned)); }
         if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
-        let backup = if fs::symlink_metadata(&target).is_ok() {
-            Some(backup_destination(&target)?)
-        } else {
-            None
-        };
-        if let Some(backup_path) = backup.as_ref() {
-            fs::rename(&target, backup_path)
-                .with_context(|| format!("could not stage existing destination '{}' for safe replacement", target.display()))?;
-        }
-        if let Err(error) = fs::rename(source, &target) {
-            if let Some(backup_path) = backup.as_ref() {
-                if let Err(restore_error) = fs::rename(backup_path, &target) {
-                    bail!(
-                        "could not move '{}' to '{}': {error}; additionally, could not restore the previous destination from '{}': {restore_error}",
-                        source.display(), target.display(), backup_path.display()
-                    );
-                }
-            }
-            return Err(error).with_context(|| format!(
-                "could not move '{}' to '{}'; cross-filesystem moves are not supported yet",
-                source.display(), target.display()
-            ));
-        }
-        if let Some(backup_path) = backup {
-            let backup_metadata = fs::symlink_metadata(&backup_path)?;
-            if backup_metadata.is_dir() {
-                fs::remove_dir_all(&backup_path)?;
-            } else {
-                fs::remove_file(&backup_path)?;
-            }
-        }
+        move_with_destination_backup(source, &target)
+            .with_context(|| format!("could not move '{}' to '{}'", source.display(), target.display()))?;
         Ok((kind, target, Status::Moved))
     }
+}
+
+
+fn move_with_destination_backup(source: &Path, target: &Path) -> anyhow::Result<()> {
+    move_with_destination_backup_using(source, target, fs::rename)
+}
+
+fn move_with_destination_backup_using(
+    source: &Path,
+    target: &Path,
+    rename_source: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> anyhow::Result<()> {
+    let backup = if fs::symlink_metadata(target).is_ok() {
+        Some(backup_destination(target)?)
+    } else {
+        None
+    };
+    if let Some(backup_path) = backup.as_ref() {
+        fs::rename(target, backup_path)
+            .with_context(|| format!("could not stage existing destination '{}' for safe replacement", target.display()))?;
+    }
+    if let Err(error) = rename_source(source, target) {
+        if let Some(backup_path) = backup.as_ref() {
+            if let Err(restore_error) = fs::rename(backup_path, target) {
+                bail!(
+                    "could not move '{}' to '{}': {error}; additionally, could not restore the previous destination from '{}': {restore_error}",
+                    source.display(), target.display(), backup_path.display()
+                );
+            }
+        }
+        return Err(error).with_context(|| format!(
+            "could not move '{}' to '{}'; cross-filesystem moves are not supported yet",
+            source.display(), target.display()
+        ));
+    }
+    if let Some(backup_path) = backup {
+        let backup_metadata = fs::symlink_metadata(&backup_path)?;
+        if backup_metadata.is_dir() {
+            fs::remove_dir_all(&backup_path)?;
+        } else {
+            fs::remove_file(&backup_path)?;
+        }
+    }
+    Ok(())
 }
 
 fn preflight_move_batch(
@@ -383,37 +398,29 @@ mod tests {
     }
 
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn failed_cross_filesystem_force_move_restores_previous_destination() -> anyhow::Result<()> {
-        use std::os::unix::fs::MetadataExt;
-        let source_root = tempdir()?;
-        let destination_root = tempfile::tempdir_in("/dev/shm")?;
-        if fs::metadata(source_root.path())?.dev() == fs::metadata(destination_root.path())?.dev() {
-            return Ok(());
-        }
-        fs::write(source_root.path().join("source.txt"), "source remains")?;
-        fs::write(destination_root.path().join("destination.txt"), "old destination")?;
-        let mut context = ctx(source_root.path().to_path_buf());
-        context.force = true;
-        let result = MoveManager.execute(
-            &context,
-            MoveArgs {
-                action: None,
-                paths: vec!["source.txt".into(), destination_root.path().join("destination.txt")],
-                to: None,
-            },
-        );
+    fn failed_replacement_move_restores_previous_destination() -> anyhow::Result<()> {
+        let t = tempdir()?;
+        let source = t.path().join("source.txt");
+        let target = t.path().join("destination.txt");
+        fs::write(&source, "source remains")?;
+        fs::write(&target, "old destination")?;
+        let result = move_with_destination_backup_using(&source, &target, |_, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "simulated cross-device rename failure",
+            ))
+        });
         assert!(result.is_err());
-        let error = result.expect_err("cross-filesystem rename should fail").to_string();
-        assert!(error.contains("cross-filesystem") || error.contains("cross-device"));
-        assert_eq!(fs::read_to_string(source_root.path().join("source.txt"))?, "source remains");
-        assert_eq!(fs::read_to_string(destination_root.path().join("destination.txt"))?, "old destination");
-        let backups = fs::read_dir(destination_root.path())?
+        assert!(result.unwrap_err().to_string().contains("cross-filesystem"));
+        assert_eq!(fs::read_to_string(&source)?, "source remains");
+        assert_eq!(fs::read_to_string(&target)?, "old destination");
+        let backups = fs::read_dir(t.path())?
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_string_lossy().starts_with(".bro-backup-"))
             .count();
         assert_eq!(backups, 0);
         Ok(())
     }
+
 }
