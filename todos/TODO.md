@@ -32,14 +32,14 @@ This roadmap tracks the work required to make Bro a reusable language/runtime wi
 
 **Tracking issue:** [#4 — Build an editor-ready Bro language service for analysis, completion, and hover](https://github.com/the-mindful-dude/bro/issues/4)
 
-- [ ] Implement a public `LanguageService` over the source parser and semantic model.
-- [ ] Implement source-aware syntax and semantic analysis diagnostics.
-- [ ] Implement contextual completion for commands, subcommands, arguments, flags, pipeline stages, `where` fields, operators, and known values.
-- [ ] Return completion kinds, replacement ranges, and deterministic candidate ordering.
-- [ ] Implement hover/quick-info for commands, arguments, predicates, operators, and pipeline stages.
-- [ ] Support incomplete source as a normal editor state.
-- [ ] Bounds-check cursor offsets and consistently use UTF-8 byte positions.
-- [ ] Add fixture/golden tests for analysis, completion, hover, malformed source, partial source, and Unicode.
+- [x] Implement a public `LanguageService` over the source parser and semantic model.
+- [x] Implement source-aware syntax and semantic analysis diagnostics.
+- [x] Implement contextual completion for commands, subcommands, arguments, flags, pipeline stages, `where` fields, operators, and known values.
+- [x] Return completion kinds, replacement ranges, and deterministic candidate ordering.
+- [x] Implement hover/quick-info for commands, arguments, predicates, operators, and pipeline stages.
+- [x] Support incomplete source as a normal editor state.
+- [x] Bounds-check cursor offsets and consistently use UTF-8 byte positions.
+- [ ] Expand fixture/golden coverage for every command and semantic error; current unit and integration tests cover core analysis, completion, hover, malformed/partial input, and Unicode.
 - [ ] Keep transport and UI concerns out of the core service API.
 
 ## Phase 4 — Provider-neutral execution and planning
