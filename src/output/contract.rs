@@ -107,11 +107,27 @@ impl ResourceRef {
 
     pub fn descriptor(&self) -> ResourceDescriptor {
         let location = self.path.to_string_lossy().into_owned();
+        let mut attributes = Map::new();
+        if let Some(name) = self.path.file_name() {
+            attributes.insert("name".to_owned(), Value::String(name.to_string_lossy().into_owned()));
+        }
+        if let Some(extension) = self.path.extension() {
+            attributes.insert("extension".to_owned(), Value::String(extension.to_string_lossy().into_owned()));
+        }
+        if let Ok(metadata) = std::fs::metadata(&self.path) {
+            if metadata.is_file() {
+                attributes.insert("size_bytes".to_owned(), Value::from(metadata.len()));
+            }
+            if let Ok(modified) = metadata.modified() {
+                let age = std::time::SystemTime::now().duration_since(modified).unwrap_or_default().as_secs();
+                attributes.insert("modified_age_seconds".to_owned(), Value::from(age));
+            }
+        }
         ResourceDescriptor {
             id: location.clone(),
             kind: ResourceKind(self.resource_type.label().to_owned()),
             location: Some(location),
-            attributes: Map::new(),
+            attributes,
         }
     }
 }
