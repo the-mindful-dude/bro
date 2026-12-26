@@ -47,3 +47,8 @@ bro list . where type = file and extension = rs and copy to backup/
 ```
 
 In the final example, the first `and` combines predicates; `and copy` starts the next pipeline action stage.
+
+
+## Shell completion
+
+- [completions](completions.md): generate and install contextual Tab completion for Bash, Zsh, Fish, and PowerShell, including fuzzy command suggestions.
