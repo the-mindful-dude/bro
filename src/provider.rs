@@ -202,11 +202,15 @@ pub struct ProviderExecutionOutput {
     pub resources: Vec<ResourceDescriptor>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub payloads: Vec<ResourcePayload>,
+    /// Provider-owned structured execution metadata. This is deliberately
+    /// separate from resource attributes and opaque byte payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
 }
 
 impl ProviderExecutionOutput {
     pub fn resources(resources: impl IntoIterator<Item = ResourceDescriptor>) -> Self {
-        Self { resources: resources.into_iter().collect(), payloads: Vec::new() }
+        Self { resources: resources.into_iter().collect(), payloads: Vec::new(), metadata: None }
     }
 }
 
@@ -218,6 +222,9 @@ pub struct ExecutionStepResult {
     pub output: Vec<ResourceDescriptor>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub payloads: Vec<ResourcePayload>,
+    /// Structured provider metadata associated with this execution step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
 }
 
 /// Contract implemented by each resource backend.
@@ -416,6 +423,7 @@ pub fn execute_plan(
             provider: step.provider.clone(),
             output,
             payloads: execution.payloads,
+            metadata: execution.metadata,
         });
     }
     Ok(results)
@@ -657,6 +665,7 @@ mod tests {
                 Ok(ProviderExecutionOutput {
                     resources: vec![resource],
                     payloads: vec![payload],
+                    metadata: None,
                 })
             }
         }
