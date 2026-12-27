@@ -37,6 +37,17 @@ pub struct PositionalVariant {
     pub variadic: bool,
 }
 
+/// A positional layout selected by the literal value of an earlier positional.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArgumentVariant {
+    /// Zero-based index of the discriminator positional.
+    pub when_argument_index: usize,
+    /// Exact discriminator value, such as "purge" or "set".
+    pub when_argument_value: String,
+    pub positionals: Vec<PositionalSchema>,
+    pub variadic: bool,
+}
+
 /// One named option accepted by a command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OptionSchema {
@@ -94,11 +105,14 @@ pub struct CommandSchema {
     /// Conditional positional layouts, evaluated before argument roles are assigned.
     #[serde(default)]
     pub positional_variants: Vec<PositionalVariant>,
+    /// Positional layouts selected by a literal subcommand/action token.
+    #[serde(default)]
+    pub argument_variants: Vec<ArgumentVariant>,
 }
 
 impl CommandSchema {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), aliases: Vec::new(), positionals: Vec::new(), options: Vec::new(), variadic: false, positional_variants: Vec::new() }
+        Self { name: name.into(), aliases: Vec::new(), positionals: Vec::new(), options: Vec::new(), variadic: false, positional_variants: Vec::new(), argument_variants: Vec::new() }
     }
 
     pub fn positional(
@@ -123,6 +137,22 @@ impl CommandSchema {
 
     pub fn variadic(mut self) -> Self {
         self.variadic = true;
+        self
+    }
+
+    pub fn argument_variant(
+        mut self,
+        when_argument_index: usize,
+        when_argument_value: impl Into<String>,
+        positionals: Vec<PositionalSchema>,
+        variadic: bool,
+    ) -> Self {
+        self.argument_variants.push(ArgumentVariant {
+            when_argument_index,
+            when_argument_value: when_argument_value.into(),
+            positionals,
+            variadic,
+        });
         self
     }
 
@@ -385,11 +415,23 @@ pub fn validate_command_stage(
         }
     }
 
-    let selected_variant = schema.positional_variants.iter().find(|variant| {
+    // Literal action variants take precedence over option-dependent layouts.
+    // This lets nested command families express their own argument contracts
+    // without teaching the host CLI how each subcommand is shaped.
+    let selected_argument_variant = schema.argument_variants.iter().find(|variant| {
+        positional_values.get(variant.when_argument_index)
+            .is_some_and(|value| value.value == variant.when_argument_value)
+    });
+    let selected_option_variant = schema.positional_variants.iter().find(|variant| {
         effective_option_names.contains(&variant.when_option) == variant.option_present
     });
-    let positionals = selected_variant.map_or(schema.positionals.as_slice(), |variant| variant.positionals.as_slice());
-    let variadic = selected_variant.map_or(schema.variadic, |variant| variant.variadic);
+    let positionals = selected_argument_variant
+        .map(|variant| variant.positionals.as_slice())
+        .or_else(|| selected_option_variant.map(|variant| variant.positionals.as_slice()))
+        .unwrap_or(schema.positionals.as_slice());
+    let variadic = selected_argument_variant.map(|variant| variant.variadic)
+        .or_else(|| selected_option_variant.map(|variant| variant.variadic))
+        .unwrap_or(schema.variadic);
     let required = positionals.iter().filter(|argument| argument.required).count();
     let maximum = if variadic { usize::MAX } else { positionals.len() };
     if positional_values.len() < required || positional_values.len() > maximum {
@@ -510,6 +552,31 @@ fn validate_schema(schema: &CommandSchema) -> Result<(), String> {
         for conflict in &option.conflicts_with {
             if !schema.options.iter().any(|candidate| candidate.name == *conflict) {
                 return Err(format!("option '--{}' conflicts with unknown option '{conflict}'", option.name));
+            }
+        }
+    }
+    let mut argument_conditions = std::collections::BTreeSet::new();
+    for variant in &schema.argument_variants {
+        if variant.when_argument_value.is_empty() {
+            return Err("argument variant discriminator cannot be empty".to_owned());
+        }
+        if !argument_conditions.insert((variant.when_argument_index, variant.when_argument_value.as_str())) {
+            return Err(format!(
+                "duplicate argument variant for positional {} value '{}'",
+                variant.when_argument_index, variant.when_argument_value
+            ));
+        }
+        if variant.when_argument_index >= schema.positionals.len() {
+            return Err(format!(
+                "argument variant discriminator index {} is outside the base positional layout",
+                variant.when_argument_index
+            ));
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for positional in &variant.positionals {
+            validate_identifier(&positional.name)?;
+            if !names.insert(positional.name.as_str()) {
+                return Err(format!("duplicate positional role '{}' in argument variant", positional.name));
             }
         }
     }
@@ -714,11 +781,48 @@ pub fn builtin_command_catalog() -> CommandCatalog {
             .option(OptionSchema::new("content").short('c').takes_value(Any).required()),
         CommandSchema::new("restore").positional("recovery-path", true, NonEmpty)
             .positional("destination", false, Any),
-        CommandSchema::new("recover").positional("action", true, NonEmpty).variadic(),
-        CommandSchema::new("config").positional("action", true, NonEmpty)
-            .positional("key", false, Any).positional("value", false, Any),
-        CommandSchema::new("env").positional("action", true, NonEmpty)
-            .positional("name", false, Any).positional("value", false, Any),
+        CommandSchema::new("recover")
+            .positional("action", true, Literal("list".into()))
+            .positional("path", false, NonEmpty)
+            .argument_variant(0, "purge", vec![
+                PositionalSchema { name: "action".into(), required: true, constraint: Literal("purge".into()) },
+                PositionalSchema { name: "path".into(), required: false, constraint: NonEmpty },
+            ], false)
+            .option(OptionSchema::new("older-than").takes_value(NonEmpty))
+            .option(OptionSchema::new("retention"))
+            .option(OptionSchema::new("all"))
+            .option(OptionSchema::new("dry-run"))
+            .option(OptionSchema::new("yes").short('y')),
+        CommandSchema::new("config")
+            .positional("action", true, Literal("list".into()))
+            .argument_variant(0, "get", vec![
+                PositionalSchema { name: "action".into(), required: true, constraint: Literal("get".into()) },
+                PositionalSchema { name: "key".into(), required: true, constraint: NonEmpty },
+            ], false)
+            .argument_variant(0, "set", vec![
+                PositionalSchema { name: "action".into(), required: true, constraint: Literal("set".into()) },
+                PositionalSchema { name: "key".into(), required: true, constraint: NonEmpty },
+                PositionalSchema { name: "value".into(), required: true, constraint: Any },
+            ], false)
+            .argument_variant(0, "unset", vec![
+                PositionalSchema { name: "action".into(), required: true, constraint: Literal("unset".into()) },
+                PositionalSchema { name: "key".into(), required: true, constraint: NonEmpty },
+            ], false),
+        CommandSchema::new("env")
+            .positional("action", true, Literal("list".into()))
+            .argument_variant(0, "get", vec![
+                PositionalSchema { name: "action".into(), required: true, constraint: Literal("get".into()) },
+                PositionalSchema { name: "name".into(), required: true, constraint: NonEmpty },
+            ], false)
+            .argument_variant(0, "set", vec![
+                PositionalSchema { name: "action".into(), required: true, constraint: Literal("set".into()) },
+                PositionalSchema { name: "name".into(), required: true, constraint: NonEmpty },
+                PositionalSchema { name: "value".into(), required: true, constraint: Any },
+            ], false)
+            .argument_variant(0, "unset", vec![
+                PositionalSchema { name: "action".into(), required: true, constraint: Literal("unset".into()) },
+                PositionalSchema { name: "name".into(), required: true, constraint: NonEmpty },
+            ], false),
         CommandSchema::new("completions").positional("shell", false, Any),
     ];
     // Replace pipeline signatures where the primary CLI command has a broader
@@ -753,6 +857,50 @@ mod tests {
             arguments,
             expression: None,
             range: TextRange::new(0, offset.saturating_sub(1)),
+        }
+    }
+
+    #[test]
+    fn nested_command_actions_have_action_specific_positional_contracts() {
+        let catalog = builtin_command_catalog();
+        for (tokens, expected_roles) in [
+            (vec!["config", "set", "recovery.retention_days", "30"], vec!["action", "key", "value"]),
+            (vec!["config", "get", "recovery.retention_days"], vec!["action", "key"]),
+            (vec!["config", "unset", "recovery.retention_days"], vec!["action", "key"]),
+            (vec!["config", "list"], vec!["action"]),
+            (vec!["env", "set", "APP_MODE", "production"], vec!["action", "name", "value"]),
+            (vec!["env", "get", "APP_MODE"], vec!["action", "name"]),
+            (vec!["env", "unset", "APP_MODE"], vec!["action", "name"]),
+            (vec!["env", "list"], vec!["action"]),
+            (vec!["recover", "list", "."], vec!["action", "path"]),
+            (vec!["recover", "purge", ".", "--older-than", "30d", "--yes"], vec!["action", "path"]),
+        ] {
+            let owned = tokens.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
+            let invocation = parse_command_tokens(&owned, &catalog)
+                .unwrap_or_else(|diagnostics| panic!("{tokens:?}: {diagnostics:?}"));
+            assert_eq!(
+                invocation.arguments.iter().map(|argument| argument.name.as_str()).collect::<Vec<_>>(),
+                expected_roles,
+                "{tokens:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_command_actions_reject_unknown_actions_and_invalid_arity() {
+        let catalog = builtin_command_catalog();
+        for tokens in [
+            vec!["config", "delete", "key"],
+            vec!["config", "set", "key"],
+            vec!["config", "get", "key", "extra"],
+            vec!["env", "delete", "NAME"],
+            vec!["env", "set", "NAME"],
+            vec!["env", "unset", "NAME", "extra"],
+            vec!["recover", "unknown"],
+            vec!["recover", "purge", ".", "--older-than"],
+        ] {
+            let owned = tokens.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
+            assert!(parse_command_tokens(&owned, &catalog).is_err(), "{tokens:?}");
         }
     }
 
