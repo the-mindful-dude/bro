@@ -276,6 +276,24 @@ impl ProviderExecutionOutput {
     }
 }
 
+/// Provider's authoritative view of an idempotent operation attempt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ProviderOperationStatus {
+    /// The provider has no record for this key; this does not prove that an
+    /// uncooperative/legacy provider never committed the operation.
+    Unknown,
+    /// The provider accepted the operation but has not reached a terminal state.
+    InProgress,
+    /// The provider confirms the operation committed and returns its original result.
+    Committed(ProviderExecutionOutput),
+    /// The provider confirms the operation did not commit.
+    Failed {
+        retryable: bool,
+        message: String,
+    },
+}
+
 /// Result of one provider operation in an executed plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionStepResult {
@@ -319,6 +337,18 @@ pub trait ResourceProvider: Send + Sync {
     ) -> anyhow::Result<ProviderExecutionOutput> {
         control.check()?;
         self.execute_with_data(operation)
+    }
+
+    /// Query the provider's durable status for an idempotent operation.
+    ///
+    /// Providers should return Committed with the original output when the
+    /// mutation and idempotency record committed atomically. Unknown is the
+    /// compatibility default and must never be interpreted as proof of failure.
+    fn operation_status(
+        &self,
+        _operation: &PlannedOperation,
+    ) -> anyhow::Result<ProviderOperationStatus> {
+        Ok(ProviderOperationStatus::Unknown)
     }
 
     /// Execute an operation that may return opaque resource content.
@@ -420,6 +450,24 @@ impl ProviderRegistry {
 
     pub fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
         execute_plan(plan, &self.providers)
+    }
+
+    /// Ask the owning provider to reconcile an idempotent operation key.
+    /// No operation is re-executed by this method.
+    pub fn operation_status(
+        &self,
+        operation: &PlannedOperation,
+    ) -> anyhow::Result<ProviderOperationStatus> {
+        let key = operation.request.idempotency_key.as_deref()
+            .context("operation status lookup requires an idempotency key")?;
+        anyhow::ensure!(!key.trim().is_empty(), "operation status lookup key cannot be empty");
+        let provider = self.providers.get(&operation.provider)
+            .with_context(|| format!("provider '{}' is not registered", operation.provider))?;
+        anyhow::ensure!(provider.capabilities().supports_idempotency(operation.request.kind),
+            "provider '{}' does not advertise idempotency for '{}' operations",
+            operation.provider, operation.request.kind.as_str());
+        provider.validate(operation)?;
+        provider.operation_status(operation)
     }
 
     /// Execute exactly one preflighted step while exposing cooperative controls
