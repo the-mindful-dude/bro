@@ -969,6 +969,26 @@ mod tests {
     }
 
     #[test]
+    fn resource_kind_prefix_analysis_matches_token_invocations() {
+        let catalog = builtin_command_catalog();
+        for source in [
+            "create file main.ts packages/",
+            "copy dir src/ backup/",
+            "copy file one.ts two.ts --to packages/",
+            "find dir needle src/",
+            "list file packages/",
+        ] {
+            let analysis = analyze_commands(source, &catalog);
+            assert!(analysis.diagnostics.is_empty(), "{source}: {:?}", analysis.diagnostics);
+            let tokens = source.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+            let token_invocation = parse_command_tokens(&tokens, &catalog)
+                .unwrap_or_else(|diagnostics| panic!("{source}: {diagnostics:?}"));
+            assert_eq!(analysis.invocations[0].arguments, token_invocation.arguments, "{source}");
+            assert_eq!(analysis.invocations[0].options, token_invocation.options, "{source}");
+        }
+    }
+
+    #[test]
     fn resource_kind_prefix_and_kind_option_are_mutually_exclusive() {
         let catalog = builtin_command_catalog();
         let tokens = ["create", "file", "main.ts", "--kind", "file"]
