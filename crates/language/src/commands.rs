@@ -252,8 +252,10 @@ fn validate_value(constraint: &ValueConstraint, value: &str) -> Result<(), Strin
             value.parse::<usize>().map(|_| ()).map_err(|_| "integer is too large".to_owned())
         }
         ValueConstraint::UnsignedInteger => Err("expected a non-negative integer".to_owned()),
-        ValueConstraint::ResourceKind if matches!(value, "file" | "dir" | "directory") => Ok(()),
-        ValueConstraint::ResourceKind => Err("expected 'file' or 'dir'".to_owned()),
+        // Resource kinds are provider-defined. The language validates only
+        // that a kind is present; providers decide which kinds they support.
+        ValueConstraint::ResourceKind if !value.trim().is_empty() => Ok(()),
+        ValueConstraint::ResourceKind => Err("resource kind cannot be empty".to_owned()),
         ValueConstraint::SortField if matches!(value, "name" | "path") => Ok(()),
         ValueConstraint::SortField => Err("expected 'name' or 'path'".to_owned()),
         ValueConstraint::SortDirection if matches!(value, "asc" | "desc") => Ok(()),
@@ -372,6 +374,8 @@ mod tests {
         assert!(validate_command_stage(&stage("reverse", &["unexpected"]), &catalog).is_err());
         assert!(validate_command_stage(&stage("sort", &["name", "desc"]), &catalog).is_ok());
         assert!(validate_command_stage(&stage("sort", &["unknown"]), &catalog).is_err());
+        // Resource kinds are provider-owned and must not be hard-coded by the language.
+        assert!(validate_command_stage(&stage("create", &["queue_record", "job"]), &catalog).is_ok());
     }
 
     #[test]
