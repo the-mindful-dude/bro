@@ -51,6 +51,7 @@ impl Application {
     /// The handler receives only a validated invocation and application context.
     /// This is the CLI-level extension seam for replacing command behavior
     /// without changing Bro's language grammar or provider execution contracts.
+    #[allow(dead_code)] // Public host extension seam; the CLI binary does not register external hosts.
     pub fn with_command_adapter(
         mut self,
         command: impl Into<String>,
