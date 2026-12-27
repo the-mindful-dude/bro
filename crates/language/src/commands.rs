@@ -322,9 +322,6 @@ pub fn validate_command_stage(
                 None,
             ));
         }
-        if occurrences.is_some_and(|values| !option.repeatable && values.len() > 1) {
-            // The occurrence diagnostic above carries the exact second range.
-        }
         if occurrences.is_some_and(|values| !values.is_empty()) {
             for conflict in &option.conflicts_with {
                 if option_values.get(conflict).is_some_and(|values| !values.is_empty()) {
