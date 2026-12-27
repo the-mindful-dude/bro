@@ -117,7 +117,7 @@ pub struct CommandCatalog {
 
 impl CommandCatalog {
     pub fn register(&mut self, schema: CommandSchema) -> Result<(), String> {
-        validate_identifier(&schema.name)?;
+        validate_schema(&schema)?;
         if self.schemas.contains_key(&schema.name) || self.aliases.contains_key(&schema.name) {
             return Err(format!("command '{}' is already registered", schema.name));
         }
@@ -139,7 +139,7 @@ impl CommandCatalog {
 
     /// Explicitly replace a command schema and all aliases owned by it.
     pub fn replace(&mut self, schema: CommandSchema) -> Result<Option<CommandSchema>, String> {
-        validate_identifier(&schema.name)?;
+        validate_schema(&schema)?;
         if let Some(owner) = self.aliases.get(&schema.name) {
             return Err(format!("'{}' is already an alias of '{owner}'", schema.name));
         }
@@ -418,6 +418,40 @@ fn validate_value(constraint: &ValueConstraint, value: &str) -> Result<(), Strin
     }
 }
 
+fn validate_schema(schema: &CommandSchema) -> Result<(), String> {
+    validate_identifier(&schema.name)?;
+    let mut option_names = std::collections::BTreeSet::new();
+    let mut short_names = std::collections::BTreeSet::new();
+    for option in &schema.options {
+        validate_identifier(&option.name)?;
+        if !option_names.insert(option.name.as_str()) {
+            return Err(format!("duplicate option '--{}'", option.name));
+        }
+        if let Some(short) = option.short {
+            if !short.is_ascii_alphanumeric() || !short_names.insert(short) {
+                return Err(format!("invalid or duplicate short option '-{short}'"));
+            }
+        }
+        for alias in &option.aliases {
+            validate_identifier(alias)?;
+            if !option_names.insert(alias.as_str()) {
+                return Err(format!("duplicate option alias '--{alias}'"));
+            }
+        }
+        if !option.takes_value && option.constraint != ValueConstraint::Any {
+            return Err(format!("flag '--{}' cannot declare a value constraint", option.name));
+        }
+    }
+    for option in &schema.options {
+        for conflict in &option.conflicts_with {
+            if !schema.options.iter().any(|candidate| candidate.name == *conflict) {
+                return Err(format!("option '--{}' conflicts with unknown option '{conflict}'", option.name));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_identifier(value: &str) -> Result<(), String> {
     if value.is_empty() || !value.bytes().all(|byte| {
         byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
@@ -544,6 +578,7 @@ pub fn builtin_command_catalog() -> CommandCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ValueConstraint::*;
 
     fn stage(command: &str, values: &[&str]) -> AstStage {
         let mut offset = command.len() + 1;
