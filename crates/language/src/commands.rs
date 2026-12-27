@@ -805,6 +805,25 @@ mod tests {
     }
 
     #[test]
+    fn resource_kind_is_a_provider_defined_option_across_resource_commands() {
+        let catalog = builtin_command_catalog();
+        for (command, args) in [
+            ("create", vec!["create", "jobs", "--kind", "queue_record"]),
+            ("copy", vec!["copy", "jobs/1", "backup/1", "--kind", "queue_record"]),
+            ("move", vec!["move", "jobs/1", "backup/1", "--kind", "queue_record"]),
+            ("delete", vec!["delete", "jobs/1", "--kind", "queue_record"]),
+            ("find", vec!["find", "running", ".", "--kind", "queue_record"]),
+            ("list", vec!["list", ".", "--kind", "queue_record"]),
+        ] {
+            let parsed = parse_command_tokens(
+                &args.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>(), &catalog,
+            ).unwrap_or_else(|diagnostics| panic!("{command}: {diagnostics:?}"));
+            assert_eq!(parsed.options.iter().find(|option| option.name == "kind")
+                .and_then(|option| option.value.as_deref()), Some("queue_record"));
+        }
+    }
+
+    #[test]
     fn primary_catalog_validates_options_and_separates_option_values() {
         let catalog = builtin_command_catalog();
         let invocation = parse_command_tokens(
