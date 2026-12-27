@@ -29,7 +29,7 @@ The governing design is [docs/architecture/README.md](../docs/architecture/READM
 
 Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](https://github.com/the-mindful-dude/bro/issues/4), [#6](https://github.com/the-mindful-dude/bro/issues/6)
 
-- [ ] Finish command-specific AST nodes for every primary command and pipeline stage; pipeline schemas currently validate positional arguments, while option schemas and primary command schemas remain open.
+- [ ] Finish command-specific AST nodes for every primary command and pipeline stage; generic AST and command invocation models now validate primary positional and option contracts.
 - [ ] Move all remaining command-specific grammar and semantic validation into language; `where` and composable pipeline stage validation now use language-owned contracts.
 - [x] Make shell-token `where` parsing a compatibility input adapter over the shared language grammar.
 - [x] Add language-owned command schemas and semantic validation for composable pipeline stages; route the CLI pipeline adapter through those schemas.
