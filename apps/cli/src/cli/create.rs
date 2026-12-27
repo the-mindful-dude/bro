@@ -17,6 +17,10 @@ pub(crate) struct CreateArgs {
 
     #[arg(value_name = "PATH", num_args = 1..)]
     paths: Vec<PathBuf>,
+
+    /// Require the provider resource kind for every target.
+    #[arg(long, value_name = "KIND")]
+    kind: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
