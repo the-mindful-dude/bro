@@ -1415,3 +1415,46 @@ mod tests {
         assert!(items.iter().all(|item| source.is_char_boundary(item.replace_range.end)));
     }
 }
+
+
+#[cfg(test)]
+mod shared_where_token_tests {
+    use super::*;
+
+    #[test]
+    fn shell_token_adapter_uses_the_same_precedence_and_grouping_rules() {
+        let expression = parse_where_clause_tokens(&[
+            "where".into(), "(".into(), "type".into(), "=".into(), "file".into(),
+            "or".into(), "type".into(), "=".into(), "directory".into(), ")".into(),
+            "and".into(), "extension".into(), "=".into(), "rs".into(),
+        ]).unwrap();
+        assert!(matches!(expression, WhereExpression::And { left, .. }
+            if matches!(*left, WhereExpression::Group { .. })));
+    }
+
+    #[test]
+    fn shell_token_adapter_accepts_legacy_equals_spelling() {
+        let expression = parse_where_clause_tokens(&[
+            "where".into(), "name".into(), "equals".into(), "main.rs".into(),
+        ]).unwrap();
+        assert!(matches!(expression, WhereExpression::Predicate(WherePredicate {
+            operator, ..
+        }) if operator == "="));
+    }
+
+    #[test]
+    fn shell_token_adapter_returns_semantic_diagnostics_not_just_parse_errors() {
+        let diagnostics = parse_where_clause_tokens(&[
+            "where".into(), "unknown_field".into(), "=".into(), "value".into(),
+        ]).unwrap_err();
+        assert_eq!(diagnostics[0].code, "SEM_UNKNOWN_WHERE_FIELD");
+    }
+
+    #[test]
+    fn shell_token_adapter_rejects_malformed_predicates() {
+        let diagnostics = parse_where_clause_tokens(&[
+            "where".into(), "size".into(), ">".into(), "not-a-size".into(),
+        ]).unwrap_err();
+        assert_eq!(diagnostics[0].code, "SEM_INVALID_SIZE_VALUE");
+    }
+}
