@@ -24,6 +24,12 @@ pub const XIRON_EXECUTOR_PROTOCOL_VERSION: &str = "xiron/executor-v1";
 pub const XIRON_FEATURE_CANCELLATION: &str = "cancellation";
 pub const XIRON_FEATURE_SUSPEND: &str = "suspend";
 
+/// Version of the local Go/Rust host IPC envelope.
+pub const XIRON_IPC_PROTOCOL_VERSION: u32 = 1;
+
+#[cfg(unix)]
+pub mod ipc;
+
 /// Features a transport host has actually implemented and can safely advertise.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct XironHostCapabilities {
@@ -84,7 +90,7 @@ pub struct XironResumeContext {
 
 /// Transport-neutral projection of Xiron Executor's native ExecuteRequest.
 /// The host maps generated protobuf fields into this type at the integration edge.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XironExecutorRequestContext {
     pub execution_id: String,
     pub correlation_id: String,
@@ -95,7 +101,7 @@ pub struct XironExecutorRequestContext {
     pub resume: Option<XironResumeRequest>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XironResumeRequest {
     pub cause: String,
     pub signal_name: String,
@@ -264,6 +270,17 @@ impl XironExecutorAdapter {
     /// Convert a native Xiron request context and execute it in one
     /// validated boundary operation. Transport hosts should prefer this over
     /// manually constructing XironExecutionContext.
+    /// Whether cancellation was negotiated with the embedding host.
+    pub fn supports_cancellation(&self) -> bool {
+        let state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.initialize_response.as_ref().is_some_and(|r| r.features.iter().any(|f| f == XIRON_FEATURE_CANCELLATION))
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        let state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.initialize_response.is_some()
+    }
+
     pub fn execute_request(
         &self,
         request: XironExecutorRequestContext,
