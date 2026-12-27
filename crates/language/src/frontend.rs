@@ -6,7 +6,7 @@
 
 use crate::{
     AstDocument, CompletionContext, CompletionItem, Document, HoverInfo, LanguageService,
-    LexResult, CommandCatalog, CommandSchema,
+    LexResult, CommandCatalog,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -430,10 +430,12 @@ mod tests {
     #[derive(Clone)]
     struct TestFrontend {
         descriptor: LanguageDescriptor,
+        commands: CommandCatalog,
     }
 
     impl LanguageFrontend for TestFrontend {
         fn descriptor(&self) -> &LanguageDescriptor { &self.descriptor }
+        fn command_catalog(&self) -> CommandCatalog { self.commands.clone() }
         fn lex(&self, source: &str) -> LexResult { crate::lex(source) }
         fn parse(&self, source: &str) -> Document { crate::parse(source) }
         fn ast(&self, source: &str) -> AstDocument { crate::parse_ast(source) }
@@ -447,7 +449,14 @@ mod tests {
     }
 
     fn frontend(descriptor: LanguageDescriptor) -> Arc<dyn LanguageFrontend> {
-        Arc::new(TestFrontend { descriptor })
+        Arc::new(TestFrontend { descriptor, commands: CommandCatalog::default() })
+    }
+
+    fn frontend_with_commands(
+        descriptor: LanguageDescriptor,
+        commands: CommandCatalog,
+    ) -> Arc<dyn LanguageFrontend> {
+        Arc::new(TestFrontend { descriptor, commands })
     }
 
     #[test]
@@ -525,6 +534,43 @@ mod tests {
         registry.register(frontend(a)).unwrap();
         registry.register(frontend(b)).unwrap();
         assert_eq!(registry.resolve(["a.lang"]).unwrap_err().code, "LANG_DEPENDENCY_CYCLE");
+    }
+
+    #[test]
+    fn language_profiles_compose_command_catalogs_and_reject_collisions() {
+        let mut registry = LanguageRegistry::new();
+        let mut first_commands = CommandCatalog::default();
+        first_commands.register(crate::CommandSchema::new("inspect").alias("show")).unwrap();
+        registry.register(frontend_with_commands(descriptor("tools.inspect"), first_commands)).unwrap();
+
+        let mut second_commands = CommandCatalog::default();
+        second_commands.register(crate::CommandSchema::new("publish")).unwrap();
+        registry.register(frontend_with_commands(descriptor("tools.publish"), second_commands)).unwrap();
+
+        let profile = registry.resolve(["tools.inspect", "tools.publish"]).unwrap();
+        let composed = profile.command_catalog().unwrap();
+        assert_eq!(composed.get("show").unwrap().name, "inspect");
+        assert_eq!(composed.get("publish").unwrap().name, "publish");
+
+        let mut overrides = CommandCatalog::default();
+        overrides.register(crate::CommandSchema::new("inspect").alias("view")).unwrap();
+        let replaced = profile.command_catalog_with_overrides(&overrides).unwrap();
+        assert!(replaced.get("show").is_none());
+        assert_eq!(replaced.get("view").unwrap().name, "inspect");
+    }
+
+    #[test]
+    fn language_profile_command_conflicts_are_independent_of_registration_order() {
+        let mut registry = LanguageRegistry::new();
+        for id in ["tools.alpha", "tools.beta"] {
+            let mut commands = CommandCatalog::default();
+            commands.register(crate::CommandSchema::new("inspect")).unwrap();
+            registry.register(frontend_with_commands(descriptor(id), commands)).unwrap();
+        }
+        let error = registry.resolve(["tools.alpha", "tools.beta"]).unwrap()
+            .command_catalog().unwrap_err();
+        assert_eq!(error.code, "LANG_COMMAND_CONFLICT");
+        assert!(error.message.contains("inspect"));
     }
 
     #[test]
