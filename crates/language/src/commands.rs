@@ -782,11 +782,13 @@ pub fn builtin_command_catalog() -> CommandCatalog {
     let schemas = [
         CommandSchema::new("create")
             .positional("path", true, NonEmpty).variadic()
-            .option(OptionSchema::new("kind").takes_value(ResourceKind)),
+            .option(OptionSchema::new("kind").takes_value(ResourceKind))
+            .resource_kind_prefix(),
         CommandSchema::new("copy")
             .positional("source", true, NonEmpty).variadic()
             .option(OptionSchema::new("to").short('t').takes_value(NonEmpty))
             .option(OptionSchema::new("kind").takes_value(ResourceKind))
+            .resource_kind_prefix()
             .positional_variant("to", false, vec![
                 PositionalSchema { name: "source".into(), required: true, constraint: NonEmpty },
                 PositionalSchema { name: "destination".into(), required: true, constraint: NonEmpty },
@@ -795,6 +797,7 @@ pub fn builtin_command_catalog() -> CommandCatalog {
             .positional("source", true, NonEmpty).variadic()
             .option(OptionSchema::new("to").short('t').takes_value(NonEmpty))
             .option(OptionSchema::new("kind").takes_value(ResourceKind))
+            .resource_kind_prefix()
             .positional_variant("to", false, vec![
                 PositionalSchema { name: "source".into(), required: true, constraint: NonEmpty },
                 PositionalSchema { name: "destination".into(), required: true, constraint: NonEmpty },
@@ -802,17 +805,18 @@ pub fn builtin_command_catalog() -> CommandCatalog {
         CommandSchema::new("delete")
             .positional("path", true, NonEmpty).variadic()
             .option(OptionSchema::new("permanent"))
-            .option(OptionSchema::new("kind").takes_value(ResourceKind)),
+            .option(OptionSchema::new("kind").takes_value(ResourceKind))
+            .resource_kind_prefix(),
         CommandSchema::new("find")
-            .positional("kind", false, Any)
             .positional("query", false, Any)
             .positional("search-from", false, Any)
             .option(OptionSchema::new("auto"))
-            .option(OptionSchema::new("kind").takes_value(ResourceKind)),
+            .option(OptionSchema::new("kind").takes_value(ResourceKind))
+            .resource_kind_prefix(),
         CommandSchema::new("list")
-            .positional("kind", false, Any)
             .positional("path", false, Any)
-            .option(OptionSchema::new("kind").takes_value(ResourceKind)),
+            .option(OptionSchema::new("kind").takes_value(ResourceKind))
+            .resource_kind_prefix(),
         CommandSchema::new("write")
             .positional("path", true, NonEmpty).variadic()
             .option(OptionSchema::new("content").short('c').takes_value(Any).required()),
