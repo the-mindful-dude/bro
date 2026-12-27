@@ -79,3 +79,6 @@ The native gRPC host must call the adapter's initialize method during Xiron's In
 The response advertises cancellation and suspend. Cancellation is exposed through execute_with_cancellation; the host must bridge its request-scoped transport cancellation context into a Bro CancellationToken. The adapter does not create a polling thread or own transport cancellation. Suspend is a validated response projection only: Xiron Engine remains responsible for wait registration, delivery, and resumption. The handshake preserves host metadata and adds the adapter schema version, selected engine ID, and identity-strategy ID.
 
 Resume validation also enforces Xiron protocol constraints: delivery identity must match the preserved resume record, and timer/deadline resumes must not carry signal payloads. These checks occur before an engine call.
+
+
+Prefer execute_request at the transport edge. It converts XironExecutorRequestContext through the validated native mapping and dispatches with an optional cancellation token in one call. Invalid native context is returned as a controlled Xiron error response and never reaches the engine.

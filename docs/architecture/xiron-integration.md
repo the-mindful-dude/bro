@@ -116,3 +116,6 @@ The adapter also exposes a validated `XironSuspendOutcome` representation and `X
 The adapter exposes transport-neutral Initialize request/response DTOs and an initialize handshake. It accepts only Xiron's native xiron/executor-v1 protocol and rejects xiron/executor-v1-json for resource mutations because that transport omits the logical-operation and resume-delivery identity fields Bro needs for deterministic idempotency. The handshake advertises the adapter's cancellation and suspend features and returns the selected engine and identity-strategy IDs in metadata. Hosts still own transport-specific cancellation bridging and must not advertise suspend unless their Xiron runtime negotiated it.
 
 Resume validation checks that the top-level delivery identity matches the preserved resume metadata. It also rejects signal payloads on timer and deadline deliveries, matching the Xiron protocol contract. These validations remain inside the optional integration boundary; no Xiron protocol dependency is introduced into Bro core.
+
+
+The adapter's execute_request entry point combines native request-context conversion, validation, optional cancellation forwarding, and execution dispatch. This prevents host adapters from duplicating context mapping rules or accidentally dispatching malformed resume metadata.
