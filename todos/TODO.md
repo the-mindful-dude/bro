@@ -46,7 +46,7 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Migrate restore execution to consume the validated `recovery-path` and optional `destination` invocation roles instead of reinterpreting the Clap command struct.
 - [x] Migrate recover/config/env action execution to validated invocation adapters; recover consumes action/path/options and config/env consume action/key-or-name/value roles. Add persistence and recovery integration tests. Completion remains CLI-owned; remove the remaining Clap-typed execution fallback only after all command families have explicit adapters.
 - [x] Add a host-extensible command adapter registry keyed by canonical command identity; host handlers consume validated invocations and can replace built-in command behavior without changing language syntax or provider execution.
-- [ ] Replace the remaining CLI-only resource-kind interpretation with explicit language-owned syntax variants while preserving provider-defined resource kinds. The new `--kind KIND` contract is in place; legacy `file`/`dir` prefixes still need to become normalized language roles. Nested action layouts are now language-owned.
+- [x] Replace CLI-only resource-kind prefix interpretation with language-owned normalization: leading `file` and `dir`/`directory` selectors become the canonical `kind` option, preserve provider-defined `--kind KIND`, reject ambiguous combined syntax, and leave command adapters with only semantic positional roles.
 - [ ] Prove CLI and editor analysis agree for the same source programs; nested action schemas now have source-analysis/token-parser parity coverage.
 - [ ] Keep parsing and analysis side-effect-free.
 
