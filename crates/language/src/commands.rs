@@ -269,6 +269,46 @@ fn validate_identifier(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+
+/// Validate a shell-tokenized command invocation using the same schema model
+/// used by source AST semantic analysis. Token strings are supplied without
+/// shell expansion; hosts remain responsible for their own quoting rules.
+pub fn parse_command_tokens(
+    tokens: &[String],
+    catalog: &CommandCatalog,
+) -> Result<CommandInvocation, Vec<Diagnostic>> {
+    let Some(command) = tokens.first() else {
+        return Err(vec![Diagnostic::error(
+            "PARSE_EMPTY_COMMAND",
+            "command invocation is empty",
+            TextRange::default(),
+            Some("Provide a command name."),
+        )]);
+    };
+    let mut offset = 0usize;
+    let mut arguments = Vec::with_capacity(tokens.len().saturating_sub(1));
+    for value in tokens.iter().skip(1) {
+        let start = offset;
+        offset += value.len();
+        arguments.push(crate::AstArgument::Positional {
+            value: crate::AstValue {
+                value: value.clone(),
+                token_kind: crate::TokenKind::Word,
+                range: TextRange::new(start, offset),
+            },
+        });
+        offset += 1;
+    }
+    let stage = AstStage {
+        command: command.clone(),
+        command_range: TextRange::new(0, command.len()),
+        arguments,
+        expression: None,
+        range: TextRange::new(0, offset.saturating_sub(1)),
+    };
+    validate_command_stage(&stage, catalog)
+}
+
 /// Built-in syntax contracts for Bro's composable pipeline stages.
 pub fn builtin_pipeline_catalog() -> CommandCatalog {
     use ValueConstraint::*;
