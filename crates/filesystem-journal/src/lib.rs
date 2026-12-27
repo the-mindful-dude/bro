@@ -76,6 +76,15 @@ impl FilesystemMoveJournalStore {
     fn release(lock: File) -> anyhow::Result<()> {
         FileExt::unlock(&lock).context("unlock move journal store")
     }
+
+    fn finish<T>(result: anyhow::Result<T>, lock: File) -> anyhow::Result<T> {
+        let unlock = Self::release(lock);
+        match (result, unlock) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
+    }
 }
 
 impl MoveJournalStore for FilesystemMoveJournalStore {
@@ -126,8 +135,7 @@ impl MoveJournalStore for FilesystemMoveJournalStore {
         } else {
             Ok(None)
         };
-        let unlock = Self::release(lock);
-        result.and(unlock.map(|_| ())).map(|value| value)
+        Self::finish(result, lock)
     }
 
     fn list_pending(&self) -> anyhow::Result<Vec<ResourceMoveJournal>> {
