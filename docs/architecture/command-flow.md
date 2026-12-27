@@ -52,7 +52,7 @@ The examples below show the primary terminal forms. Global options can be suppli
 - `bro env set NAME VALUE`, `get NAME`, `list`, and `unset NAME` manage environment configuration exposed by the CLI.
 - `bro completions SHELL` generates shell completion scripts.
 
-The primary `create`, `copy`, `move`, `delete`, `find`, `list`, and `write` operations already execute from validated invocations. Restore, recover, config, env, and completion handling are still on the legacy nested-command adapter path. That migration is intentionally visible rather than pretending all command families are already unified.
+The primary `create`, `copy`, `move`, `delete`, `find`, `list`, `write`, and `restore` operations execute from validated invocations. Recover, config, env, and completion handling are still on the legacy nested-command adapter path. That migration is intentionally visible rather than pretending all command families are already unified.
 
 ## Pipelines
 
