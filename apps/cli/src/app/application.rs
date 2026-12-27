@@ -82,6 +82,7 @@ impl Application {
     /// Replace the CLI's default filesystem locator policy with a host-owned
     /// resource binding. The binding selects the provider and resolves opaque
     /// command locators; the execution engine remains independently replaceable.
+    #[allow(dead_code)] // Public host extension seam; the CLI binary does not register external hosts.
     pub fn with_resource_binding(mut self, binding: Arc<dyn ResourceBinding>) -> Self {
         self.resource_binding = binding;
         self
