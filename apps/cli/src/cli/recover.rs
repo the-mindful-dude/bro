@@ -46,6 +46,29 @@ impl RecoverManager {
             RecoverAction::Purge { path, older_than, all, retention } => purge(context, path, older_than, all, retention),
         }
     }
+
+    /// Execute a recover command from language-validated semantic roles.
+    /// The CLI's Clap enum is deliberately not involved in this path.
+    pub(crate) fn execute_invocation(
+        &self,
+        context: &AppContext,
+        action: &str,
+        path: Option<&str>,
+        options: &[(String, Option<String>)],
+    ) -> anyhow::Result<CommandReport> {
+        let path = PathBuf::from(path.unwrap_or("."));
+        let option = |name: &str| options.iter().find(|(candidate, _)| candidate == name);
+        match action {
+            "list" => list(context, path),
+            "purge" => {
+                let older_than = option("older-than").and_then(|(_, value)| value.clone());
+                let all = option("all").is_some();
+                let retention = option("retention").is_some();
+                purge(context, path, older_than, all, retention)
+            }
+            other => bail!("unsupported recover action '{other}'"),
+        }
+    }
 }
 
 fn walk_recovery(root: &Path, output: &mut Vec<PathBuf>) -> anyhow::Result<()> {
