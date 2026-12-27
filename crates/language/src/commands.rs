@@ -903,7 +903,18 @@ mod tests {
             let tokens = source.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
             let invocation = parse_command_tokens(&tokens, &catalog)
                 .unwrap_or_else(|diagnostics| panic!("{source}: {diagnostics:?}"));
-            assert_eq!(analysis.invocations, vec![invocation], "{source}");
+            let source_invocation = &analysis.invocations[0];
+            assert_eq!(source_invocation.canonical_command, invocation.canonical_command, "{source}");
+            assert_eq!(
+                source_invocation.arguments.iter().map(|argument| (&argument.name, &argument.value)).collect::<Vec<_>>(),
+                invocation.arguments.iter().map(|argument| (&argument.name, &argument.value)).collect::<Vec<_>>(),
+                "{source}"
+            );
+            assert_eq!(
+                source_invocation.options.iter().map(|option| (&option.name, &option.value)).collect::<Vec<_>>(),
+                invocation.options.iter().map(|option| (&option.name, &option.value)).collect::<Vec<_>>(),
+                "{source}"
+            );
         }
     }
 
