@@ -234,7 +234,7 @@ impl XironExecutorResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use provider::{ExecutionPlanStepPreview, OperationRequest};
+    use provider::{ExecutionPlanPreview, ExecutionPlanStepPreview, OperationRequest};
     use resource::ResourceDescriptor;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
