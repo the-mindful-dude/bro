@@ -1,4 +1,4 @@
-use super::{Cli, Commands};
+use super::Cli;
 use super::super::completion;
 use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
 use platform::language::{BuiltinLanguageFrontend, CommandInvocation, LanguageRegistry, parse_command_tokens};
