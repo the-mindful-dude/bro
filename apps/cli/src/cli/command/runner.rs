@@ -2,7 +2,7 @@ use super::{Cli, Commands};
 use super::super::completion;
 use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
 use platform::language::{BuiltinLanguageFrontend, CommandInvocation, LanguageRegistry, parse_command_tokens};
-use crate::cli::execution::{execute_config_command, execute_env_command};
+use crate::cli::execution::{execute_config_invocation, execute_env_invocation};
 use clap::Parser;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -68,8 +68,20 @@ pub(crate) fn run_cli() -> ExitCode {
         Ok(_) => match ConfigFile::load(&config_path) {
             Err(error) => CommandReport::failure(format_error(&error)),
             Ok(mut configuration) => match cli.command {
-                Commands::Config(action) => execute_config_command(action, &mut configuration, &config_path),
-                Commands::Env(action) => execute_env_command(action, &mut configuration, &config_path),
+                Commands::Config(_) => {
+                    let invocation = primary_invocation.as_ref().expect("config command must pass language validation");
+                    let action = invocation.arguments.iter().find(|argument| argument.name == "action").map(|argument| argument.value.as_str()).unwrap_or_default();
+                    let key = invocation.arguments.iter().find(|argument| argument.name == "key").map(|argument| argument.value.as_str());
+                    let value = invocation.arguments.iter().find(|argument| argument.name == "value").map(|argument| argument.value.as_str());
+                    execute_config_invocation(action, key, value, &mut configuration, &config_path)
+                }
+                Commands::Env(_) => {
+                    let invocation = primary_invocation.as_ref().expect("env command must pass language validation");
+                    let action = invocation.arguments.iter().find(|argument| argument.name == "action").map(|argument| argument.value.as_str()).unwrap_or_default();
+                    let name = invocation.arguments.iter().find(|argument| argument.name == "name").map(|argument| argument.value.as_str());
+                    let value = invocation.arguments.iter().find(|argument| argument.name == "value").map(|argument| argument.value.as_str());
+                    execute_env_invocation(action, name, value, &mut configuration, &config_path)
+                },
                 command => {
                     let verbose = cli.verbose || (!cli.quiet && configuration.bool_setting("verbose") && !configuration.bool_setting("quiet"));
                     let quiet = cli.quiet || (!cli.verbose && configuration.bool_setting("quiet"));
