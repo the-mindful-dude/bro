@@ -58,7 +58,7 @@ impl ListArgs {
                 Some(ListCommands::File { path: rest.first().map(PathBuf::from) }),
                 None,
             ),
-            ["dir" | "directory", rest @ ..] => (
+            ["dir", rest @ ..] | ["directory", rest @ ..] => (
                 Some(ListCommands::Dir { path: rest.first().map(PathBuf::from) }),
                 None,
             ),
