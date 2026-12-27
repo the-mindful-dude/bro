@@ -22,3 +22,8 @@ Idempotency keys are only safe across restart boundaries when the selected provi
 
 
 The optional `filesystem-journal` integration crate implements `MoveJournalStore` using versioned JSON records, atomic publication, synchronization, and cross-process locking. It is not a dependency of this crate; hosts select it explicitly when local filesystem persistence is appropriate.
+
+
+## Per-attempt execution control
+
+`ExecutionControl` supplies a cloneable cooperative `CancellationToken`, an optional monotonic deadline, and an optional `ExecutionEventSink`. Hosts can share the token with UI, shutdown, or orchestration code and observe typed plan/step lifecycle events with elapsed durations and provider identity. The built-in provider engine performs complete-plan preflight before side effects, then checks cancellation/deadlines between provider steps and emits start/completion/failure/stop events. A provider call already in progress cannot be forcibly interrupted: providers must implement their own cooperative cancellation or bounded I/O to stop internally. Existing custom engines remain source-compatible through the trait's default controlled-execution method, which checks before and after the engine call; engines needing between-step control should override it. These controls are per-attempt host state and are not serialized into the durable plan.
