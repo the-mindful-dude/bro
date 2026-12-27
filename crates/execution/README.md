@@ -35,3 +35,8 @@ The execution engine passes its per-attempt controls into each provider operatio
 ## Typed failures and retry guidance
 
 The built-in provider execution engine wraps failures in the public, serializable ExecutionFailure type while preserving anyhow compatibility for existing callers. Failure categories distinguish cancellation, deadline expiration, plan preflight rejection, provider execution failure, and reserved output/engine failure categories. Each failure carries the failed step and provider when known, the number of completed steps, the original cause, and a RetryDisposition. Provider execution failures default to ReconcileBeforeRetry because a remote mutation may have committed even when its response was lost. Cancellation, deadline, and preflight rejection are marked Never; hosts should start a new attempt or correct the plan rather than blindly replaying the same attempt. Callers can downcast anyhow errors to ExecutionFailure or serialize the value for workflow recovery.
+
+
+## Operation reconciliation
+
+ExecutionEngine::operation_status exposes provider-owned operation status lookup to hosts without replaying the operation. ProviderExecutionEngine delegates to ProviderRegistry, which requires an idempotency key, verifies provider registration and advertised idempotency, and calls the provider's read-only status method. Unsupported means the selected engine/provider cannot reconcile; Unknown means it can query but has no record. Neither result authorizes a blind retry. A Committed result includes the provider's original output so hosts can finish local orchestration from the actual committed result.
