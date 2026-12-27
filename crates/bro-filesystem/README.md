@@ -1,5 +1,7 @@
 # bro-filesystem
 
+<p align="center"><img src="../../docs/architecture/assets/filesystem-adapter.svg" alt="filesystem adapter architecture" width="100%"></p>
+
 Owns: low-level filesystem copy/create/delete primitives, path safety, staging, rollback, and reusable filesystem helpers independent of CLI state.
 
 Does not own: generic resource identity or output contracts, language syntax, IR, provider registration, engine policy, global configuration, CLI flags, progress presentation, or terminal rendering.

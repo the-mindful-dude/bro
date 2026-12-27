@@ -1,5 +1,7 @@
 # bro-resource
 
+<p align="center"><img src="../../docs/architecture/assets/resource-contract.svg" alt="resource contract architecture" width="100%"></p>
+
 Owns: provider-neutral resource identity, extensible kinds, opaque provider-owned locations, attributes, and the versioned output contract.
 
 Does not own: path/URI interpretation, provider capabilities or operations, language grammar, IR, compiler backends, execution engines, CLI presentation, or filesystem safety policy.

@@ -1,5 +1,7 @@
 # bro-execution
 
+<p align="center"><img src="../../docs/architecture/assets/execution-engine.svg" alt="execution engine architecture" width="100%"></p>
+
 Owns: host-replaceable ExecutionEngine contract for serializable resource-operation plans and its optional provider-registry-backed implementation.
 
 Does not own: language semantics, parsing, common IR, compiler backends, compilation artifacts, general program interpretation, artifact execution, scheduling, retries, durability, deployment, process supervision, or worker lifecycle.

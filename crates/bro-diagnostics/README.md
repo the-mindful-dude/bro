@@ -1,5 +1,7 @@
 # bro-diagnostics
 
+<p align="center"><img src="../../docs/architecture/assets/diagnostics.svg" alt="diagnostics architecture" width="100%"></p>
+
 Owns: reusable actionable formatting for errors and command messages.
 
 Does not own: lexical/syntax/semantic diagnostic production, terminal rendering, exit codes, logging policy, execution, filesystem operations, or provider-specific translation outside its formatting rules.

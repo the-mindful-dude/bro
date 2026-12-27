@@ -1,6 +1,6 @@
 # bro-provider
 
-<p align="center"><img src="../../docs/architecture/assets/boundaries.svg" alt="Provider and execution engine boundaries" width="100%"></p>
+<p align="center"><img src="../../docs/architecture/assets/provider-operations.svg" alt="Provider operation preflight and execution lifecycle" width="100%"></p>
 
 Owns: operation kinds/requests, provider capabilities, validation contracts, serializable operation plans/previews, typed results, opaque payloads, provider registry/preflight, and the reference in-memory provider.
 

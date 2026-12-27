@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 360" role="img" aria-labelledby="t d">
+<title id="t">Provider operation lifecycle</title><desc id="d">The host builds an ordered plan, a registry resolves and validates every provider capability before any side effects, providers execute steps and return typed resources and payloads.</desc>
+<defs><style>text{font-family:Inter,system-ui,sans-serif;fill:#eff6ff}.sub{font-size:13px;fill:#a9bfd3}.box{fill:#142a40;stroke:#5485a8;stroke-width:1.5}.guard{fill:#3a301f;stroke:#d3a65f;stroke-width:1.5}.provider{fill:#163b39;stroke:#4bb39a;stroke-width:1.8}.edge{fill:none;stroke:#93b2ca;stroke-width:2;stroke-dasharray:7 8;animation:move 3s linear infinite}@keyframes move{to{stroke-dashoffset:-30}}</style></defs>
+<rect width="1040" height="360" rx="20" fill="#0b1726"/><text x="36" y="42" font-size="23" font-weight="800">Preflight before the first provider side effect</text>
+<rect class="box" x="36" y="112" width="180" height="96" rx="12"/><text x="62" y="150" font-size="18" font-weight="800">Operation plan</text><text class="sub" x="62" y="176">ordered typed steps</text>
+<path class="edge" d="M216 160H278"/>
+<rect class="guard" x="278" y="92" width="226" height="136" rx="12"/><text x="306" y="132" font-size="18" font-weight="800">Registry preflight</text><text class="sub" x="306" y="160">provider exists</text><text class="sub" x="306" y="182">operation supported</text><text class="sub" x="306" y="204">request validated</text>
+<path class="edge" d="M504 160H572"/>
+<rect class="provider" x="572" y="112" width="188" height="96" rx="12"/><text x="599" y="150" font-size="18" font-weight="800">Provider</text><text class="sub" x="599" y="176">owns operation semantics</text>
+<path class="edge" d="M760 160H820"/>
+<rect class="provider" x="820" y="112" width="184" height="96" rx="12"/><text x="844" y="150" font-size="18" font-weight="800">Typed result</text><text class="sub" x="844" y="176">resources · payloads</text>
+<path class="edge" d="M390 228V272H670"/>
+<text x="36" y="290" font-size="15" font-weight="700">Failure during preflight</text><text class="sub" x="36" y="315">No provider has been invoked. Execution policy remains with the host-selected engine.</text>
+<text class="sub" x="572" y="250">Providers do not own scheduling, CLI presentation, or compiler semantics.</text></svg>

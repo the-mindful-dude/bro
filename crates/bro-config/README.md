@@ -1,5 +1,7 @@
 # bro-config
 
+<p align="center"><img src="../../docs/architecture/assets/configuration.svg" alt="configuration architecture" width="100%"></p>
+
 Owns: global Bro configuration representation and JSON persistence, platform path resolution, typed setting/environment values, and validation.
 
 Does not own: CLI command parsing/policy, language/resource/provider/filesystem/engine semantics, terminal UI, or secret-management services.
