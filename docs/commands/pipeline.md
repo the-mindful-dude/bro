@@ -1,6 +1,6 @@
 # Pipeline stages
 
-Pipelines pass typed filesystem resources from one command or stage to the next. Stages execute left to right.
+Pipelines pass typed, provider-owned resources from one command or stage to the next. Stages execute left to right; provider-backed stages are routed to the owner declared by their input resources.
 
 ## Syntax and examples
 ```bash
@@ -21,7 +21,9 @@ bro list . -r where type = file and extension = rs and sort name asc and take 10
 - [sort](sort.md): sort by name or path.
 
 ## Where it applies
-- The first command must publish the typed filesystem output contract.
+- The first command must publish the typed resource output contract, including an explicit provider owner for every resource.
+- Provider-backed stages are preflighted against the owner of the first command's output and execute against that same provider.
+- A mutation stage rejects a selection containing resources from multiple providers; cross-provider transfer requires an explicit operation and is not inferred from a pipeline.
 - Stage syntax is checked before execution.
 - Known resource-type incompatibilities are rejected before mutations.
 - Dry-run planned outputs can flow through subsequent stages.
