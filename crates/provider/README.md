@@ -14,3 +14,8 @@ Verify with `cargo test -p provider`.
 ## Provider conformance testing
 
 Provider implementations can use `provider::testing::run_provider_conformance` from unit or integration tests. A suite supplies an isolated provider instance and ordered operation cases, declares the expected resource identities and kinds, and must cover every operation advertised by that provider. The harness executes each case through the same plan preflight and result validation path used by the provider registry. This catches missing capability implementations, invalid ownership, duplicate output identities, and incorrect output contracts without prescribing provider-specific storage or locator semantics.
+
+
+## Cross-provider content transfer
+
+The execution crate exposes `transfer_resource_content` for copying opaque bytes between existing resources owned by different providers. It preflights source Read and destination payload-Write capabilities before reading, preserves media type and raw bytes, and never deletes the source. A provider advertises payload writes with `ProviderCapabilities::with_payload_write()`; payloads are passed on `OperationRequest` separately from JSON parameters. Bro does not claim cross-provider atomicity: the destination provider owns the transaction guarantee for its individual write, while the source remains intact if the destination write fails.

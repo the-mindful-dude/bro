@@ -49,6 +49,8 @@ impl OperationKind {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderCapabilities {
     operations: BTreeSet<OperationKind>,
+    #[serde(default)]
+    payload_write: bool,
 }
 
 impl ProviderCapabilities {
@@ -58,6 +60,16 @@ impl ProviderCapabilities {
 
     pub fn supports(&self, operation: OperationKind) -> bool {
         self.operations.contains(&operation)
+    }
+
+    /// Mark this provider as accepting opaque content payloads on Write requests.
+    pub fn with_payload_write(mut self) -> Self {
+        self.payload_write = true;
+        self
+    }
+
+    pub fn supports_payload_write(&self) -> bool {
+        self.payload_write
     }
 
     pub fn operations(&self) -> impl Iterator<Item = OperationKind> + '_ {
@@ -74,11 +86,14 @@ pub struct OperationRequest {
     pub inputs: Vec<ResourceDescriptor>,
     #[serde(default)]
     pub parameters: Map<String, Value>,
+    /// Opaque content supplied to a provider operation, distinct from JSON metadata.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payloads: Vec<ResourcePayload>,
 }
 
 impl OperationRequest {
     pub fn new(kind: OperationKind) -> Self {
-        Self { kind, inputs: Vec::new(), parameters: Map::new() }
+        Self { kind, inputs: Vec::new(), parameters: Map::new(), payloads: Vec::new() }
     }
 
     pub fn with_inputs(mut self, inputs: impl IntoIterator<Item = ResourceDescriptor>) -> Self {
@@ -88,6 +103,11 @@ impl OperationRequest {
 
     pub fn with_parameter(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
         self.parameters.insert(key.into(), value.into());
+        self
+    }
+
+    pub fn with_payloads(mut self, payloads: impl IntoIterator<Item = ResourcePayload>) -> Self {
+        self.payloads = payloads.into_iter().collect();
         self
     }
 }
@@ -131,6 +151,7 @@ impl ExecutionPlan {
                 "execution plan step {} has an empty provider identifier",
                 index + 1
             );
+            let mut input_ids = BTreeSet::new();
             for resource in &step.request.inputs {
                 anyhow::ensure!(
                     resource.provider.as_deref() == Some(step.provider.as_str()),
@@ -140,6 +161,19 @@ impl ExecutionPlan {
                     resource.id,
                     resource.provider
                 );
+                input_ids.insert(resource.id.as_str());
+            }
+            let mut payload_ids = BTreeSet::new();
+            for payload in &step.request.payloads {
+                payload.validate().with_context(|| format!(
+                    "execution plan step {} contains an invalid input payload", index + 1
+                ))?;
+                anyhow::ensure!(input_ids.contains(payload.resource_id.as_str()),
+                    "execution plan step {} supplies content for resource '{}' that is not an input",
+                    index + 1, payload.resource_id);
+                anyhow::ensure!(payload_ids.insert(payload.resource_id.as_str()),
+                    "execution plan step {} supplies duplicate content for resource '{}'",
+                    index + 1, payload.resource_id);
             }
         }
         Ok(())
@@ -281,6 +315,10 @@ pub fn plan_operation(
             provider_id
         );
     }
+    if !request.payloads.is_empty() {
+        anyhow::ensure!(provider.capabilities().supports_payload_write(),
+            "provider '{}' does not support opaque content writes", provider_id);
+    }
     let planned = PlannedOperation { provider: provider_id.to_owned(), request };
     provider.validate(&planned)?;
     Ok(planned)
@@ -356,13 +394,17 @@ fn preflight_plan(
             step.provider,
             provider.id()
         );
-        if !provider.capabilities().supports(step.request.kind) {
+        let capabilities = provider.capabilities();
+        if !capabilities.supports(step.request.kind) {
             bail!(
                 "provider '{}' does not support '{}' required by execution plan step {}",
                 step.provider,
                 step.request.kind.as_str(),
                 index + 1
             );
+        }
+        if !step.request.payloads.is_empty() && !capabilities.supports_payload_write() {
+            bail!("provider '{}' does not support opaque content writes required by execution plan step {}", step.provider, index + 1);
         }
         provider.validate(step).with_context(|| format!(
             "provider '{}' rejected execution plan step {} during preflight",
