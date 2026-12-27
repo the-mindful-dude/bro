@@ -54,7 +54,7 @@ impl Application {
 
         match invocation.canonical_command.as_str() {
             "create" => {
-                let (kind, paths) = split_kind(arguments);
+                let (kind, paths) = split_kind(&arguments);
                 anyhow::ensure!(!paths.is_empty(), "provide at least one path to create");
                 let targets = paths.iter().map(|path| self.context.resolve_path(path).to_string_lossy().into_owned())
                     .collect::<Vec<_>>();
@@ -64,7 +64,7 @@ impl Application {
                 self.execute_provider(request)
             }
             "copy" | "move" => {
-                let (kind, raw_sources) = split_kind(arguments);
+                let (kind, raw_sources) = split_kind(&arguments);
                 let destination = match option("to") {
                     Some(value) => value,
                     None if raw_sources.len() == 2 => raw_sources[1],
@@ -89,7 +89,7 @@ impl Application {
                 self.execute_provider(request)
             }
             "delete" => {
-                let (kind, paths) = split_kind(arguments);
+                let (kind, paths) = split_kind(&arguments);
                 anyhow::ensure!(!paths.is_empty(), "provide at least one path to delete");
                 let inputs = paths.iter().map(|input| {
                     let path = self.context.resolve_path(input);
@@ -121,7 +121,7 @@ impl Application {
                 self.execute_provider(request)
             }
             "find" => {
-                let (kind, values) = split_kind(arguments);
+                let (kind, values) = split_kind(&arguments);
                 let query = values.first().copied();
                 let search_from = values.get(1).copied().unwrap_or(".");
                 if query == Some("") { anyhow::bail!("search query cannot be empty"); }
@@ -133,7 +133,7 @@ impl Application {
                 self.execute_provider(request)
             }
             "list" => {
-                let (_, values) = split_kind(arguments);
+                let (_, values) = split_kind(&arguments);
                 let root = values.first().copied().unwrap_or(".");
                 let request = OperationRequest::new(OperationKind::Discover)
                     .with_parameter("root", self.context.resolve_path(root).to_string_lossy().into_owned())
