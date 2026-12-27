@@ -7,6 +7,8 @@
 extern crate provider as provider;
 extern crate resource as resource;
 mod execution;
+mod movement;
 mod transfer;
 pub use execution::*;
+pub use movement::*;
 pub use transfer::*;

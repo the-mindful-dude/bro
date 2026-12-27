@@ -1,0 +1,376 @@
+//! Recoverable cross-provider move composition.
+//!
+//! A move is a saga, not a distributed transaction: content is committed to
+//! the destination and verified before the source is deleted. A failed source
+//! deletion returns a journal that the host can persist and later resume.
+
+use crate::ExecutionEngine;
+use provider::{
+    ExecutionPlan, ExecutionPlanPreview, OperationKind, OperationRequest,
+    PlannedOperation, ResourcePayload,
+};
+use resource::ResourceDescriptor;
+use serde::{Deserialize, Serialize};
+use anyhow::Context;
+
+/// Durable host-owned recovery record for a move whose destination is committed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceMoveJournal {
+    /// Caller-generated stable identifier used to correlate retries and logs.
+    pub operation_id: String,
+    pub source: ResourceDescriptor,
+    pub destination: ResourceDescriptor,
+    pub source_provider: String,
+    pub destination_provider: String,
+    pub bytes: usize,
+    pub media_type: Option<String>,
+    /// Non-cryptographic content fingerprint used to detect accidental mismatch.
+    pub content_fingerprint: u64,
+    pub state: ResourceMoveState,
+}
+
+/// Saga state recorded after destination content has been written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceMoveState {
+    SourceDeletionPending,
+}
+
+/// Completed cross-provider move receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceMoveReceipt {
+    pub operation_id: String,
+    pub source: ResourceDescriptor,
+    pub destination: ResourceDescriptor,
+    pub bytes_moved: usize,
+    pub media_type: Option<String>,
+}
+
+/// The destination is committed, but source deletion still requires recovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceMovePending {
+    pub journal: ResourceMoveJournal,
+    pub reason: String,
+}
+
+/// Outcome deliberately distinguishes a completed move from a partial saga.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResourceMoveOutcome {
+    Completed(ResourceMoveReceipt),
+    SourceRetained(ResourceMovePending),
+}
+
+fn single_result(
+    engine: &dyn ExecutionEngine,
+    provider: &str,
+    request: OperationRequest,
+    context: &'static str,
+) -> anyhow::Result<provider::ExecutionStepResult> {
+    let mut plan = ExecutionPlan::new();
+    plan.push(PlannedOperation { provider: provider.to_owned(), request });
+    let mut results = engine.execute(&plan).with_context(|| context)?;
+    anyhow::ensure!(results.len() == 1, "{context}: provider returned an unexpected result count");
+    let result = results.pop().expect("result count was checked");
+    anyhow::ensure!(result.provider == provider, "{context}: provider identity mismatch");
+    Ok(result)
+}
+
+fn fingerprint(bytes: &[u8]) -> u64 {
+    // FNV-1a is an integrity check, not a security primitive.
+    bytes.iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
+fn validate_pair(source: &ResourceDescriptor, destination: &ResourceDescriptor) -> anyhow::Result<(String, String)> {
+    source.validate().context("invalid move source resource")?;
+    destination.validate().context("invalid move destination resource")?;
+    let source_provider = source.provider.as_deref().context("move source has no provider owner")?;
+    let destination_provider = destination.provider.as_deref().context("move destination has no provider owner")?;
+    anyhow::ensure!(!source_provider.trim().is_empty(), "move source provider cannot be empty");
+    anyhow::ensure!(!destination_provider.trim().is_empty(), "move destination provider cannot be empty");
+    anyhow::ensure!(source_provider != destination_provider,
+        "cross-provider move requires distinct source and destination providers");
+    Ok((source_provider.to_owned(), destination_provider.to_owned()))
+}
+
+fn verify_destination(engine: &dyn ExecutionEngine, journal: &ResourceMoveJournal) -> anyhow::Result<()> {
+    let mut plan = ExecutionPlan::new();
+    plan.push(PlannedOperation {
+        provider: journal.destination_provider.clone(),
+        request: OperationRequest::new(OperationKind::Read).with_inputs([journal.destination.clone()]),
+    });
+    let mut results = engine.execute(&plan).context("destination verification read failed")?;
+    anyhow::ensure!(results.len() == 1, "destination verification returned an unexpected result count");
+    let result = results.pop().unwrap();
+    anyhow::ensure!(result.provider == journal.destination_provider, "destination verification provider mismatch");
+    anyhow::ensure!(result.output.iter().any(|resource|
+        resource.id == journal.destination.id
+            && resource.provider.as_deref() == Some(journal.destination_provider.as_str())),
+        "destination provider did not confirm the moved resource");
+    let mut payloads = result.payloads.into_iter().filter(|payload| payload.resource_id == journal.destination.id);
+    let payload = payloads.next().context("destination verification returned no content payload")?;
+    anyhow::ensure!(payloads.next().is_none(), "destination verification returned duplicate content payloads");
+    anyhow::ensure!(payload.bytes.len() == journal.bytes, "destination content length does not match the move journal");
+    anyhow::ensure!(payload.media_type == journal.media_type, "destination media type does not match the move journal");
+    anyhow::ensure!(fingerprint(&payload.bytes) == journal.content_fingerprint,
+        "destination content fingerprint does not match the move journal");
+    Ok(())
+}
+
+/// Move opaque content between existing resources owned by different providers.
+///
+/// All three capabilities (source Read, destination payload Write, source
+/// Delete) are preflighted before the source is read. The destination is then
+/// written and read back for verification. Only after verification is source
+/// deletion attempted. If deletion fails, a serializable journal is returned.
+pub fn move_resource_content(
+    engine: &dyn ExecutionEngine,
+    operation_id: impl Into<String>,
+    source: ResourceDescriptor,
+    destination: ResourceDescriptor,
+) -> anyhow::Result<ResourceMoveOutcome> {
+    let operation_id = operation_id.into();
+    anyhow::ensure!(!operation_id.trim().is_empty(), "move operation id cannot be empty");
+    let (source_provider, destination_provider) = validate_pair(&source, &destination)?;
+    let source_read = OperationRequest::new(OperationKind::Read).with_inputs([source.clone()]);
+    let destination_probe = OperationRequest::new(OperationKind::Write)
+        .with_inputs([destination.clone()])
+        .with_payloads([ResourcePayload::new(&destination.id, Vec::new())?]);
+    let source_delete = OperationRequest::new(OperationKind::Delete).with_inputs([source.clone()]);
+    let mut preflight = ExecutionPlan::new();
+    preflight.push(PlannedOperation { provider: source_provider.clone(), request: source_read.clone() });
+    preflight.push(PlannedOperation { provider: destination_provider.clone(), request: destination_probe });
+    preflight.push(PlannedOperation { provider: source_provider.clone(), request: source_delete });
+    engine.preview(&preflight).context("cross-provider move preflight failed")?;
+
+    let read = single_result(engine, &source_provider, source_read, "move source read failed")?;
+    anyhow::ensure!(read.output.iter().any(|resource|
+        resource.id == source.id && resource.provider.as_deref() == Some(source_provider.as_str())),
+        "source provider did not return the requested move resource");
+    let mut payloads = read.payloads.into_iter().filter(|payload| payload.resource_id == source.id);
+    let payload = payloads.next().context("source provider returned no content for the move resource")?;
+    anyhow::ensure!(payloads.next().is_none(), "source provider returned duplicate content payloads");
+    let bytes = payload.bytes.len();
+    let media_type = payload.media_type.clone();
+    let content_fingerprint = fingerprint(&payload.bytes);
+    let destination_payload = ResourcePayload {
+        resource_id: destination.id.clone(),
+        media_type: payload.media_type,
+        bytes: payload.bytes,
+    };
+    single_result(
+        engine,
+        &destination_provider,
+        OperationRequest::new(OperationKind::Write)
+            .with_inputs([destination.clone()])
+            .with_payloads([destination_payload]),
+        "destination write failed; source resource was retained",
+    )?;
+
+    let journal = ResourceMoveJournal {
+        operation_id,
+        source,
+        destination,
+        source_provider,
+        destination_provider,
+        bytes,
+        media_type,
+        content_fingerprint,
+        state: ResourceMoveState::SourceDeletionPending,
+    };
+    Ok(resume_resource_move(engine, journal))
+}
+
+/// Resume source deletion from a persisted move journal.
+///
+/// The destination is re-read and verified on every attempt. This prevents
+/// deletion based solely on a stale journal or an unverified destination.
+pub fn resume_resource_move(
+    engine: &dyn ExecutionEngine,
+    journal: ResourceMoveJournal,
+) -> ResourceMoveOutcome {
+    let mut preflight = ExecutionPlan::new();
+    preflight.push(PlannedOperation {
+        provider: journal.destination_provider.clone(),
+        request: OperationRequest::new(OperationKind::Read).with_inputs([journal.destination.clone()]),
+    });
+    preflight.push(PlannedOperation {
+        provider: journal.source_provider.clone(),
+        request: OperationRequest::new(OperationKind::Delete).with_inputs([journal.source.clone()]),
+    });
+    if let Err(error) = engine.preview(&preflight).context("move recovery preflight failed") {
+        return ResourceMoveOutcome::SourceRetained(ResourceMovePending { journal, reason: format!("{error:#}") });
+    }
+    if let Err(error) = verify_destination(engine, &journal) {
+        return ResourceMoveOutcome::SourceRetained(ResourceMovePending {
+            journal,
+            reason: format!("destination is not verified; source was retained: {error:#}"),
+        });
+    }
+    match single_result(
+        engine,
+        &journal.source_provider,
+        OperationRequest::new(OperationKind::Delete).with_inputs([journal.source.clone()]),
+        "source deletion failed after destination commit",
+    ) {
+        Ok(result) if result.output.iter().any(|resource|
+            resource.id == journal.source.id
+                && resource.provider.as_deref() == Some(journal.source_provider.as_str())) => {
+            ResourceMoveOutcome::Completed(ResourceMoveReceipt {
+                operation_id: journal.operation_id,
+                source: journal.source,
+                destination: journal.destination,
+                bytes_moved: journal.bytes,
+                media_type: journal.media_type,
+            })
+        }
+        Ok(_) => ResourceMoveOutcome::SourceRetained(ResourceMovePending {
+            journal,
+            reason: "source provider did not confirm deletion of the requested resource".into(),
+        }),
+        Err(error) => ResourceMoveOutcome::SourceRetained(ResourceMovePending { journal, reason: format!("{error:#}") }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use provider::{ExecutionPlanStepPreview, ExecutionStepResult};
+    use serde_json::Map;
+    use std::{collections::BTreeMap, sync::{Mutex, atomic::{AtomicBool, Ordering}}};
+
+    #[derive(Default)]
+    struct Store {
+        resources: BTreeMap<String, ResourceDescriptor>,
+        payloads: BTreeMap<String, ResourcePayload>,
+    }
+
+    struct SagaEngine {
+        stores: Mutex<BTreeMap<String, Store>>,
+        fail_delete: AtomicBool,
+        fail_write: AtomicBool,
+    }
+
+    impl SagaEngine {
+        fn new(source: ResourceDescriptor, destination: ResourceDescriptor, bytes: Vec<u8>) -> Self {
+            let mut stores = BTreeMap::new();
+            let mut source_store = Store::default();
+            source_store.resources.insert(source.id.clone(), source.clone());
+            source_store.payloads.insert(source.id.clone(), ResourcePayload::new(&source.id, bytes)
+                .unwrap().with_media_type("application/octet-stream").unwrap());
+            let mut destination_store = Store::default();
+            destination_store.resources.insert(destination.id.clone(), destination.clone());
+            stores.insert(source.provider.clone().unwrap(), source_store);
+            stores.insert(destination.provider.clone().unwrap(), destination_store);
+            Self { stores: Mutex::new(stores), fail_delete: AtomicBool::new(false), fail_write: AtomicBool::new(false) }
+        }
+        fn has_resource(&self, provider: &str, id: &str) -> bool {
+            self.stores.lock().unwrap().get(provider).is_some_and(|store| store.resources.contains_key(id))
+        }
+        fn bytes(&self, provider: &str, id: &str) -> Option<Vec<u8>> {
+            self.stores.lock().unwrap().get(provider)?.payloads.get(id).map(|p| p.bytes.clone())
+        }
+    }
+
+    impl ExecutionEngine for SagaEngine {
+        fn id(&self) -> &str { "test.saga" }
+        fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+            plan.validate()?;
+            let stores = self.stores.lock().unwrap();
+            let mut steps = Vec::new();
+            for (index, step) in plan.steps.iter().enumerate() {
+                anyhow::ensure!(stores.contains_key(&step.provider), "unknown provider");
+                let supported = match step.request.kind {
+                    OperationKind::Read | OperationKind::Delete => true,
+                    OperationKind::Write => !step.request.payloads.is_empty(),
+                    _ => false,
+                };
+                anyhow::ensure!(supported, "unsupported operation");
+                steps.push(ExecutionPlanStepPreview {
+                    step_index: index, provider: step.provider.clone(), operation: step.request.kind,
+                    inputs: step.request.inputs.clone(), parameters: Map::new(),
+                });
+            }
+            Ok(ExecutionPlanPreview { version: plan.version, steps })
+        }
+        fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+            self.preview(plan)?;
+            let mut stores = self.stores.lock().unwrap();
+            let mut results = Vec::new();
+            for (index, step) in plan.steps.iter().enumerate() {
+                let store = stores.get_mut(&step.provider).unwrap();
+                let mut output = Vec::new();
+                let mut payloads = Vec::new();
+                match step.request.kind {
+                    OperationKind::Read => for input in &step.request.inputs {
+                        output.push(store.resources.get(&input.id).cloned().context("resource missing")?);
+                        if let Some(payload) = store.payloads.get(&input.id) { payloads.push(payload.clone()); }
+                    },
+                    OperationKind::Write => {
+                        anyhow::ensure!(!self.fail_write.load(Ordering::SeqCst), "injected write failure");
+                        for input in &step.request.inputs { output.push(store.resources.get(&input.id).cloned().context("resource missing")?); }
+                        for payload in &step.request.payloads { store.payloads.insert(payload.resource_id.clone(), payload.clone()); }
+                    },
+                    OperationKind::Delete => {
+                        anyhow::ensure!(!self.fail_delete.load(Ordering::SeqCst), "injected delete failure");
+                        for input in &step.request.inputs {
+                            output.push(store.resources.remove(&input.id).context("resource missing")?);
+                            store.payloads.remove(&input.id);
+                        }
+                    },
+                    _ => anyhow::bail!("unsupported operation"),
+                }
+                results.push(ExecutionStepResult {
+                    step_index: index, provider: step.provider.clone(), output, payloads, metadata: None,
+                });
+            }
+            Ok(results)
+        }
+    }
+
+    fn resources() -> (ResourceDescriptor, ResourceDescriptor) {
+        (
+            ResourceDescriptor::new("source", "file", Some("source://source")).unwrap().with_provider("source-store"),
+            ResourceDescriptor::new("destination", "file", Some("archive://destination")).unwrap().with_provider("archive-store"),
+        )
+    }
+
+    #[test]
+    fn move_verifies_destination_before_deleting_source() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![0, 255, 7, 0]);
+        let outcome = move_resource_content(&engine, "move-001", source.clone(), destination).unwrap();
+        let ResourceMoveOutcome::Completed(receipt) = outcome else { panic!("move should complete") };
+        assert_eq!(receipt.bytes_moved, 4);
+        assert!(!engine.has_resource("source-store", "source"));
+        assert_eq!(engine.bytes("archive-store", "destination"), Some(vec![0, 255, 7, 0]));
+    }
+
+    #[test]
+    fn failed_source_delete_returns_journal_and_resume_completes_move() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![1, 2, 3]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let outcome = move_resource_content(&engine, "move-002", source.clone(), destination).unwrap();
+        let ResourceMoveOutcome::SourceRetained(pending) = outcome else { panic!("expected recoverable partial move") };
+        assert!(engine.has_resource("source-store", "source"));
+        assert_eq!(engine.bytes("archive-store", "destination"), Some(vec![1, 2, 3]));
+        let persisted = serde_json::to_string(&pending.journal).unwrap();
+        let journal: ResourceMoveJournal = serde_json::from_str(&persisted).unwrap();
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let resumed = resume_resource_move(&engine, journal);
+        assert!(matches!(resumed, ResourceMoveOutcome::Completed(_)));
+        assert!(!engine.has_resource("source-store", "source"));
+    }
+
+    #[test]
+    fn destination_write_failure_never_deletes_source() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![8, 9]);
+        engine.fail_write.store(true, Ordering::SeqCst);
+        assert!(move_resource_content(&engine, "move-003", source.clone(), destination).is_err());
+        assert!(engine.has_resource("source-store", "source"));
+        assert_eq!(engine.bytes("archive-store", "destination"), None);
+    }
+}

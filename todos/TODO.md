@@ -54,7 +54,8 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Move resource and recovery invocation handlers plus built-in adapter registration out of the application coordinator into a dedicated adapter module; keep the coordinator focused on lifecycle, host extension, and provider execution.
 - [x] Introduce a host-owned resource binding contract for opaque locator resolution and provider ownership; route execution plans to the provider selected by that binding or their input resources instead of hard-coding the filesystem provider in command dispatch.
 - [x] Route provider-backed pipeline stages to the owner of their typed input resources; preflight all stages against the discovered owner and reject mixed-provider mutation selections explicitly.
-- [ ] Support operations spanning multiple resource providers with explicit cross-provider transfer/composition semantics; reject ambiguous mixed-provider operations until those semantics are defined.
+- [x] Support explicit cross-provider content copy with provider capability preflight and source retention on destination failure.
+- [x] Implement cross-provider content move as a recoverable saga: preflight Read/Write/Delete, verify destination bytes before source deletion, and return a serializable journal when source deletion remains pending. Host-owned durable journal storage and operational recovery policy remain host responsibilities.
 - [x] Replace CLI-only resource-kind prefix interpretation with language-owned normalization: leading `file` and `dir`/`directory` selectors become the canonical `kind` option, preserve provider-defined `--kind KIND`, reject ambiguous combined syntax, and leave command adapters with only semantic positional roles.
 - [ ] Prove CLI and editor analysis agree for the same source programs; nested action schemas now have source-analysis/token-parser parity coverage.
 - [ ] Keep parsing and analysis side-effect-free.

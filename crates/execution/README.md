@@ -4,6 +4,8 @@ Owns the host replaceable `ExecutionEngine` contract for serializable resource o
 
 Does not own language semantics, parsing, common IR, compiler backends, compilation artifacts, general program interpretation, artifact execution, scheduling, retries, durability, deployment, process supervision, or worker lifecycle.
 
+The execution crate also provides `move_resource_content` and `resume_resource_move` for cross-provider content moves. The move is an explicit saga: it preflights source Read, destination payload Write, and source Delete; writes and reads back the destination; and only then deletes the source. If source deletion fails, the API returns `SourceRetained` with a serializable `ResourceMoveJournal` that the host can persist and resume. This is not a distributed transaction, and hosts own journal durability and operational recovery.
+
 An engine previews and executes an operation plan defined by `provider`. Hosts may supply another engine without implementing `ResourceProvider`. This is not a general compiled program runtime. A future program engine must be a separate contract.
 
 Dependencies are limited to the public plan and result APIs from `provider` and `resource`.
