@@ -487,7 +487,7 @@ mod tests {
                 Ok(format!("s3://tenant/{locator}"))
             }
         }
-        struct Engine(Mutex<Vec<ExecutionPlan>>);
+        struct Engine(Arc<Mutex<Vec<ExecutionPlan>>>);
         impl ExecutionEngine for Engine {
             fn id(&self) -> &str { "test.pipeline-object-store" }
             fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
