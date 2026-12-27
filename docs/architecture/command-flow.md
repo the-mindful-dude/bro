@@ -1,0 +1,77 @@
+# Command language and execution flow
+
+This document describes the current implementation, not a future language proposal.
+
+## The command path
+
+A terminal command passes through several distinct layers:
+
+1. **Process and terminal decoding.** The CLI entry point receives operating-system arguments. Clap currently decodes global process options and the command surface, including nested compatibility forms such as `create file`, `copy dir`, `find file`, and the nested `recover` and `config` actions. The CLI preserves native OS strings for filesystem paths where required.
+2. **Language parsing.** The CLI language adapter separates pipeline segments and translates command tokens into the language crate's syntax representation. Source-text consumers use the source lexer/parser and build the same AST model. Shell token parsing is a compatibility input adapter; it is not the definition of command semantics.
+3. **Schema validation.** The active `CommandCatalog` resolves aliases and validates positional arity, argument constraints, options, option values, defaults, conflicts, and source ranges. A successful validation produces a `CommandInvocation` with a canonical command name, named positional roles, normalized options, and ranges.
+4. **Application adaptation.** The CLI application maps a validated invocation to a provider-neutral `OperationRequest`. It resolves host paths and gathers filesystem metadata only where the current operation requires it. This layer translates language intent into the provider contract; it should not re-parse command syntax.
+5. **Planning and execution.** The request is placed in an `ExecutionPlan`. The selected `ExecutionEngine` previews and executes that plan. The default CLI configuration registers the filesystem provider with the provider-backed execution engine. A host can supply another execution engine through the application constructor.
+6. **Output adaptation.** The application converts execution results into the command report and output contract. The terminal renderer decides whether to display human-readable or JSON output.
+
+The language crate does not execute filesystem operations. The provider does not parse Bro syntax. The execution engine does not need to know whether a user typed a short option, long option, nested command, or pipeline stage.
+
+## Why invocations have named roles
+
+The same number of positional values can have different meanings depending on options. For example:
+
+```sh
+bro copy source destination
+bro copy source-a source-b --to destination
+```
+
+The first form has two roles: `source` and `destination`. The second form has repeated `source` roles, while `--to` supplies the destination. The command schema selects the appropriate positional layout before producing the invocation. The host adapter reads those names; it does not infer that the last token is a destination.
+
+The same rule applies to `move`. Conditional positional layouts are language-level syntax contracts and can be reused by source analysis, editor tooling, and any host that consumes the language frontend.
+
+Resource-kind qualifiers such as `file` and `dir` are currently accepted through the CLI's compatibility surface. Resource kinds remain provider-defined in the general language contract; the language does not enumerate every possible resource type.
+
+## Current command surface
+
+The examples below show the primary terminal forms. Global options can be supplied with commands; they are decoded by the CLI and placed into the application context.
+
+### Resource operations
+
+- `bro create PATH...` creates one or more resources. `bro create file PATH...` and `bro create dir PATH...` constrain the requested kind.
+- `bro copy SOURCE DESTINATION` copies one resource. For multiple sources, use `bro copy SOURCE... --to DESTINATION`. The `-t` spelling is equivalent to `--to`. The `file` and `dir` nested forms add kind intent.
+- `bro move SOURCE DESTINATION` and `bro move SOURCE... --to DESTINATION` follow the same destination rules as copy.
+- `bro delete PATH...` moves resources into Bro's recoverable quarantine by default. `--permanent` bypasses recovery and permanently removes them. `file` and `dir` forms express a kind constraint.
+- `bro write PATH... --content TEXT` writes the same UTF-8 content to each target. `-c` is the short option. Global `--force` controls replacement behavior in the filesystem provider.
+- `bro find [file|dir] [QUERY] [SEARCH_FROM] [--auto]` searches resources. `--auto` requests case-insensitive matching.
+- `bro list [file|dir] [PATH]` discovers resources below a path. Global `--recursive` controls recursive discovery.
+
+### Recovery and configuration
+
+- `bro restore RECOVERY_PATH [DESTINATION]` restores a quarantined resource. If the destination is omitted, Bro infers the original basename when the recovery entry contains it.
+- `bro recover list [PATH]` lists recoverable entries. `bro recover purge [PATH] --older-than AGE`, `--retention`, or `--all` selects an explicit purge scope. Purging also requires the global `--yes` confirmation; `--dry-run` previews it.
+- `bro config set KEY VALUE`, `get KEY`, `list`, and `unset KEY` manage global configuration.
+- `bro env set NAME VALUE`, `get NAME`, `list`, and `unset NAME` manage environment configuration exposed by the CLI.
+- `bro completions SHELL` generates shell completion scripts.
+
+The primary `create`, `copy`, `move`, `delete`, `find`, `list`, and `write` operations already execute from validated invocations. Restore, recover, config, env, and completion handling are still on the legacy nested-command adapter path. That migration is intentionally visible rather than pretending all command families are already unified.
+
+## Pipelines
+
+A pipeline starts with a resource-producing command and adds stages separated by `and`. For example:
+
+```sh
+bro find dir docs . and copy to backup/
+bro list . where type = file and extension = rs and sort name asc and take 10
+```
+
+The language adapter separates the stages. Each non-`where` stage is validated against the language-owned pipeline catalog. The `where` stage uses the shared language grammar and produces a boolean expression tree with SQL-like `and`/ `or` precedence and parentheses. The pipeline executor passes typed resource output between stages; it does not use arbitrary JSON fields as an implicit data contract.
+
+Pipeline stages currently include `copy`, `move`, `delete`, `create`, `write`, `where`, `take`, `skip`, `reverse`, and `sort`. Their argument rules are defined by the pipeline catalog. For example, pipeline `copy to DESTINATION` consumes the selected input resources; it is not the same syntax as the top-level `bro copy SOURCE DESTINATION`.
+
+## Boundaries and current limitations
+
+- The language catalog is the authoritative place for command syntax and semantic argument roles.
+- The CLI remains responsible for terminal decoding, global process configuration, path resolution, presentation, and compatibility with native OS paths.
+- Application adapters construct provider-neutral requests. A filesystem provider is only the default implementation, not a language requirement.
+- Execution engines are replaceable. A custom engine can receive an operation plan without the default filesystem provider performing the operation.
+- Some command families still use the legacy Clap command structs. The next migration work is to give their nested actions first-class language schemas and invocation adapters, then remove the fallback.
+- The current provider operation model is distinct from a future Bro Program IR execution engine. These resource operations should not be mistaken for execution of arbitrary Bro programs.
