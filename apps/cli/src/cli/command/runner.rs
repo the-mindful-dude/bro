@@ -87,7 +87,11 @@ pub(crate) fn run_cli() -> ExitCode {
                             Err(error) => CommandReport::failure(format_error(&error)),
                         }
                     } else {
-                        Application::new(context).execute(command).unwrap_or_else(|error| CommandReport::failure(format_error(&error)))
+                        let application = Application::new(context);
+                        match primary_invocation.as_ref() {
+                            Some(invocation) => application.execute_invocation(invocation, command),
+                            None => application.execute(command),
+                        }.unwrap_or_else(|error| CommandReport::failure(format_error(&error)))
                     }
                 }
             },
