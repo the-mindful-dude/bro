@@ -129,66 +129,36 @@ impl WhereExpr {
                 let value = predicate.value;
                 match predicate.field.as_str() {
                     "type" => Self::Predicate(WherePredicate::Kind(normalize_kind(&value))),
-                    "name" => Self::Predicate(WherePredicate::Name(
+                    "name" => Self::Predicate(WherePredicate::Name(parse_match_operator(&predicate.operator)?, value)),
+                    "path" | "location" => Self::Predicate(WherePredicate::Path(parse_match_operator(&predicate.operator)?, value)),
+                    field if field.starts_with("attribute.") => Self::Predicate(WherePredicate::Attribute(
+                        field.trim_start_matches("attribute.").to_owned(),
                         parse_match_operator(&predicate.operator)?, value,
                     )),
-                    "path" | "location" => Self::Predicate(WherePredicate::Path(
-                        parse_match_operator(&predicate.operator)?, value,
-                    )),
-                    field if field.starts_with("attribute.") => Self::Predicate(
-                        WherePredicate::Attribute(
-                            field.trim_start_matches("attribute.").to_owned(),
-                            parse_match_operator(&predicate.operator)?,
-                            value,
-                        ),
-                    ),
-                    "extension" => Self::Predicate(WherePredicate::Extension(
-                        value.trim_start_matches('.').to_owned(),
-                    )),
+                    "extension" => Self::Predicate(WherePredicate::Extension(value.trim_start_matches('.').to_owned())),
                     "size" => Self::Predicate(WherePredicate::Size(
-                        CompareOperator::parse(&predicate.operator)
-                            .context("unsupported size comparison operator")?,
+                        CompareOperator::parse(&predicate.operator).context("unsupported size comparison operator")?,
                         parse_size(&value)?,
                     )),
                     "modified" => Self::Predicate(WherePredicate::Modified(
-                        CompareOperator::parse(&predicate.operator)
-                            .context("unsupported modified comparison operator")?,
+                        CompareOperator::parse(&predicate.operator).context("unsupported modified comparison operator")?,
                         parse_age(&value)?,
                     )),
                     field => bail!("unsupported shared where field '{field}'"),
                 }
             }
-            CoreWhereExpression::And { left, right, .. } => Self::And(
-                Box::new(Self::from_core(*left)?),
-                Box::new(Self::from_core(*right)?),
-            ),
-            CoreWhereExpression::Or { left, right, .. } => Self::Or(
-                Box::new(Self::from_core(*left)?),
-                Box::new(Self::from_core(*right)?),
-            ),
-            CoreWhereExpression::Group { expression, .. } => {
-                Self::Group(Box::new(Self::from_core(*expression)?))
-            }
+            CoreWhereExpression::And { left, right, .. } => Self::And(Box::new(Self::from_core(*left)?), Box::new(Self::from_core(*right)?)),
+            CoreWhereExpression::Or { left, right, .. } => Self::Or(Box::new(Self::from_core(*left)?), Box::new(Self::from_core(*right)?)),
+            CoreWhereExpression::Group { expression, .. } => Self::Group(Box::new(Self::from_core(*expression)?)),
         })
     }
 
     fn to_core(&self) -> CoreWhereExpression {
         match self {
             Self::Predicate(predicate) => CoreWhereExpression::Predicate(predicate.to_core()),
-            Self::And(left, right) => CoreWhereExpression::And {
-                left: Box::new(left.to_core()),
-                right: Box::new(right.to_core()),
-                range: CoreTextRange::default(),
-            },
-            Self::Or(left, right) => CoreWhereExpression::Or {
-                left: Box::new(left.to_core()),
-                right: Box::new(right.to_core()),
-                range: CoreTextRange::default(),
-            },
-            Self::Group(expression) => CoreWhereExpression::Group {
-                expression: Box::new(expression.to_core()),
-                range: CoreTextRange::default(),
-            },
+            Self::And(left, right) => CoreWhereExpression::And { left: Box::new(left.to_core()), right: Box::new(right.to_core()), range: CoreTextRange::default() },
+            Self::Or(left, right) => CoreWhereExpression::Or { left: Box::new(left.to_core()), right: Box::new(right.to_core()), range: CoreTextRange::default() },
+            Self::Group(expression) => CoreWhereExpression::Group { expression: Box::new(expression.to_core()), range: CoreTextRange::default() },
         }
     }
 
@@ -209,9 +179,7 @@ impl WhereExpr {
             Self::Or(left, right) => match (left.known_types(), right.known_types()) {
                 (Some(a), Some(b)) => {
                     let mut values = a;
-                    for kind in b {
-                        if !values.contains(&kind) { values.push(kind); }
-                    }
+                    for kind in b { if !values.contains(&kind) { values.push(kind); } }
                     Some(values)
                 }
                 _ => None,
@@ -224,23 +192,88 @@ impl WhereExpr {
             bail!("expected where clause");
         }
         let values = tokens.iter()
-            .map(|token| token.to_str()
-                .map(str::to_owned)
-                .context("where clause tokens must be valid UTF-8"))
+            .map(|token| token.to_str().map(str::to_owned).context("where clause tokens must be valid UTF-8"))
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let expression = parse_where_clause_tokens(&values).map_err(|diagnostics| {
-            anyhow::Error::msg(
-                diagnostics.into_iter()
-                    .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            )
-        })?;
+        let expression = parse_where_clause_tokens(&values).map_err(|diagnostics| anyhow::Error::msg(
+            diagnostics.into_iter().map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
+                .collect::<Vec<_>>().join("; "),
+        ))?;
         Self::from_core(expression)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum PipelineStage {
+    CopyTo(PathBuf),
+    MoveTo(PathBuf),
+    Delete(Option<String>),
+    Create(String, PathBuf),
+    Write(String),
+    Where(WhereExpr),
+    Take(usize),
+    Skip(usize),
+    Reverse,
+    Sort(SortField, SortDirection),
+}
+
+impl PipelineStage {
+    pub(crate) fn parse(tokens: &[OsString]) -> anyhow::Result<Self> {
+        use platform::language::{builtin_pipeline_catalog, parse_command_tokens};
+        let command = tokens.first().and_then(|token| token.to_str()).unwrap_or_default();
+        if command == "where" {
+            return Ok(Self::Where(WhereExpr::parse(tokens)?));
+        }
+        let normalized = tokens.iter().map(|token| token.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let invocation = parse_command_tokens(&normalized, &builtin_pipeline_catalog()).map_err(|diagnostics| {
+            anyhow::Error::msg(diagnostics.into_iter()
+                .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
+                .collect::<Vec<_>>().join("; "))
+        })?;
+        match invocation.canonical_command.as_str() {
+            "copy" => Ok(Self::CopyTo(PathBuf::from(tokens[2].clone()))),
+            "move" => Ok(Self::MoveTo(PathBuf::from(tokens[2].clone()))),
+            "delete" => {
+                let kind = tokens.get(1)
+                    .map(|token| token.to_str().context("delete resource kind must be valid UTF-8"))
+                    .transpose()?.map(normalize_kind);
+                Ok(Self::Delete(kind))
+            }
+            "create" => {
+                let raw_kind = tokens[1].to_str().context("create resource kind must be valid UTF-8")?;
+                let kind = normalize_kind(raw_kind);
+                let name = PathBuf::from(tokens[2].clone());
+                if name.is_absolute() || name.components().count() != 1
+                    || !matches!(name.components().next(), Some(Component::Normal(_))) {
+                    bail!("pipeline create expects a single child name, not a path: {}", name.display());
+                }
+                Ok(Self::Create(kind, name))
+            }
+            "write" => {
+                let content = tokens[2].to_str().context("write pipeline content must be valid UTF-8")?;
+                Ok(Self::Write(content.to_owned()))
+            }
+            "take" => Ok(Self::Take(invocation.arguments[0].value.parse::<usize>()
+                .context("take count must be a non-negative integer")?)),
+            "skip" => Ok(Self::Skip(invocation.arguments[0].value.parse::<usize>()
+                .context("skip count must be a non-negative integer")?)),
+            "reverse" => Ok(Self::Reverse),
+            "sort" => {
+                let field = SortField::parse(&invocation.arguments[0].value).context("sort field must be 'name' or 'path'")?;
+                let direction = invocation.arguments.get(1)
+                    .map(|argument| SortDirection::parse(&argument.value).context("sort direction must be 'asc' or 'desc'"))
+                    .transpose()?.unwrap_or(SortDirection::Ascending);
+                Ok(Self::Sort(field, direction))
+            }
+            other => bail!("unsupported pipeline command schema '{other}'"),
+        }
     }
 
     pub(crate) fn name(&self) -> &'static str {
-        match self { Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete", Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Where(_) => "where", Self::Take(_) => "take", Self::Skip(_) => "skip", Self::Reverse => "reverse", Self::Sort(_, _) => "sort" }
+        match self {
+            Self::CopyTo(_) => "copy", Self::MoveTo(_) => "move", Self::Delete(_) => "delete",
+            Self::Create(_, _) => "create", Self::Write(_) => "write", Self::Where(_) => "where",
+            Self::Take(_) => "take", Self::Skip(_) => "skip", Self::Reverse => "reverse", Self::Sort(_, _) => "sort",
+        }
     }
 
     pub(crate) fn required_input(&self) -> Option<String> {
