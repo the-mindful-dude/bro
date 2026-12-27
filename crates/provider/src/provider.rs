@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+mod control;
+pub use control::{CancellationToken, ProviderOperationControl, ProviderStopReason};
 pub mod memory;
 pub mod testing;
 
@@ -304,6 +306,21 @@ pub trait ResourceProvider: Send + Sync {
     }
 
     fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>>;
+
+    /// Execute with host cancellation and deadline controls. Implementations
+    /// with long-running work should override this method and periodically call
+    /// control.check(); the default preserves compatibility and can only check
+    /// before and after the legacy operation call.
+    fn execute_with_control(
+        &self,
+        operation: &PlannedOperation,
+        control: &ProviderOperationControl,
+    ) -> anyhow::Result<ProviderExecutionOutput> {
+        control.check()?;
+        let output = self.execute_with_data(operation)?;
+        control.check()?;
+        Ok(output)
+    }
 
     /// Execute an operation that may return opaque resource content.
     ///
