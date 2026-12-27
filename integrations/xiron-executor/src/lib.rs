@@ -8,7 +8,7 @@
 use anyhow::Context;
 use execution::{CancellationToken, ExecutionControl, ExecutionEngine, ExecutionFailure};
 use provider::{
-    ExecutionPlan, ExecutionPlanPreview, ExecutionStepResult,
+    ExecutionPlan, ExecutionStepResult,
     OperationKind, PlannedOperation, ProviderOperationStatus,
 };
 use serde::{Deserialize, Serialize};
