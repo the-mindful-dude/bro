@@ -108,11 +108,14 @@ pub struct CommandSchema {
     /// Positional layouts selected by a literal subcommand/action token.
     #[serde(default)]
     pub argument_variants: Vec<ArgumentVariant>,
+    /// Accept a leading `file`/`dir` selector and normalize it to `--kind`.
+    #[serde(default)]
+    pub resource_kind_prefix: bool,
 }
 
 impl CommandSchema {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), aliases: Vec::new(), positionals: Vec::new(), options: Vec::new(), variadic: false, positional_variants: Vec::new(), argument_variants: Vec::new() }
+        Self { name: name.into(), aliases: Vec::new(), positionals: Vec::new(), options: Vec::new(), variadic: false, positional_variants: Vec::new(), argument_variants: Vec::new(), resource_kind_prefix: false }
     }
 
     pub fn positional(
@@ -137,6 +140,11 @@ impl CommandSchema {
 
     pub fn variadic(mut self) -> Self {
         self.variadic = true;
+        self
+    }
+
+    pub fn resource_kind_prefix(mut self) -> Self {
+        self.resource_kind_prefix = true;
         self
     }
 
@@ -371,6 +379,35 @@ pub fn validate_command_stage(
                 // AST producers normally encode it as Positional already.
                 index += 1;
             }
+        }
+    }
+
+    // Resource-kind prefixes are language syntax, not positional arguments.
+    // Normalize them into the same semantic option used by --kind so every
+    // host adapter receives one canonical invocation shape.
+    if schema.resource_kind_prefix
+        && positional_values.first().is_some_and(|value| matches!(value.value.as_str(), "file" | "dir" | "directory"))
+    {
+        let selector = positional_values.remove(0);
+        let kind = if selector.value == "file" { "file" } else { "directory" };
+        if option_values.get("kind").is_some_and(|values| !values.is_empty()) {
+            diagnostics.push(Diagnostic::error(
+                "SEM_DUPLICATE_RESOURCE_KIND",
+                "a resource-kind prefix cannot be combined with '--kind'",
+                selector.range,
+                Some("Use either the leading file/dir selector or '--kind', not both."),
+            ));
+        } else {
+            validated_options.push(ValidatedOption {
+                name: "kind".into(),
+                value: Some(kind.into()),
+                range: selector.range,
+            });
+            option_values.entry("kind".into()).or_default().push(ValidatedOption {
+                name: "kind".into(),
+                value: Some(kind.into()),
+                range: selector.range,
+            });
         }
     }
 
