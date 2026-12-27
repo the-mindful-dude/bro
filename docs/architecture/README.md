@@ -39,6 +39,8 @@ The built in filesystem CLI is a host application that consumes reusable package
 
 [Language packages](language-packages.md)
 
+[Command language and execution flow](command-flow.md)
+
 [Compiler backends](compiler-backends.md)
 
 [Execution engines](execution-engines.md)
