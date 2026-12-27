@@ -199,3 +199,4 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Reject missing/ambiguous engine configuration and duplicate provider identities before opening the IPC socket.
 - [x] Keep provider selection host-owned; do not install a filesystem backend or persistence by default.
 - [x] Upgrade cross-language process test to execute a real MemoryProvider mutation and reconcile its committed idempotency status.
+- [x] Harden the native Go host lifecycle with single-flight initialization/shutdown, retryable timed-out drains, and configurable execution admission limits; verify overload rejection occurs before bridge dispatch.

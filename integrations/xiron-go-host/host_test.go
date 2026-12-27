@@ -7,6 +7,7 @@ import (
  "errors"
  "os"
  "os/exec"
+ "strings"
  "path/filepath"
  "sync"
  "testing"
@@ -222,4 +223,66 @@ func TestInitializeDisablesTransportCancellationWhenRustDoesNotNegotiateIt(t *te
  if err!=nil { t.Fatal(err) }
  if bridge.EnableCancellation { t.Fatal("transport retained cancellation despite missing Rust negotiation") }
  if len(result.Features)!=1||result.Features[0]!=FeatureSuspend { t.Fatalf("features=%v",result.Features) }
+}
+
+
+func TestConcurrentInitializeSharesOneBridgeNegotiation(t *testing.T) {
+ b:=&blockingInitializeBridge{started:make(chan struct{}),release:make(chan struct{})}
+ h:=newHandler(t,b,Capabilities{Cancellation:true})
+ results:=make(chan error,2)
+ go func(){_,err:=h.initialize(context.Background(),ProtocolV1,nil);results<-err}()
+ <-b.started
+ go func(){_,err:=h.initialize(context.Background(),ProtocolV1,nil);results<-err}()
+ close(b.release)
+ for i:=0;i<2;i++ { if err:=<-results;err!=nil { t.Fatal(err) } }
+ if b.calls!=1 { t.Fatalf("bridge initialize calls=%d, want 1",b.calls) }
+}
+
+type blockingInitializeBridge struct {
+ fakeBridge
+ started chan struct{}
+ release chan struct{}
+ calls int
+}
+func(b *blockingInitializeBridge)Initialize(ctx context.Context,r InitializeRequest)(InitializeResponse,error) {
+ b.calls++
+ close(b.started)
+ select { case <-b.release: case <-ctx.Done(): return InitializeResponse{},ctx.Err() }
+ return InitializeResponse{ProtocolVersion:ProtocolV1,Features:[]string{FeatureCancellation}},nil
+}
+
+func TestExecutionAdmissionLimitRejectsBeforeBridgeDispatch(t *testing.T) {
+ b:=&fakeBridge{started:make(chan struct{}),release:make(chan struct{})}
+ h,err:=NewWithOptions(b,Capabilities{},Options{MaxConcurrentExecutions:1})
+ if err!=nil { t.Fatal(err) }
+ initHandler(t,h)
+ first:=make(chan error,1)
+ go func(){_,err:=h.execute(context.Background(),validRequest());first<-err}()
+ <-b.started
+ if _,err:=h.execute(context.Background(),validRequest());err==nil||!strings.Contains(err.Error(),"capacity exhausted") {
+  t.Fatalf("expected capacity rejection, got %v",err)
+ }
+ close(b.release)
+ if err:=<-first;err!=nil { t.Fatal(err) }
+}
+
+func TestShutdownCanRetryAfterDrainDeadlineAndIsIdempotent(t *testing.T) {
+ started,release:=make(chan struct{}),make(chan struct{})
+ b:=&fakeBridge{started:started,release:release}
+ h:=newHandler(t,b,Capabilities{});initHandler(t,h)
+ go func(){_,_=h.execute(context.Background(),validRequest())}()
+ <-started
+ ctx,cancel:=context.WithTimeout(context.Background(),20*time.Millisecond)
+ err:=h.shutdown(ctx);cancel()
+ if !errors.Is(err,context.DeadlineExceeded) { t.Fatalf("first shutdown error=%v",err) }
+ close(release)
+ if err:=h.shutdown(context.Background());err!=nil { t.Fatal(err) }
+ if err:=h.shutdown(context.Background());err!=nil { t.Fatal(err) }
+ if b.shutdownCalls!=1 { t.Fatalf("bridge shutdown calls=%d, want 1",b.shutdownCalls) }
+}
+
+func TestNewWithOptionsRejectsNegativeConcurrency(t *testing.T) {
+ if _,err:=NewWithOptions(&fakeBridge{},Capabilities{},Options{MaxConcurrentExecutions:-1});err==nil {
+  t.Fatal("expected negative concurrency limit rejection")
+ }
 }

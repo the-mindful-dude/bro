@@ -54,21 +54,36 @@ type Bridge interface {
  Shutdown(context.Context) error
 }
 
+type Options struct {
+ MaxConcurrentExecutions int
+}
+
 type Handler struct {
  bridge Bridge
  capabilities Capabilities
+ maxConcurrent int
  mu sync.Mutex
- initialized, draining bool
+ initialized, initializing, draining bool
  initializedResult *executor.InitializeResult
+ initializeDone chan struct{}
+ initializeErr error
  active int
  drained chan struct{}
  features map[string]struct{}
+ shutdownRunning, shutdownComplete bool
+ shutdownDone chan struct{}
+ shutdownErr error
 }
 
 func New(bridge Bridge, capabilities Capabilities) (*Handler, error) {
+ return NewWithOptions(bridge, capabilities, Options{})
+}
+
+func NewWithOptions(bridge Bridge, capabilities Capabilities, options Options) (*Handler, error) {
  if bridge == nil { return nil, errors.New("xiron host: bridge is required") }
+ if options.MaxConcurrentExecutions < 0 { return nil, errors.New("xiron host: max concurrent executions cannot be negative") }
  drained := make(chan struct{}); close(drained)
- return &Handler{bridge:bridge, capabilities:capabilities, drained:drained, features:make(map[string]struct{})}, nil
+ return &Handler{bridge:bridge, capabilities:capabilities, maxConcurrent:options.MaxConcurrentExecutions, drained:drained, features:make(map[string]struct{})}, nil
 }
 
 // SDKHandler returns native SDK callbacks. The SDK owns gRPC serving,
@@ -79,31 +94,60 @@ func (h *Handler) SDKHandler() executor.Handler {
 
 func (h *Handler) initialize(ctx context.Context, protocol string, metadata map[string]string) (*executor.InitializeResult, error) {
  if protocol != ProtocolV1 { return nil, fmt.Errorf("xiron host: unsupported protocol %q", protocol) }
- h.mu.Lock()
- if h.draining { h.mu.Unlock(); return nil, errors.New("xiron host: handler is shutting down") }
- if h.initialized { result:=cloneInitializeResult(h.initializedResult); h.mu.Unlock(); return result,nil }
- h.mu.Unlock()
- response,err:=h.bridge.Initialize(ctx,InitializeRequest{ProtocolVersion:protocol,Metadata:cloneStrings(metadata)})
- if err!=nil { return nil,fmt.Errorf("xiron host: initialize bridge: %w",err) }
- if response.ProtocolVersion!=ProtocolV1 { return nil,fmt.Errorf("xiron host: bridge negotiated unexpected protocol %q",response.ProtocolVersion) }
- features:=make(map[string]struct{})
- for _,feature:=range response.Features {
-  switch feature {
-  case FeatureCancellation: if h.capabilities.Cancellation { features[feature]=struct{}{} }
-  case FeatureSuspend: if h.capabilities.Suspend { features[feature]=struct{}{} }
+ for {
+  h.mu.Lock()
+  if h.draining { h.mu.Unlock(); return nil, errors.New("xiron host: handler is shutting down") }
+  if h.initialized { result:=cloneInitializeResult(h.initializedResult); h.mu.Unlock(); return result,nil }
+  if h.initializing {
+   done:=h.initializeDone
+   h.mu.Unlock()
+   select { case <-done: case <-ctx.Done(): return nil,ctx.Err() }
+   h.mu.Lock()
+   err,ready,draining:=h.initializeErr,h.initialized,h.draining
+   result:=cloneInitializeResult(h.initializedResult)
+   h.mu.Unlock()
+   if err!=nil { return nil,err }
+   if ready { return result,nil }
+   if draining { return nil,errors.New("xiron host: handler is shutting down") }
+   continue
   }
+  h.initializing=true
+  h.initializeDone=make(chan struct{})
+  done:=h.initializeDone
+  h.mu.Unlock()
+
+  response,err:=h.bridge.Initialize(ctx,InitializeRequest{ProtocolVersion:protocol,Metadata:cloneStrings(metadata)})
+  if err==nil && response.ProtocolVersion!=ProtocolV1 {
+   err=fmt.Errorf("xiron host: bridge negotiated unexpected protocol %q",response.ProtocolVersion)
+  }
+  features:=make(map[string]struct{})
+  if err==nil {
+   for _,feature:=range response.Features {
+    switch feature {
+    case FeatureCancellation: if h.capabilities.Cancellation { features[feature]=struct{}{} }
+    case FeatureSuspend: if h.capabilities.Suspend { features[feature]=struct{}{} }
+    }
+   }
+   if configurable,ok:=h.bridge.(interface{ SetCancellationEnabled(bool) });ok {
+    _,negotiated:=features[FeatureCancellation]
+    configurable.SetCancellationEnabled(negotiated)
+   }
+  }
+  h.mu.Lock()
+  if err==nil && h.draining { err=errors.New("xiron host: shutdown began during initialization") }
+  if err==nil {
+   h.features=features
+   h.initialized=true
+   h.initializedResult=&executor.InitializeResult{ProtocolVersion:ProtocolV1,Features:h.featureListLocked(),Metadata:cloneStrings(response.Metadata)}
+  }
+  h.initializeErr=err
+  h.initializing=false
+  close(done)
+  result:=cloneInitializeResult(h.initializedResult)
+  h.mu.Unlock()
+  if err!=nil { return nil,err }
+  return result,nil
  }
- if configurable,ok:=h.bridge.(interface{ SetCancellationEnabled(bool) });ok {
-  _,negotiated:=features[FeatureCancellation]
-  configurable.SetCancellationEnabled(negotiated)
- }
- h.mu.Lock(); defer h.mu.Unlock()
- if h.draining { return nil,errors.New("xiron host: shutdown began during initialization") }
- if h.initialized { return nil,errors.New("xiron host: concurrent initialization detected") }
- h.features=features; h.initialized=true
- result:=&executor.InitializeResult{ProtocolVersion:ProtocolV1,Features:h.featureListLocked(),Metadata:cloneStrings(response.Metadata)}
- h.initializedResult=cloneInitializeResult(result)
- return result,nil
 }
 
 func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest) (*executor.ExecutionResult,error) {
@@ -111,6 +155,10 @@ func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest
  h.mu.Lock()
  if !h.initialized { h.mu.Unlock(); return nil,errors.New("xiron host: execute called before initialize") }
  if h.draining { h.mu.Unlock(); return nil,errors.New("xiron host: handler is shutting down") }
+ if h.maxConcurrent>0 && h.active>=h.maxConcurrent {
+  h.mu.Unlock()
+  return nil,fmt.Errorf("xiron host: execution capacity exhausted (limit %d)",h.maxConcurrent)
+ }
  if h.active==0 { h.drained=make(chan struct{}) }
  h.active++
  h.mu.Unlock()
@@ -148,10 +196,42 @@ func (h *Handler) health(ctx context.Context) error {
 }
 
 func (h *Handler) shutdown(ctx context.Context) error {
- h.mu.Lock();h.draining=true;drained:=h.drained;h.mu.Unlock()
- select { case <-drained: case <-ctx.Done(): return fmt.Errorf("xiron host: waiting for executions to drain: %w",ctx.Err()) }
- return h.bridge.Shutdown(ctx)
+ for {
+  h.mu.Lock()
+  h.draining=true
+  if h.shutdownComplete { err:=h.shutdownErr; h.mu.Unlock(); return err }
+  if h.shutdownRunning {
+   done:=h.shutdownDone
+   h.mu.Unlock()
+   select { case <-done: continue; case <-ctx.Done(): return fmt.Errorf("xiron host: waiting for shutdown: %w",ctx.Err()) }
+  }
+  h.shutdownRunning=true
+  h.shutdownDone=make(chan struct{})
+  done:=h.shutdownDone
+  initializeDone:=h.initializeDone
+  initializing:=h.initializing
+  drained:=h.drained
+  h.mu.Unlock()
+
+  var err error
+  if initializing {
+   select { case <-initializeDone: case <-ctx.Done(): err=fmt.Errorf("xiron host: waiting for initialization to finish: %w",ctx.Err()) }
+  }
+  if err==nil {
+   select { case <-drained: case <-ctx.Done(): err=fmt.Errorf("xiron host: waiting for executions to drain: %w",ctx.Err()) }
+  }
+  if err==nil { err=h.bridge.Shutdown(ctx) }
+
+  h.mu.Lock()
+  h.shutdownRunning=false
+  h.shutdownErr=err
+  h.shutdownComplete=err==nil
+  close(done)
+  h.mu.Unlock()
+  return err
+ }
 }
+
 func (h *Handler) releaseExecution() {
  h.mu.Lock();defer h.mu.Unlock();h.active--;if h.active==0 { close(h.drained) }
 }

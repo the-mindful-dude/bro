@@ -12,7 +12,7 @@ Bridge is the replaceable connection to Bro's Rust adapter. A production impleme
 
 Cancellation and suspend are advertised only when both the Bro bridge reports support and the host enables the corresponding capability. Suspend responses are validated and converted to the SDK ExecutionResult.Suspend shape. Resume payloads are copied before crossing the bridge boundary.
 
-Initialize is required before Execute. Health checks readiness and delegates to the bridge. Shutdown stops admission, waits for in-flight calls using the SDK-provided shutdown context, and then closes the bridge.
+Initialize is required before Execute; concurrent initialization calls share one negotiation. Health checks readiness and delegates to the bridge. Shutdown stops admission, waits for initialization and in-flight calls using the SDK-provided shutdown context, and closes the bridge once. A timed-out drain can be retried safely. `NewWithOptions` optionally bounds active executions and rejects excess requests before bridge dispatch; zero preserves unbounded admission.
 
 ## Dependency pin
 
@@ -36,3 +36,8 @@ SocketBridge is the concrete Unix-domain-socket implementation of Bridge. Config
 ## Cross-language process verification
 
 CI builds the Rust `xiron-ipc-test-host` example and starts it as a separate process from the Go test suite. The Go integration test uses `NewUnixHandler` against its real Unix socket, negotiates both features, checks health, submits a mutating Bro plan, verifies the Rust result and delivery-aware idempotency key, then exercises the SDK shutdown callback and waits for the Rust process to exit. The example engine is test-only; production hosts inject their own engine/provider registry.
+
+
+## Admission and lifecycle controls
+
+Use `NewWithOptions(bridge, capabilities, Options{MaxConcurrentExecutions: n})` to apply a host-local concurrency ceiling. The limit is enforced before a request enters the bridge, so rejected work has no provider side effects. The default `New` constructor preserves the previous unbounded behavior. Initialization and shutdown are single-flight operations: concurrent callers share the in-progress lifecycle transition, and successful bridge shutdown is not repeated.
