@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn ast_preserves_original_source_and_utf8_ranges() {
-        let source = "copy "café file.txt" destination/ --mode=fast";
+        let source = r#"copy "café file.txt" destination/ --mode=fast"#;
         let ast = parse_ast(source);
         assert_eq!(ast.source, source);
         let stage = &ast.stages[0];
@@ -171,7 +171,7 @@ mod tests {
             panic!("quoted path should remain positional");
         };
         assert_eq!(value.value, "café file.txt");
-        assert_eq!(&source[value.range.start..value.range.end], ""café file.txt"");
+        assert_eq!(&source[value.range.start..value.range.end], r#""café file.txt""#);
         let AstArgument::Option { name, inline_value, .. } = &stage.arguments[2] else {
             panic!("expected inline option");
         };
@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn lexical_diagnostics_survive_ast_construction() {
-        let ast = parse_ast("write file.txt "unfinished");
+        let ast = parse_ast(r#"write file.txt "unfinished"#);
         assert!(ast.diagnostics.iter().any(|diagnostic| diagnostic.code == "LEX_UNTERMINATED_STRING"));
     }
 
