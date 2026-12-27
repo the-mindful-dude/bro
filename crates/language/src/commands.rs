@@ -395,10 +395,10 @@ pub fn validate_command_stage(
     if positional_values.len() < required || positional_values.len() > maximum {
         let expected = if variadic {
             format!("{required} or more")
-        } else if required == schema.positionals.len() {
+        } else if required == positionals.len() {
             required.to_string()
         } else {
-            format!("{required} to {}", schema.positionals.len())
+            format!("{required} to {}", positionals.len())
         };
         diagnostics.push(Diagnostic::error(
             "SEM_COMMAND_ARITY",
@@ -774,6 +774,27 @@ mod tests {
 
         let invalid = analyze_commands("write out.txt", &catalog);
         assert!(invalid.diagnostics.iter().any(|diagnostic| diagnostic.code == "SEM_REQUIRED_OPTION"));
+    }
+
+    #[test]
+    fn copy_and_move_assign_positional_destination_roles_without_host_inference() {
+        let catalog = builtin_command_catalog();
+        for command in ["copy", "move"] {
+            let positional = parse_command_tokens(
+                &[command.into(), "source".into(), "destination".into()], &catalog,
+            ).unwrap();
+            assert_eq!(positional.arguments.iter().map(|argument| argument.name.as_str()).collect::<Vec<_>>(),
+                vec!["source", "destination"]);
+            assert!(parse_command_tokens(&[command.into(), "source".into()], &catalog).is_err());
+
+            let option_destination = parse_command_tokens(
+                &[command.into(), "one".into(), "two".into(), "--to".into(), "destination".into()],
+                &catalog,
+            ).unwrap();
+            assert_eq!(option_destination.arguments.len(), 2);
+            assert!(option_destination.arguments.iter().all(|argument| argument.name == "source"));
+            assert_eq!(option_destination.options[0].value.as_deref(), Some("destination"));
+        }
     }
 
     #[test]
