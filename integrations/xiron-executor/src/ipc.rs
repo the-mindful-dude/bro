@@ -558,6 +558,7 @@ mod tests {
         let response = IpcResponse::error("large".into(), "x".repeat(MAX_FRAME_BYTES));
         let error = write_response(&mut writer, &response).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        drop(writer);
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).unwrap();
         assert!(bytes.is_empty());
