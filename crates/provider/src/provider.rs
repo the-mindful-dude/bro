@@ -309,17 +309,16 @@ pub trait ResourceProvider: Send + Sync {
 
     /// Execute with host cancellation and deadline controls. Implementations
     /// with long-running work should override this method and periodically call
-    /// control.check(); the default preserves compatibility and can only check
-    /// before and after the legacy operation call.
+    /// control.check(); the default preserves compatibility and checks before
+    /// entering the legacy operation. It deliberately does not convert a
+    /// completed legacy mutation into a cancellation error after the fact.
     fn execute_with_control(
         &self,
         operation: &PlannedOperation,
         control: &ProviderOperationControl,
     ) -> anyhow::Result<ProviderExecutionOutput> {
         control.check()?;
-        let output = self.execute_with_data(operation)?;
-        control.check()?;
-        Ok(output)
+        self.execute_with_data(operation)
     }
 
     /// Execute an operation that may return opaque resource content.
