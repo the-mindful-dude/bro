@@ -4,7 +4,10 @@
 //! dispatch command managers or perform command execution.
 
 use crate::output::contract::ResourceDescriptor;
-use platform::language::{TextRange as CoreTextRange, WhereExpression as CoreWhereExpression, WherePredicate as CoreWherePredicate};
+use platform::language::{
+    parse_where_clause_tokens, TextRange as CoreTextRange,
+    WhereExpression as CoreWhereExpression, WherePredicate as CoreWherePredicate,
+};
 use anyhow::{Context, bail};
 use std::ffi::OsString;
 use std::path::{Component, PathBuf};
@@ -112,99 +115,139 @@ impl WherePredicate {
 }
 
 #[derive(Debug)]
-pub(crate) enum WhereExpr { Predicate(WherePredicate), And(Box<WhereExpr>,Box<WhereExpr>), Or(Box<WhereExpr>,Box<WhereExpr>) }
-impl WhereExpr {
- fn to_core(&self) -> CoreWhereExpression {
-  match self {
-   Self::Predicate(predicate) => CoreWhereExpression::Predicate(predicate.to_core()),
-   Self::And(left, right) => CoreWhereExpression::And {
-    left: Box::new(left.to_core()), right: Box::new(right.to_core()), range: CoreTextRange::default(),
-   },
-   Self::Or(left, right) => CoreWhereExpression::Or {
-    left: Box::new(left.to_core()), right: Box::new(right.to_core()), range: CoreTextRange::default(),
-   },
-  }
- }
+pub(crate) enum WhereExpr {
+    Predicate(WherePredicate),
+    And(Box<WhereExpr>, Box<WhereExpr>),
+    Or(Box<WhereExpr>, Box<WhereExpr>),
+    Group(Box<WhereExpr>),
+}
 
- pub(crate) fn matches(&self,r:&ResourceDescriptor)->bool{self.to_core().matches(r)}
- pub(crate) fn known_types(&self)->Option<Vec<String>> {
-  match self {
-   Self::Predicate(WherePredicate::Kind(kind))=>Some(vec![kind.clone()]),
-   Self::Predicate(_)=>None,
-   Self::And(left,right)=>match(left.known_types(),right.known_types()){
-    (Some(a),Some(b))=>Some(a.into_iter().filter(|kind|b.contains(kind)).collect()),
-    (Some(a),None)|(None,Some(a))=>Some(a),
-    (None,None)=>None,
-   },
-   Self::Or(left,right)=>match(left.known_types(),right.known_types()){
-    (Some(a),Some(b))=>{let mut values=a;for kind in b{if !values.contains(&kind){values.push(kind)}}Some(values)},
-    _=>None,
-   },
-  }
- }
- pub(crate) fn parse(t:&[OsString])->anyhow::Result<Self>{
-  if t.first().and_then(|x|x.to_str())!=Some("where"){bail!("expected where clause")}
-  let mut parser=WhereParser{tokens:t,index:1};
-  let expression=parser.parse_or()?;
-  if parser.index!=t.len(){
-   let token=parser.tokens[parser.index].to_string_lossy();
-   bail!("unexpected token '{token}' in where clause; check parentheses and boolean connectors")
-  }
-  Ok(expression)
- }
+impl WhereExpr {
+    fn from_core(expression: CoreWhereExpression) -> anyhow::Result<Self> {
+        Ok(match expression {
+            CoreWhereExpression::Predicate(predicate) => {
+                let value = predicate.value;
+                match predicate.field.as_str() {
+                    "type" => Self::Predicate(WherePredicate::Kind(normalize_kind(&value))),
+                    "name" => Self::Predicate(WherePredicate::Name(
+                        parse_match_operator(&predicate.operator)?, value,
+                    )),
+                    "path" | "location" => Self::Predicate(WherePredicate::Path(
+                        parse_match_operator(&predicate.operator)?, value,
+                    )),
+                    field if field.starts_with("attribute.") => Self::Predicate(
+                        WherePredicate::Attribute(
+                            field.trim_start_matches("attribute.").to_owned(),
+                            parse_match_operator(&predicate.operator)?,
+                            value,
+                        ),
+                    ),
+                    "extension" => Self::Predicate(WherePredicate::Extension(
+                        value.trim_start_matches('.').to_owned(),
+                    )),
+                    "size" => Self::Predicate(WherePredicate::Size(
+                        CompareOperator::parse(&predicate.operator)
+                            .context("unsupported size comparison operator")?,
+                        parse_size(&value)?,
+                    )),
+                    "modified" => Self::Predicate(WherePredicate::Modified(
+                        CompareOperator::parse(&predicate.operator)
+                            .context("unsupported modified comparison operator")?,
+                        parse_age(&value)?,
+                    )),
+                    field => bail!("unsupported shared where field '{field}'"),
+                }
+            }
+            CoreWhereExpression::And { left, right, .. } => Self::And(
+                Box::new(Self::from_core(*left)?),
+                Box::new(Self::from_core(*right)?),
+            ),
+            CoreWhereExpression::Or { left, right, .. } => Self::Or(
+                Box::new(Self::from_core(*left)?),
+                Box::new(Self::from_core(*right)?),
+            ),
+            CoreWhereExpression::Group { expression, .. } => {
+                Self::Group(Box::new(Self::from_core(*expression)?))
+            }
+        })
+    }
+
+    fn to_core(&self) -> CoreWhereExpression {
+        match self {
+            Self::Predicate(predicate) => CoreWhereExpression::Predicate(predicate.to_core()),
+            Self::And(left, right) => CoreWhereExpression::And {
+                left: Box::new(left.to_core()),
+                right: Box::new(right.to_core()),
+                range: CoreTextRange::default(),
+            },
+            Self::Or(left, right) => CoreWhereExpression::Or {
+                left: Box::new(left.to_core()),
+                right: Box::new(right.to_core()),
+                range: CoreTextRange::default(),
+            },
+            Self::Group(expression) => CoreWhereExpression::Group {
+                expression: Box::new(expression.to_core()),
+                range: CoreTextRange::default(),
+            },
+        }
+    }
+
+    pub(crate) fn matches(&self, resource: &ResourceDescriptor) -> bool {
+        self.to_core().matches(resource)
+    }
+
+    pub(crate) fn known_types(&self) -> Option<Vec<String>> {
+        match self {
+            Self::Predicate(WherePredicate::Kind(kind)) => Some(vec![kind.clone()]),
+            Self::Predicate(_) => None,
+            Self::Group(expression) => expression.known_types(),
+            Self::And(left, right) => match (left.known_types(), right.known_types()) {
+                (Some(a), Some(b)) => Some(a.into_iter().filter(|kind| b.contains(kind)).collect()),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            },
+            Self::Or(left, right) => match (left.known_types(), right.known_types()) {
+                (Some(a), Some(b)) => {
+                    let mut values = a;
+                    for kind in b {
+                        if !values.contains(&kind) { values.push(kind); }
+                    }
+                    Some(values)
+                }
+                _ => None,
+            },
+        }
+    }
+
+    pub(crate) fn parse(tokens: &[OsString]) -> anyhow::Result<Self> {
+        if tokens.first().and_then(|token| token.to_str()) != Some("where") {
+            bail!("expected where clause");
+        }
+        let values = tokens.iter()
+            .map(|token| token.to_str()
+                .map(str::to_owned)
+                .context("where clause tokens must be valid UTF-8"))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let expression = parse_where_clause_tokens(&values).map_err(|diagnostics| {
+            anyhow::Error::msg(
+                diagnostics.into_iter()
+                    .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            )
+        })?;
+        Self::from_core(expression)
+    }
 }
-struct WhereParser<'a>{tokens:&'a [OsString],index:usize}
-impl WhereParser<'_>{
- fn peek(&self)->Option<&str>{self.tokens.get(self.index).and_then(|v|v.to_str())}
- fn parse_or(&mut self)->anyhow::Result<WhereExpr>{
-  let mut expression=self.parse_and()?;
-  while self.peek()==Some("or"){
-   self.index+=1;
-   let right=self.parse_and()?;
-   expression=WhereExpr::Or(Box::new(expression),Box::new(right));
-  }
-  Ok(expression)
- }
- fn parse_and(&mut self)->anyhow::Result<WhereExpr>{
-  let mut expression=self.parse_primary()?;
-  while self.peek()==Some("and"){
-   self.index+=1;
-   let right=self.parse_primary()?;
-   expression=WhereExpr::And(Box::new(expression),Box::new(right));
-  }
-  Ok(expression)
- }
- fn parse_primary(&mut self)->anyhow::Result<WhereExpr>{
-  if self.peek()==Some("("){
-   self.index+=1;
-   let expression=self.parse_or()?;
-   if self.peek()!=Some(")"){bail!("unclosed '(' in where clause; add a matching ')'")}
-   self.index+=1;
-   return Ok(expression)
-  }
-  if self.peek()==Some(")"){bail!("unexpected ')' in where clause")}
-  let field=self.peek().context("where clause is missing a field")?.to_owned();
-  let operator=self.tokens.get(self.index+1).and_then(|v|v.to_str()).context("where predicate is missing an operator")?.to_owned();
-  let value=self.tokens.get(self.index+2).and_then(|v|v.to_str()).context("where predicate is missing a value")?.to_owned();
-  if value.is_empty()||value=="("||value==")"{bail!("where predicate value cannot be empty or a parenthesis")}
-  self.index+=3;
-  let predicate=match field.as_str(){
-   "type" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Kind(normalize_kind(&value)),
-   "name"|"path"|"location"=>{let op=if matches!(operator.as_str(),"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(&operator).context("name/location operators: =, contains, starts-with, ends-with")?};if field=="name"{WherePredicate::Name(op,value)}else{WherePredicate::Path(op,value)}},
-   _ if field.starts_with("attribute.")=>{
-    let key=field.trim_start_matches("attribute.");
-    if key.is_empty(){bail!("attribute predicate requires a key, for example attribute.status = active")}
-    let op=if matches!(operator.as_str(),"="|"=="){MatchOperator::Equals}else{MatchOperator::parse(&operator).context("attribute operators: =, contains, starts-with, ends-with")?};
-    WherePredicate::Attribute(key.to_owned(),op,value)
-   },
-   "extension" if matches!(operator.as_str(),"="|"==")=>WherePredicate::Extension(value.trim_start_matches('.').into()),
-   "size"=>WherePredicate::Size(CompareOperator::parse(&operator).context("size operators: =, >, >=, <, <=")?,parse_size(&value)?),
-   "modified"=>WherePredicate::Modified(CompareOperator::parse(&operator).context("modified operators: =, >, >=, <, <=")?,parse_age(&value)?),
-   _=>bail!("unsupported where predicate '{field} {operator}'. Fields: type, name, location, attribute.KEY, extension, size, modified"),
-  };
-  Ok(WhereExpr::Predicate(predicate))
- }
+
+fn parse_match_operator(operator: &str) -> anyhow::Result<MatchOperator> {
+    match operator {
+        "=" | "==" => Ok(MatchOperator::Equals),
+        other => MatchOperator::parse(other)
+            .with_context(|| format!("unsupported text comparison operator '{other}'")),
+    }
 }
+
 fn normalize_kind(value: &str) -> String {
     match value {
         "dir" => "directory".to_owned(),
