@@ -351,7 +351,13 @@ mod tests {
         plan.push(PlannedOperation { provider: "failing".into(), request: OperationRequest::new(OperationKind::Discover) });
         let events = Arc::new(Events::default());
         let control = ExecutionControl::new().with_event_sink(events.clone());
-        assert!(engine.execute_with_control(&plan, &control).is_err());
+        let error = engine.execute_with_control(&plan, &control).unwrap_err();
+        let failure = error.downcast_ref::<ExecutionFailure>().unwrap();
+        assert_eq!(failure.kind, ExecutionFailureKind::ProviderExecution);
+        assert_eq!(failure.retry, RetryDisposition::ReconcileBeforeRetry);
+        assert_eq!(failure.step_index, Some(0));
+        assert_eq!(failure.provider.as_deref(), Some("failing"));
+        assert_eq!(failure.completed_steps, 0);
         let captured = events.0.lock().unwrap();
         assert!(matches!(captured.last(), Some(ExecutionEvent::StepFailed {
             step_index: 0, provider, operation: OperationKind::Discover, error, ..
@@ -447,5 +453,31 @@ mod tests {
         assert_eq!(failure.retry, RetryDisposition::Never);
         Ok(())
     }
+
+    #[test]
+    fn preflight_rejection_is_typed_and_guaranteed_not_retryable() -> anyhow::Result<()> {
+        struct CountingProvider(Arc<std::sync::atomic::AtomicUsize>);
+        impl ResourceProvider for CountingProvider {
+            fn id(&self) -> &str { "read-only" }
+            fn capabilities(&self) -> ProviderCapabilities { ProviderCapabilities::new([OperationKind::Read]) }
+            fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(Vec::new())
+            }
+        }
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(Arc::new(CountingProvider(calls.clone())))?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation { provider: "read-only".into(), request: OperationRequest::new(OperationKind::Delete) });
+        let error = engine.execute_with_control(&plan, &ExecutionControl::new()).unwrap_err();
+        let failure = error.downcast_ref::<ExecutionFailure>().unwrap();
+        assert_eq!(failure.kind, ExecutionFailureKind::PlanRejected);
+        assert_eq!(failure.retry, RetryDisposition::Never);
+        assert_eq!(failure.completed_steps, 0);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        Ok(())
+    }
+
 
 }
