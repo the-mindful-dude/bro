@@ -262,6 +262,121 @@ pub fn resume_resource_move(
     }
 }
 
+
+
+/// Host-owned persistence contract for pending cross-provider move sagas.
+///
+/// Implementations should make save_pending atomic per operation ID and retain
+/// records across process restarts. Bro deliberately does not choose a
+/// database, filesystem format, encryption policy, or retention policy.
+pub trait MoveJournalStore: Send + Sync {
+    fn save_pending(&self, journal: &ResourceMoveJournal) -> anyhow::Result<()>;
+    fn load_pending(&self, operation_id: &str) -> anyhow::Result<Option<ResourceMoveJournal>>;
+    fn list_pending(&self) -> anyhow::Result<Vec<ResourceMoveJournal>>;
+    fn remove_pending(&self, operation_id: &str) -> anyhow::Result<bool>;
+}
+
+/// Thread-safe in-memory journal store for tests and ephemeral hosts.
+/// It is not durable across process restarts.
+#[derive(Default)]
+pub struct InMemoryMoveJournalStore {
+    records: std::sync::Mutex<std::collections::BTreeMap<String, ResourceMoveJournal>>,
+}
+
+impl MoveJournalStore for InMemoryMoveJournalStore {
+    fn save_pending(&self, journal: &ResourceMoveJournal) -> anyhow::Result<()> {
+        anyhow::ensure!(!journal.operation_id.trim().is_empty(), "move journal operation id cannot be empty");
+        let mut records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
+        if let Some(existing) = records.get(&journal.operation_id) {
+            anyhow::ensure!(existing == journal, "operation id '{}' is already associated with a different move journal", journal.operation_id);
+            return Ok(());
+        }
+        records.insert(journal.operation_id.clone(), journal.clone());
+        Ok(())
+    }
+
+    fn load_pending(&self, operation_id: &str) -> anyhow::Result<Option<ResourceMoveJournal>> {
+        let records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
+        Ok(records.get(operation_id).cloned())
+    }
+
+    fn list_pending(&self) -> anyhow::Result<Vec<ResourceMoveJournal>> {
+        let records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
+        Ok(records.values().cloned().collect())
+    }
+
+    fn remove_pending(&self, operation_id: &str) -> anyhow::Result<bool> {
+        let mut records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
+        Ok(records.remove(operation_id).is_some())
+    }
+}
+
+/// Result of starting a move with host-owned journal persistence enabled.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ManagedMoveOutcome {
+    Completed(ResourceMoveReceipt),
+    PendingPersisted(ResourceMovePending),
+    PendingUnpersisted { pending: ResourceMovePending, persistence_error: String },
+}
+
+/// Result of attempting recovery for one stored journal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MoveRecoveryAttempt {
+    Completed { receipt: ResourceMoveReceipt, journal_removed: bool },
+    StillPending(ResourceMovePending),
+    JournalRemovalFailed { receipt: ResourceMoveReceipt, error: String },
+}
+
+/// Execute a move and persist any partial-completion journal before returning.
+///
+/// A persistence failure is explicit and includes the complete journal. The
+/// caller must retain that value and alert an operator; a plain error would
+/// hide the committed destination and the still-existing source.
+pub fn move_resource_content_managed(
+    engine: &dyn ExecutionEngine,
+    store: &dyn MoveJournalStore,
+    operation_id: impl Into<String>,
+    source: ResourceDescriptor,
+    destination: ResourceDescriptor,
+) -> anyhow::Result<ManagedMoveOutcome> {
+    match move_resource_content(engine, operation_id, source, destination)? {
+        ResourceMoveOutcome::Completed(receipt) => Ok(ManagedMoveOutcome::Completed(receipt)),
+        ResourceMoveOutcome::SourceRetained(pending) => {
+            match store.save_pending(&pending.journal) {
+                Ok(()) => Ok(ManagedMoveOutcome::PendingPersisted(pending)),
+                Err(error) => Ok(ManagedMoveOutcome::PendingUnpersisted {
+                    pending,
+                    persistence_error: format!("{error:#}"),
+                }),
+            }
+        }
+    }
+}
+
+/// Retry every stored move journal once and remove only successfully completed records.
+///
+/// Failed recovery attempts remain in the store. A journal-removal failure is
+/// reported separately because the resource move itself has already completed.
+pub fn recover_pending_moves(
+    engine: &dyn ExecutionEngine,
+    store: &dyn MoveJournalStore,
+) -> anyhow::Result<Vec<(String, MoveRecoveryAttempt)>> {
+    let journals = store.list_pending()?;
+    let mut attempts = Vec::with_capacity(journals.len());
+    for journal in journals {
+        let operation_id = journal.operation_id.clone();
+        let attempt = match resume_resource_move(engine, journal) {
+            ResourceMoveOutcome::SourceRetained(pending) => MoveRecoveryAttempt::StillPending(pending),
+            ResourceMoveOutcome::Completed(receipt) => match store.remove_pending(&operation_id) {
+                Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
+                Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
+            },
+        };
+        attempts.push((operation_id, attempt));
+    }
+    Ok(attempts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,118 +575,4 @@ mod tests {
         assert!(engine.has_resource("source-store", "source"));
     }
 
-}
-
-
-/// Host-owned persistence contract for pending cross-provider move sagas.
-///
-/// Implementations should make save_pending atomic per operation ID and retain
-/// records across process restarts. Bro deliberately does not choose a
-/// database, filesystem format, encryption policy, or retention policy.
-pub trait MoveJournalStore: Send + Sync {
-    fn save_pending(&self, journal: &ResourceMoveJournal) -> anyhow::Result<()>;
-    fn load_pending(&self, operation_id: &str) -> anyhow::Result<Option<ResourceMoveJournal>>;
-    fn list_pending(&self) -> anyhow::Result<Vec<ResourceMoveJournal>>;
-    fn remove_pending(&self, operation_id: &str) -> anyhow::Result<bool>;
-}
-
-/// Thread-safe in-memory journal store for tests and ephemeral hosts.
-/// It is not durable across process restarts.
-#[derive(Default)]
-pub struct InMemoryMoveJournalStore {
-    records: std::sync::Mutex<std::collections::BTreeMap<String, ResourceMoveJournal>>,
-}
-
-impl MoveJournalStore for InMemoryMoveJournalStore {
-    fn save_pending(&self, journal: &ResourceMoveJournal) -> anyhow::Result<()> {
-        anyhow::ensure!(!journal.operation_id.trim().is_empty(), "move journal operation id cannot be empty");
-        let mut records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
-        if let Some(existing) = records.get(&journal.operation_id) {
-            anyhow::ensure!(existing == journal, "operation id '{}' is already associated with a different move journal", journal.operation_id);
-            return Ok(());
-        }
-        records.insert(journal.operation_id.clone(), journal.clone());
-        Ok(())
-    }
-
-    fn load_pending(&self, operation_id: &str) -> anyhow::Result<Option<ResourceMoveJournal>> {
-        let records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
-        Ok(records.get(operation_id).cloned())
-    }
-
-    fn list_pending(&self) -> anyhow::Result<Vec<ResourceMoveJournal>> {
-        let records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
-        Ok(records.values().cloned().collect())
-    }
-
-    fn remove_pending(&self, operation_id: &str) -> anyhow::Result<bool> {
-        let mut records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
-        Ok(records.remove(operation_id).is_some())
-    }
-}
-
-/// Result of starting a move with host-owned journal persistence enabled.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ManagedMoveOutcome {
-    Completed(ResourceMoveReceipt),
-    PendingPersisted(ResourceMovePending),
-    PendingUnpersisted { pending: ResourceMovePending, persistence_error: String },
-}
-
-/// Result of attempting recovery for one stored journal.
-#[derive(Debug, Clone, PartialEq)]
-pub enum MoveRecoveryAttempt {
-    Completed { receipt: ResourceMoveReceipt, journal_removed: bool },
-    StillPending(ResourceMovePending),
-    JournalRemovalFailed { receipt: ResourceMoveReceipt, error: String },
-}
-
-/// Execute a move and persist any partial-completion journal before returning.
-///
-/// A persistence failure is explicit and includes the complete journal. The
-/// caller must retain that value and alert an operator; a plain error would
-/// hide the committed destination and the still-existing source.
-pub fn move_resource_content_managed(
-    engine: &dyn ExecutionEngine,
-    store: &dyn MoveJournalStore,
-    operation_id: impl Into<String>,
-    source: ResourceDescriptor,
-    destination: ResourceDescriptor,
-) -> anyhow::Result<ManagedMoveOutcome> {
-    match move_resource_content(engine, operation_id, source, destination)? {
-        ResourceMoveOutcome::Completed(receipt) => Ok(ManagedMoveOutcome::Completed(receipt)),
-        ResourceMoveOutcome::SourceRetained(pending) => {
-            match store.save_pending(&pending.journal) {
-                Ok(()) => Ok(ManagedMoveOutcome::PendingPersisted(pending)),
-                Err(error) => Ok(ManagedMoveOutcome::PendingUnpersisted {
-                    pending,
-                    persistence_error: format!("{error:#}"),
-                }),
-            }
-        }
-    }
-}
-
-/// Retry every stored move journal once and remove only successfully completed records.
-///
-/// Failed recovery attempts remain in the store. A journal-removal failure is
-/// reported separately because the resource move itself has already completed.
-pub fn recover_pending_moves(
-    engine: &dyn ExecutionEngine,
-    store: &dyn MoveJournalStore,
-) -> anyhow::Result<Vec<(String, MoveRecoveryAttempt)>> {
-    let journals = store.list_pending()?;
-    let mut attempts = Vec::with_capacity(journals.len());
-    for journal in journals {
-        let operation_id = journal.operation_id.clone();
-        let attempt = match resume_resource_move(engine, journal) {
-            ResourceMoveOutcome::SourceRetained(pending) => MoveRecoveryAttempt::StillPending(pending),
-            ResourceMoveOutcome::Completed(receipt) => match store.remove_pending(&operation_id) {
-                Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
-                Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
-            },
-        };
-        attempts.push((operation_id, attempt));
-    }
-    Ok(attempts)
 }
