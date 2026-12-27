@@ -35,7 +35,7 @@ pub trait ExecutionEngine: Send + Sync {
         &self,
         _operation: &PlannedOperation,
     ) -> anyhow::Result<ProviderOperationStatus> {
-        Ok(ProviderOperationStatus::Unknown)
+        Ok(ProviderOperationStatus::Unsupported)
     }
 
     /// Execute with cooperative cancellation, a monotonic deadline, and
