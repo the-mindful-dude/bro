@@ -402,6 +402,64 @@ mod tests {
         assert!(engine.has_resource("source-store", "source"));
         assert_eq!(engine.bytes("archive-store", "destination"), None);
     }
+
+    #[test]
+    fn managed_move_persists_pending_journal_and_startup_recovery_removes_it() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![4, 0, 5, 255]);
+        let store = InMemoryMoveJournalStore::default();
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let outcome = move_resource_content_managed(
+            &engine, &store, "managed-001", source.clone(), destination,
+        ).unwrap();
+        let ManagedMoveOutcome::PendingPersisted(pending) = outcome else {
+            panic!("expected persisted pending move");
+        };
+        assert_eq!(store.load_pending("managed-001").unwrap(), Some(pending.journal.clone()));
+        assert!(engine.has_resource("source-store", "source"));
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let attempts = recover_pending_moves(&engine, &store).unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert!(matches!(&attempts[0].1, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
+        assert!(!engine.has_resource("source-store", "source"));
+        assert!(store.list_pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn journal_store_rejects_reusing_operation_id_for_another_move() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![1]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let ResourceMoveOutcome::SourceRetained(pending) =
+            move_resource_content(&engine, "collision-001", source.clone(), destination).unwrap()
+        else { panic!("expected pending move") };
+        let store = InMemoryMoveJournalStore::default();
+        store.save_pending(&pending.journal).unwrap();
+        let mut conflicting = pending.journal.clone();
+        conflicting.bytes += 1;
+        assert!(store.save_pending(&conflicting).is_err());
+        assert_eq!(store.load_pending("collision-001").unwrap(), Some(pending.journal));
+    }
+
+    #[test]
+    fn recovery_rejects_tampered_provider_ownership_before_deletion() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![6, 7]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let ResourceMoveOutcome::SourceRetained(pending) =
+            move_resource_content(&engine, "tampered-001", source.clone(), destination).unwrap()
+        else { panic!("expected pending move") };
+        let mut journal = pending.journal;
+        journal.source_provider = "attacker-controlled-provider".into();
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let outcome = resume_resource_move(&engine, journal);
+        let ResourceMoveOutcome::SourceRetained(retained) = outcome else {
+            panic!("tampered journal must not complete");
+        };
+        assert!(retained.reason.contains("does not match source resource ownership"));
+        assert!(engine.has_resource("source-store", "source"));
+    }
+
 }
 
 
@@ -516,68 +574,4 @@ pub fn recover_pending_moves(
         attempts.push((operation_id, attempt));
     }
     Ok(attempts)
-
-    #[test]
-    fn managed_move_persists_pending_journal_and_startup_recovery_removes_it() {
-        let (source, destination) = resources();
-        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![4, 0, 5, 255]);
-        let store = InMemoryMoveJournalStore::default();
-        engine.fail_delete.store(true, Ordering::SeqCst);
-
-        let outcome = move_resource_content_managed(
-            &engine, &store, "managed-001", source.clone(), destination,
-        ).unwrap();
-        let ManagedMoveOutcome::PendingPersisted(pending) = outcome else {
-            panic!("expected persisted pending move");
-        };
-        assert_eq!(store.load_pending("managed-001").unwrap(), Some(pending.journal.clone()));
-        assert!(engine.has_resource("source-store", "source"));
-
-        engine.fail_delete.store(false, Ordering::SeqCst);
-        let attempts = recover_pending_moves(&engine, &store).unwrap();
-        assert_eq!(attempts.len(), 1);
-        assert!(matches!(
-            &attempts[0].1,
-            MoveRecoveryAttempt::Completed { journal_removed: true, .. }
-        ));
-        assert!(!engine.has_resource("source-store", "source"));
-        assert!(store.list_pending().unwrap().is_empty());
-    }
-
-    #[test]
-    fn journal_store_rejects_reusing_operation_id_for_another_move() {
-        let (source, destination) = resources();
-        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![1]);
-        engine.fail_delete.store(true, Ordering::SeqCst);
-        let ResourceMoveOutcome::SourceRetained(pending) =
-            move_resource_content(&engine, "collision-001", source.clone(), destination).unwrap()
-        else { panic!("expected pending move") };
-        let store = InMemoryMoveJournalStore::default();
-        store.save_pending(&pending.journal).unwrap();
-        let mut conflicting = pending.journal.clone();
-        conflicting.bytes += 1;
-        assert!(store.save_pending(&conflicting).is_err());
-        assert_eq!(store.load_pending("collision-001").unwrap(), Some(pending.journal));
-    }
-
-
-    #[test]
-    fn recovery_rejects_tampered_provider_ownership_before_deletion() {
-        let (source, destination) = resources();
-        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![6, 7]);
-        engine.fail_delete.store(true, Ordering::SeqCst);
-        let ResourceMoveOutcome::SourceRetained(pending) =
-            move_resource_content(&engine, "tampered-001", source.clone(), destination).unwrap()
-        else { panic!("expected pending move") };
-        let mut journal = pending.journal;
-        journal.source_provider = "attacker-controlled-provider".into();
-        engine.fail_delete.store(false, Ordering::SeqCst);
-        let outcome = resume_resource_move(&engine, journal);
-        let ResourceMoveOutcome::SourceRetained(retained) = outcome else {
-            panic!("tampered journal must not complete");
-        };
-        assert!(retained.reason.contains("does not match source resource ownership"));
-        assert!(engine.has_resource("source-store", "source"));
-    }
-
 }
