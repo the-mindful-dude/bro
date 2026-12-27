@@ -89,7 +89,7 @@ central dispatcher, or coupling the language frontend to a provider. Handlers
 receive the application context and a validated `CommandInvocation`; they do
 not receive raw shell tokens or Clap argument structs.
 
-Built-in resource and recovery handlers are independently registered by canonical command identity rather than sharing a monolithic execution match. A registered host adapter takes precedence over the built-in handler, allowing hosts and integrations to replace behavior incrementally. Config and environment commands are registered as built-in invocation adapters over a shared synchronized configuration store; shell completion remains CLI-owned. The legacy Clap fallback is limited to command families without a semantic invocation adapter. This seam is separate from the replaceable
+Built-in resource and recovery handlers live in the application adapter module and are independently registered by canonical command identity rather than sharing a monolithic execution match. A registered host adapter takes precedence over the built-in handler, allowing hosts and integrations to replace behavior incrementally. Config and environment commands are registered as built-in invocation adapters over a shared synchronized configuration store; shell completion remains CLI-owned. The legacy Clap fallback is limited to command families without a semantic invocation adapter. This seam is separate from the replaceable
 provider execution engine: command adapters own command-level orchestration,
 while execution engines own execution of provider operation plans.
 
