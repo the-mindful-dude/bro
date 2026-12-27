@@ -34,7 +34,7 @@ const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const READ_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_DRAIN_TIMEOUT_MS: u64 = 600_000;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 enum IpcRequest {
     Initialize {
@@ -64,7 +64,7 @@ enum IpcRequest {
     },
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum IpcResponse {
     Initialize {
@@ -359,12 +359,12 @@ fn write_response(writer: &mut UnixStream, response: &IpcResponse) -> std::io::R
 mod tests {
     use super::*;
     use crate::{
-        XironExecutorAdapter, XironHostCapabilities, XironResumeRequest,
+        XironExecutorAdapter, XironHostCapabilities,
         XIRON_EXECUTOR_PROTOCOL_VERSION,
     };
     use execution::{ExecutionEngine, ExecutionStepResult};
-    use provider::{ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, OperationKind, PlannedOperation, ProviderOperationStatus};
-    use std::{collections::BTreeMap, sync::atomic::{AtomicUsize, Ordering}};
+    use provider::{ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, PlannedOperation, ProviderOperationStatus};
+    use std::{collections::BTreeMap, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
 
     struct TestEngine { calls: AtomicUsize }
     impl ExecutionEngine for TestEngine {
