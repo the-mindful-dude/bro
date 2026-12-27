@@ -32,3 +32,8 @@ Cross-provider move orchestration belongs to `execution`, not an individual prov
 ## Idempotency implementation and conformance
 
 The reference `MemoryProvider` implements keyed Create, Copy, Move, Delete, and Write operations. It serializes a keyed mutation with recording its completed result, replays that result for identical requests, rejects reuse with different request content, and does not cache failed operations. This guarantee is process-local because the provider itself is ephemeral; it is not a production durability claim. Persistent providers must commit their mutation and idempotency result atomically in their own transactional backend. `provider::testing::run_provider_idempotency_conformance` exercises sequential retries, concurrent retries, and conflicting-key rejection against disposable provider instances.
+
+
+## Cooperative operation controls
+
+The ResourceProvider::execute_with_control method exposes the provider-owned ProviderOperationControl contract. Providers with long-running operations should override it and poll control.check() during blocking loops, retries, streaming, and I/O. Cancellation tokens are cloneable across host and provider threads; deadlines use monotonic time. The default adapter checks before entering legacy provider code and intentionally does not reinterpret a completed legacy mutation as a cancellation failure. Providers must stop before reporting success when they observe cancellation themselves.
