@@ -280,6 +280,8 @@ impl ProviderExecutionOutput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ProviderOperationStatus {
+    /// This provider/engine does not implement status reconciliation.
+    Unsupported,
     /// The provider has no record for this key; this does not prove that an
     /// uncooperative/legacy provider never committed the operation.
     Unknown,
@@ -348,7 +350,7 @@ pub trait ResourceProvider: Send + Sync {
         &self,
         _operation: &PlannedOperation,
     ) -> anyhow::Result<ProviderOperationStatus> {
-        Ok(ProviderOperationStatus::Unknown)
+        Ok(ProviderOperationStatus::Unsupported)
     }
 
     /// Execute an operation that may return opaque resource content.
