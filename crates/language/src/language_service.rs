@@ -41,7 +41,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    fn error(code: &str, message: impl Into<String>, range: TextRange, help: Option<&str>) -> Self {
+    pub fn error(code: &str, message: impl Into<String>, range: TextRange, help: Option<&str>) -> Self {
         Self {
             code: code.to_owned(),
             severity: Severity::Error,
