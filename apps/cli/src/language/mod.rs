@@ -349,3 +349,50 @@ pub(crate) fn hoist_global_options(mut segments: Vec<Vec<OsString>>) -> (Vec<Vec
     (segments, globals)
 }
 
+
+
+#[cfg(test)]
+mod command_schema_integration_tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<OsString> {
+        values.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn pipeline_stage_parser_uses_language_owned_schemas() {
+        assert!(matches!(PipelineStage::parse(&args(&["take", "5"])).unwrap(), PipelineStage::Take(5)));
+        assert!(matches!(PipelineStage::parse(&args(&["sort", "name"])).unwrap(), PipelineStage::Sort(SortField::Name, SortDirection::Ascending)));
+        assert!(matches!(PipelineStage::parse(&args(&["sort", "path", "desc"])).unwrap(), PipelineStage::Sort(SortField::Path, SortDirection::Descending)));
+        assert!(matches!(PipelineStage::parse(&args(&["delete"])).unwrap(), PipelineStage::Delete(None)));
+        assert!(matches!(PipelineStage::parse(&args(&["delete", "dir"])).unwrap(), PipelineStage::Delete(Some(kind)) if kind == "directory"));
+    }
+
+    #[test]
+    fn pipeline_stage_schema_rejects_bad_arity_and_invalid_values() {
+        assert!(PipelineStage::parse(&args(&["take"])).is_err());
+        assert!(PipelineStage::parse(&args(&["take", "-1"])).is_err());
+        assert!(PipelineStage::parse(&args(&["sort", "modified"])).is_err());
+        assert!(PipelineStage::parse(&args(&["reverse", "extra"])).is_err());
+        assert!(PipelineStage::parse(&args(&["copy", "from", "destination"])).is_err());
+    }
+
+    #[test]
+    fn pipeline_create_rejects_paths_instead_of_child_names() {
+        assert!(PipelineStage::parse(&args(&["create", "file", "../outside.txt"])).is_err());
+        assert!(PipelineStage::parse(&args(&["create", "file", "nested/name.txt"])).is_err());
+        assert!(matches!(PipelineStage::parse(&args(&["create", "dir", "child"])).unwrap(),
+            PipelineStage::Create(kind, name) if kind == "directory" && name == PathBuf::from("child")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_arguments_preserve_non_utf8_os_strings() {
+        use std::os::unix::ffi::OsStringExt;
+        let destination = OsString::from_vec(vec![b'n', b'a', b'm', b'e', 0xff]);
+        let stage = PipelineStage::parse(&vec![
+            OsString::from("copy"), OsString::from("to"), destination.clone(),
+        ]).unwrap();
+        assert!(matches!(stage, PipelineStage::CopyTo(path) if path.as_os_str() == destination));
+    }
+}
