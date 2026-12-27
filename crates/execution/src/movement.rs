@@ -137,10 +137,12 @@ pub fn move_resource_content(
     let destination_probe = OperationRequest::new(OperationKind::Write)
         .with_inputs([destination.clone()])
         .with_payloads([ResourcePayload::new(&destination.id, Vec::new())?]);
+    let destination_verify = OperationRequest::new(OperationKind::Read).with_inputs([destination.clone()]);
     let source_delete = OperationRequest::new(OperationKind::Delete).with_inputs([source.clone()]);
     let mut preflight = ExecutionPlan::new();
     preflight.push(PlannedOperation { provider: source_provider.clone(), request: source_read.clone() });
     preflight.push(PlannedOperation { provider: destination_provider.clone(), request: destination_probe });
+    preflight.push(PlannedOperation { provider: destination_provider.clone(), request: destination_verify });
     preflight.push(PlannedOperation { provider: source_provider.clone(), request: source_delete });
     engine.preview(&preflight).context("cross-provider move preflight failed")?;
 
@@ -236,7 +238,7 @@ pub fn resume_resource_move(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use provider::{ExecutionPlanStepPreview, ExecutionStepResult};
+    use provider::{ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult};
     use serde_json::Map;
     use std::{collections::BTreeMap, sync::{Mutex, atomic::{AtomicBool, Ordering}}};
 
