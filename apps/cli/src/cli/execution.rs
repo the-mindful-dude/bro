@@ -364,7 +364,7 @@ mod invocation_adapter_tests {
         assert_eq!(get.data.as_ref().unwrap()["value"], 30);
 
         let list = execute_config_invocation("list", None, None, &mut config, &path);
-        assert_eq!(list.data.as_ref().unwrap()["recovery.retention_days"], 30);
+        assert_eq!(list.data.as_ref().unwrap()["recovery"]["retention_days"], 30);
 
         let persisted = ConfigFile::load(&path)?;
         assert_eq!(persisted.get_setting("recovery.retention_days").and_then(Value::as_u64), Some(30));
