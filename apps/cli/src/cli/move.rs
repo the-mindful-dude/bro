@@ -11,6 +11,8 @@ pub(crate) struct MoveArgs {
     #[command(subcommand)] action: Option<MoveCommands>,
     #[arg(value_name = "PATH", num_args = 1..)] paths: Vec<PathBuf>,
     #[arg(short, long, value_name = "DESTINATION")] to: Option<PathBuf>,
+    /// Require the provider resource kind for every source.
+    #[arg(long, value_name = "KIND")] kind: Option<String>,
 }
 #[derive(Debug, Subcommand)]
 enum MoveCommands {
