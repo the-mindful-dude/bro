@@ -36,9 +36,11 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Keep resource-kind constraints provider-neutral; validate presence in the language and defer supported-kind decisions to providers.
 - [x] Converge source-text AST construction and shell-token compatibility parsing on the same typed command invocation model through `analyze_commands` and `parse_command_tokens`.
 - [x] Route primary CLI command segments through shared language semantic validation after Clap decoding; preserve original OS strings for execution and keep Clap as the terminal argument decoder.
+- [x] Allow language frontends to contribute command catalogs; compose selected catalogs in immutable language profiles, reject ambiguous command ownership, and support explicit host overrides.
+- [x] Normalize omitted command options through schema-validated defaults in the shared `CommandInvocation` model.
 - [ ] Define stable diagnostic codes, related locations, severity, and machine-readable fixes.
 - [ ] Add valid, invalid, and incomplete golden fixtures for every command family.
-- [ ] Prove CLI and editor analysis agree for the same source programs.
+- [ ] Replace the remaining Clap-typed command adapter inputs with direct `CommandInvocation` consumption so execution adapters no longer reinterpret command semantics.\n- [ ] Prove CLI and editor analysis agree for the same source programs.
 - [ ] Keep parsing and analysis side-effect-free.
 
 ## Phase 2 — Language packages and isolated profiles
