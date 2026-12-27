@@ -8,7 +8,7 @@
 use anyhow::Context;
 use execution::{CancellationToken, ExecutionControl, ExecutionEngine, ExecutionFailure};
 use provider::{
-    ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult,
+    ExecutionPlan, ExecutionPlanPreview, ExecutionStepResult,
     OperationKind, PlannedOperation, ProviderOperationStatus,
 };
 use serde::{Deserialize, Serialize};
@@ -234,7 +234,8 @@ impl XironExecutorResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use provider::{ExecutionPlanStepPreview, OperationRequest, ResourceDescriptor};
+    use provider::{ExecutionPlanStepPreview, OperationRequest};
+    use resource::ResourceDescriptor;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct RecordingEngine {
