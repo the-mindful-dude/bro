@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
-# Run the same quality gates used by GitHub Actions for every workspace member.
+# Format the workspace, then run the same correctness gates used by CI.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-echo "==> Formatting"
-cargo fmt --all -- --check
+echo "==> Formatting workspace"
+cargo fmt --all
 
 echo "==> Checking workspace targets"
 cargo check --workspace --all-targets
