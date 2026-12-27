@@ -44,7 +44,7 @@ impl FilesystemMoveJournalStore {
     fn lock(&self) -> anyhow::Result<File> {
         self.ensure_directory()?;
         let path = self.directory.join(".store.lock");
-        let file = OpenOptions::new().create(true).read(true).write(true).open(&path)
+        let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path)
             .with_context(|| format!("open move journal lock '{}'", path.display()))?;
         file.lock_exclusive().with_context(|| format!("lock move journal store '{}'", self.directory.display()))?;
         Ok(file)
