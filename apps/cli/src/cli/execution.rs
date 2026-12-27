@@ -153,10 +153,10 @@ pub(crate) fn execute_pipeline_with_engine(
     validate_pipeline_plan(&first, &stages)?;
     let uses_default_engine = supplied_engine.is_none();
 
-    // Resolve every provider-backed stage before the first command can mutate
-    // resources. The preview uses empty inputs because pipeline outputs are
-    // data-dependent; actual ownership and resource validation is repeated
-    // against each stage's live inputs immediately before execution.
+    // The engine is host-selected. Provider ownership is not knowable until
+    // the first command publishes typed resources, so stage preflight is
+    // performed immediately after that output is available and before any
+    // pipeline stage can mutate it.
     let engine: Arc<dyn ExecutionEngine> = if let Some(engine) = supplied_engine {
         engine
     } else {
@@ -165,13 +165,6 @@ pub(crate) fn execute_pipeline_with_engine(
         engine.register_provider(filesystem)?;
         Arc::new(engine)
     };
-    let mut provider_preflight = ExecutionPlan::new();
-    for stage in &stages {
-        if let Some(request) = request_for_stage(stage, &[])? {
-            provider_preflight.push(PlannedOperation { provider: "filesystem".into(), request });
-        }
-    }
-    engine.preview(&provider_preflight)?;
 
     let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
     let first_name = first.name().to_string();
@@ -181,6 +174,7 @@ pub(crate) fn execute_pipeline_with_engine(
         Application::with_execution_engine(context.clone_for_pipeline(), engine.clone()).execute(first)?
     };
     let mut resources = resources_from_report(&current, &first_name)?;
+    preflight_pipeline_stages(engine.as_ref(), &stages, &resources)?;
     let mut final_output = current.output.clone();
     reports.push((first_name, current));
 
@@ -222,6 +216,45 @@ pub(crate) fn execute_pipeline_with_engine(
     combined.data = Some(json!({"stages": stage_data, "result": final_data}));
     combined.output = final_output;
     Ok(combined)
+}
+
+fn preflight_pipeline_stages(
+    engine: &dyn ExecutionEngine,
+    stages: &[PipelineStage],
+    resources: &[ResourceDescriptor],
+) -> anyhow::Result<()> {
+    let Some(provider) = provider_for_pipeline_resources(resources)? else {
+        return Ok(());
+    };
+    let mut plan = ExecutionPlan::new();
+    for stage in stages {
+        if let Some(request) = request_for_stage(stage, &[])? {
+            plan.push(PlannedOperation { provider: provider.to_owned(), request });
+        }
+    }
+    if !plan.steps.is_empty() {
+        engine.preview(&plan)?;
+    }
+    Ok(())
+}
+
+fn provider_for_pipeline_resources(resources: &[ResourceDescriptor]) -> anyhow::Result<Option<&str>> {
+    let mut provider = None;
+    for resource in resources {
+        let owner = resource.provider.as_deref().with_context(|| {
+            format!("pipeline resource '{}' has no provider owner", resource.id)
+        })?;
+        anyhow::ensure!(!owner.trim().is_empty(),
+            "pipeline resource '{}' has an empty provider owner", resource.id);
+        if let Some(selected) = provider {
+            anyhow::ensure!(selected == owner,
+                "pipeline mutation stages cannot operate on resources from multiple providers ('{}' and '{}'); use provider-specific selection or an explicit transfer operation",
+                selected, owner);
+        } else {
+            provider = Some(owner);
+        }
+    }
+    Ok(provider)
 }
 
 fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceDescriptor]) -> anyhow::Result<()> {
@@ -283,14 +316,19 @@ fn execute_pipeline_stage(
         }
         PipelineStage::CopyTo(_) | PipelineStage::MoveTo(_) | PipelineStage::Delete(_)
         | PipelineStage::Create(_, _) | PipelineStage::Write(_) => {
+            let provider = provider_for_pipeline_resources(resources)?
+                .context("provider-backed pipeline stage requires resources with an owner")?;
             let request = request_for_stage(stage, resources)?
-                .context("expected a provider-backed filesystem stage")?;
+                .context("expected a provider-backed pipeline stage")?;
             let mut plan = ExecutionPlan::new();
-            plan.push(PlannedOperation { provider: "filesystem".into(), request });
+            plan.push(PlannedOperation { provider: provider.to_owned(), request });
+            // Revalidate with live inputs immediately before execution. This
+            // catches provider-specific constraints that empty-input preflight
+            // cannot determine (for example resource kinds or destination rules).
             engine.preview(&plan)?;
             let results = engine.execute(&plan)?;
             anyhow::ensure!(results.len() == 1,
-                "filesystem provider returned an unexpected number of execution results");
+                "provider '{}' returned an unexpected number of execution results", provider);
             // The default adapter preserves the CLI report contract. A host
             // engine owns its metadata and is never forced through that schema.
             if use_cli_report_metadata {
