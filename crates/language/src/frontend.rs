@@ -352,7 +352,8 @@ impl LanguageProfile {
     pub fn command_catalog(&self) -> Result<CommandCatalog, LanguageRegistryError> {
         let mut catalog = CommandCatalog::default();
         for (language_id, frontend) in &self.frontends {
-            for schema in frontend.command_catalog().schemas() {
+            let contributed = frontend.command_catalog();
+            for schema in contributed.schemas() {
                 catalog.register(schema.clone()).map_err(|error| LanguageRegistryError::new(
                     "LANG_COMMAND_CONFLICT",
                     format!("language '{language_id}' contributes an incompatible command contract: {error}"),
