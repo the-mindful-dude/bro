@@ -209,3 +209,106 @@ mod tests {
         Ok(())
     }
 }
+    #[test]
+    fn provider_engine_cancels_between_steps_and_reports_partial_progress() -> anyhow::Result<()> {
+        use crate::{CancellationToken, ExecutionEvent, ExecutionEventSink, ExecutionStopReason};
+        use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
+
+        struct CancellingProvider { token: CancellationToken, calls: AtomicUsize }
+        impl ResourceProvider for CancellingProvider {
+            fn id(&self) -> &str { "cancel-provider" }
+            fn capabilities(&self) -> ProviderCapabilities {
+                ProviderCapabilities::new([OperationKind::Discover])
+            }
+            fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                self.token.cancel();
+                Ok(Vec::new())
+            }
+        }
+        #[derive(Default)]
+        struct Events(Mutex<Vec<ExecutionEvent>>);
+        impl ExecutionEventSink for Events {
+            fn on_event(&self, event: &ExecutionEvent) { self.0.lock().unwrap().push(event.clone()); }
+        }
+
+        let token = CancellationToken::new();
+        let provider = Arc::new(CancellingProvider { token: token.clone(), calls: AtomicUsize::new(0) });
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(provider.clone())?;
+        let mut plan = ExecutionPlan::new();
+        for _ in 0..2 {
+            plan.push(PlannedOperation {
+                provider: "cancel-provider".into(),
+                request: OperationRequest::new(OperationKind::Discover),
+            });
+        }
+        let events = Arc::new(Events::default());
+        let control = ExecutionControl::new()
+            .with_cancellation(token)
+            .with_event_sink(events.clone());
+        let error = engine.execute_with_control(&plan, &control).unwrap_err();
+        assert!(error.to_string().contains("Cancelled"));
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+        let captured = events.0.lock().unwrap();
+        assert!(matches!(captured.last(), Some(ExecutionEvent::ExecutionStopped {
+            completed_steps: 1, total_steps: 2, reason: ExecutionStopReason::Cancelled
+        })));
+        Ok(())
+    }
+
+    #[test]
+    fn provider_engine_deadline_prevents_all_provider_side_effects() -> anyhow::Result<()> {
+        use std::time::{Duration, Instant};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct CountingProvider(AtomicUsize);
+        impl ResourceProvider for CountingProvider {
+            fn id(&self) -> &str { "deadline-provider" }
+            fn capabilities(&self) -> ProviderCapabilities { ProviderCapabilities::new([OperationKind::Discover]) }
+            fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(Vec::new())
+            }
+        }
+        let provider = Arc::new(CountingProvider(AtomicUsize::new(0)));
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(provider.clone())?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation { provider: "deadline-provider".into(), request: OperationRequest::new(OperationKind::Discover) });
+        let control = ExecutionControl::new().with_deadline(Instant::now() - Duration::from_millis(1));
+        assert!(engine.execute_with_control(&plan, &control).unwrap_err().to_string().contains("deadline exceeded"));
+        assert_eq!(provider.0.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn provider_engine_emits_failure_event_for_the_failing_step() -> anyhow::Result<()> {
+        use crate::{ExecutionEvent, ExecutionEventSink};
+        use std::sync::Mutex;
+        struct FailingProvider;
+        impl ResourceProvider for FailingProvider {
+            fn id(&self) -> &str { "failing" }
+            fn capabilities(&self) -> ProviderCapabilities { ProviderCapabilities::new([OperationKind::Discover]) }
+            fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+                anyhow::bail!("injected provider failure")
+            }
+        }
+        #[derive(Default)]
+        struct Events(Mutex<Vec<ExecutionEvent>>);
+        impl ExecutionEventSink for Events {
+            fn on_event(&self, event: &ExecutionEvent) { self.0.lock().unwrap().push(event.clone()); }
+        }
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(Arc::new(FailingProvider))?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation { provider: "failing".into(), request: OperationRequest::new(OperationKind::Discover) });
+        let events = Arc::new(Events::default());
+        let control = ExecutionControl::new().with_event_sink(events.clone());
+        assert!(engine.execute_with_control(&plan, &control).is_err());
+        let captured = events.0.lock().unwrap();
+        assert!(matches!(captured.last(), Some(ExecutionEvent::StepFailed {
+            step_index: 0, provider, operation: OperationKind::Discover, error, ..
+        }) if provider == "failing" && error.contains("injected provider failure")));
+        Ok(())
+    }
+
