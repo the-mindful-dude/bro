@@ -358,6 +358,37 @@ mod tests {
         assert!(response.result["preview"]["steps"][0]["idempotency_key"].is_null());
     }
     #[test]
+    fn built_in_provider_engine_commits_and_reconciles_with_the_same_xiron_key() {
+        use execution::ProviderExecutionEngine;
+        use provider::memory::MemoryProvider;
+
+        let memory = Arc::new(MemoryProvider::new());
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(memory.clone()).unwrap();
+        let adapter = XironExecutorAdapter::new(Arc::new(engine));
+        let resource = ResourceDescriptor::new("xiron/managed-item", "record", Some("memory://xiron/managed-item"))
+            .unwrap();
+        let operation = PlannedOperation {
+            provider: "memory".into(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(resource).unwrap()),
+        };
+        let mut plan = ExecutionPlan::new();
+        plan.push(operation.clone());
+
+        let executed = adapter.execute(&context("xiron-logical-op-9", "attempt-1"),
+            &params("execute", Some(plan), None));
+        assert!(executed.is_success(), "{:?}", executed.error);
+        assert_eq!(memory.len().unwrap(), 1);
+
+        let reconciled = adapter.execute(&context("xiron-logical-op-9", "attempt-2"),
+            &params("operation_status", None, Some(operation)));
+        assert!(reconciled.is_success(), "{:?}", reconciled.error);
+        assert_eq!(reconciled.result["status"]["status"], "committed");
+        assert_eq!(memory.len().unwrap(), 1);
+    }
+
+    #[test]
     fn rejects_unknown_actions_and_schema_versions() {
         let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()));
         let unknown = adapter.execute(&context("logical-42", "attempt-1"),
