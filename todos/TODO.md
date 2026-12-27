@@ -29,7 +29,7 @@ The governing design is [docs/architecture/README.md](../docs/architecture/READM
 
 Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](https://github.com/the-mindful-dude/bro/issues/4), [#6](https://github.com/the-mindful-dude/bro/issues/6)
 
-- [ ] Finish command-specific AST nodes for every primary command and pipeline stage; generic AST and command invocation models now validate primary positional and option contracts.
+- [ ] Finish command-specific AST nodes for every primary command and pipeline stage; generic AST and command invocation models now validate primary positional and option contracts, including option-dependent positional layouts.
 - [ ] Move all remaining command-specific grammar and semantic validation into language; `where` and composable pipeline stage validation now use language-owned contracts.
 - [x] Make shell-token `where` parsing a compatibility input adapter over the shared language grammar.
 - [x] Add language-owned command schemas and semantic validation for composable pipeline stages; route the CLI pipeline adapter through those schemas.
@@ -41,7 +41,9 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [ ] Define stable diagnostic codes, related locations, severity, and machine-readable fixes.
 - [ ] Add valid, invalid, and incomplete golden fixtures for every command family.
 - [x] Route primary create, copy, move, delete, find, list, and write execution through the validated `CommandInvocation`; provider requests are constructed from canonical command identity, normalized options, and validated positional values.
+- [x] Add option-dependent positional layouts to command schemas so copy/move distinguish positional source/destination syntax from multi-source `--to` syntax; adapters consume the assigned `source` and `destination` roles.
 - [ ] Migrate restore/recover/config/env and all nested command variants to direct invocation adapters; remove the remaining Clap-typed execution fallback.
+- [ ] Replace the remaining CLI-only resource-kind and nested-subcommand interpretation with explicit language-owned syntax variants while preserving provider-defined resource kinds.
 - [ ] Prove CLI and editor analysis agree for the same source programs.
 - [ ] Keep parsing and analysis side-effect-free.
 
