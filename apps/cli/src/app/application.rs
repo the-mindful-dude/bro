@@ -247,6 +247,57 @@ mod tests {
     }
 
     #[test]
+    fn invocation_adapter_remains_execution_engine_replaceable() -> anyhow::Result<()> {
+        use platform::provider::{ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult, OperationRequest};
+        use platform::language::{builtin_command_catalog, parse_command_tokens};
+        use std::sync::Mutex;
+
+        struct CapturingEngine(Arc<Mutex<Vec<OperationRequest>>>);
+        impl ExecutionEngine for CapturingEngine {
+            fn id(&self) -> &str { "test.invocation-engine" }
+            fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+                plan.validate()?;
+                Ok(ExecutionPlanPreview {
+                    version: plan.version,
+                    steps: plan.steps.iter().enumerate().map(|(index, step)| ExecutionPlanStepPreview {
+                        step_index: index, provider: step.provider.clone(), operation: step.request.kind,
+                        inputs: step.request.inputs.clone(), parameters: step.request.parameters.clone(),
+                    }).collect(),
+                })
+            }
+            fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+                let mut requests = self.0.lock().unwrap();
+                Ok(plan.steps.iter().enumerate().map(|(index, step)| {
+                    requests.push(step.request.clone());
+                    ExecutionStepResult {
+                        step_index: index, provider: step.provider.clone(), output: Vec::new(),
+                        payloads: Vec::new(), metadata: None,
+                    }
+                }).collect())
+            }
+        }
+
+        let temp = tempdir()?;
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let engine: Arc<dyn ExecutionEngine> = Arc::new(CapturingEngine(requests.clone()));
+        let app = Application::with_execution_engine(context(temp.path().to_path_buf(), false, false), engine);
+        let tokens = ["create", "file", "virtual.txt"].map(str::to_owned);
+        let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
+            .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
+        let legacy = Cli::try_parse_from(["bro", "create", "file", "virtual.txt"])?.command;
+        let report = app.execute_invocation(&invocation, legacy)?;
+
+        assert_eq!(report.exit_code, 0);
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].kind, OperationKind::Create);
+        assert_eq!(requests[0].parameters["kind"], "file");
+        assert_eq!(requests[0].parameters["targets"][0], temp.path().join("virtual.txt").to_string_lossy().as_ref());
+        assert!(!temp.path().join("virtual.txt").exists());
+        Ok(())
+    }
+
+    #[test]
     fn language_invocations_drive_create_write_copy_move_and_delete_execution() -> anyhow::Result<()> {
         use platform::language::{builtin_command_catalog, parse_command_tokens};
 
