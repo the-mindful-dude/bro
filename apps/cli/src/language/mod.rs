@@ -434,7 +434,7 @@ mod command_schema_integration_tests {
         assert!(PipelineStage::parse(&args(&["create", "file", "../outside.txt"])).is_err());
         assert!(PipelineStage::parse(&args(&["create", "file", "nested/name.txt"])).is_err());
         assert!(matches!(PipelineStage::parse(&args(&["create", "dir", "child"])).unwrap(),
-            PipelineStage::Create(kind, name) if kind == "directory" && name == PathBuf::from("child")));
+            PipelineStage::Create(kind, name) if kind == "directory" && name.as_os_str() == std::ffi::OsStr::new("child")));
     }
 
     #[cfg(unix)]
@@ -442,7 +442,7 @@ mod command_schema_integration_tests {
     fn path_arguments_preserve_non_utf8_os_strings() {
         use std::os::unix::ffi::OsStringExt;
         let destination = OsString::from_vec(vec![b'n', b'a', b'm', b'e', 0xff]);
-        let stage = PipelineStage::parse(&vec![
+        let stage = PipelineStage::parse(&[
             OsString::from("copy"), OsString::from("to"), destination.clone(),
         ]).unwrap();
         assert!(matches!(stage, PipelineStage::CopyTo(path) if path.as_os_str() == destination));
