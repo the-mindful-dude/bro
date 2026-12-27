@@ -55,14 +55,14 @@ impl ListArgs {
             .collect::<Vec<_>>();
         let (action, path) = match values.as_slice() {
             ["file", rest @ ..] => (
-                Some(ListCommands::File { path: rest.first().map(PathBuf::from) }),
+                Some(ListCommands::File { path: rest.first().map(|path| PathBuf::from(*path)) }),
                 None,
             ),
             ["dir", rest @ ..] | ["directory", rest @ ..] => (
                 Some(ListCommands::Dir { path: rest.first().map(PathBuf::from) }),
                 None,
             ),
-            [path, ..] => (None, Some(PathBuf::from(path))),
+            [path, ..] => (None, Some(PathBuf::from(*path))),
             [] => (None, None),
         };
         Ok(Self { action, path })
