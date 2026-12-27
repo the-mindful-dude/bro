@@ -51,11 +51,13 @@ pub struct ProviderCapabilities {
     operations: BTreeSet<OperationKind>,
     #[serde(default)]
     payload_write: bool,
+    #[serde(default)]
+    idempotent_operations: BTreeSet<OperationKind>,
 }
 
 impl ProviderCapabilities {
     pub fn new(operations: impl IntoIterator<Item = OperationKind>) -> Self {
-        Self { operations: operations.into_iter().collect(), payload_write: false }
+        Self { operations: operations.into_iter().collect(), payload_write: false, idempotent_operations: BTreeSet::new() }
     }
 
     pub fn supports(&self, operation: OperationKind) -> bool {
@@ -68,8 +70,14 @@ impl ProviderCapabilities {
         self
     }
 
-    pub fn supports_payload_write(&self) -> bool {
-        self.payload_write
+    pub fn supports_payload_write(&self) -> bool { self.payload_write }
+
+    /// Advertise provider-enforced deduplication for an operation kind.
+    pub fn with_idempotency(mut self, operation: OperationKind) -> Self {
+        self.idempotent_operations.insert(operation); self
+    }
+    pub fn supports_idempotency(&self, operation: OperationKind) -> bool {
+        self.idempotent_operations.contains(&operation)
     }
 
     pub fn operations(&self) -> impl Iterator<Item = OperationKind> + '_ {
@@ -93,7 +101,7 @@ pub struct OperationRequest {
 
 impl OperationRequest {
     pub fn new(kind: OperationKind) -> Self {
-        Self { kind, inputs: Vec::new(), parameters: Map::new(), payloads: Vec::new() }
+        Self { kind, inputs: Vec::new(), parameters: Map::new(), payloads: Vec::new(), idempotency_key: None }
     }
 
     pub fn with_inputs(mut self, inputs: impl IntoIterator<Item = ResourceDescriptor>) -> Self {
@@ -107,8 +115,10 @@ impl OperationRequest {
     }
 
     pub fn with_payloads(mut self, payloads: impl IntoIterator<Item = ResourcePayload>) -> Self {
-        self.payloads = payloads.into_iter().collect();
-        self
+        self.payloads = payloads.into_iter().collect(); self
+    }
+    pub fn with_idempotency_key(mut self, key: impl Into<String>) -> Self {
+        self.idempotency_key = Some(key.into()); self
     }
 }
 
@@ -162,6 +172,9 @@ impl ExecutionPlan {
                     resource.provider
                 );
                 input_ids.insert(resource.id.as_str());
+            }
+            if let Some(key) = &step.request.idempotency_key {
+                anyhow::ensure!(!key.trim().is_empty(), "execution plan step {} has an empty idempotency key", index + 1);
             }
             if !step.request.payloads.is_empty() {
                 anyhow::ensure!(step.request.kind == OperationKind::Write,
@@ -320,6 +333,10 @@ pub fn plan_operation(
             provider_id
         );
     }
+    if let Some(key) = &request.idempotency_key {
+        anyhow::ensure!(!key.trim().is_empty(), "idempotency key cannot be empty");
+        anyhow::ensure!(provider.capabilities().supports_idempotency(request.kind), "provider '{}' does not guarantee idempotency for '{}' operations", provider_id, request.kind.as_str());
+    }
     if !request.payloads.is_empty() {
         anyhow::ensure!(request.kind == OperationKind::Write,
             "opaque content payloads are only valid on Write operations");
@@ -374,6 +391,7 @@ impl ProviderRegistry {
                     operation: step.request.kind,
                     inputs: step.request.inputs.clone(),
                     parameters: step.request.parameters.clone(),
+                    idempotency_key: step.request.idempotency_key.clone(),
                 }
             }).collect(),
         })
@@ -409,6 +427,9 @@ fn preflight_plan(
                 step.request.kind.as_str(),
                 index + 1
             );
+        }
+        if step.request.idempotency_key.is_some() && !capabilities.supports_idempotency(step.request.kind) {
+            bail!("provider '{}' does not guarantee idempotency for '{}' required by execution plan step {}", step.provider, step.request.kind.as_str(), index + 1);
         }
         if !step.request.payloads.is_empty() && !capabilities.supports_payload_write() {
             bail!("provider '{}' does not support opaque content writes required by execution plan step {}", step.provider, index + 1);
@@ -774,6 +795,41 @@ mod tests {
         assert!(ResourcePayload::new(" ", vec![1]).is_err());
         let payload = ResourcePayload::new("object/1", vec![1]).unwrap();
         assert!(payload.with_media_type(" ").is_err());
+    }
+
+
+    #[test]
+    fn idempotency_keys_are_validated_and_provider_capabilities_are_enforced() -> anyhow::Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let backend = provider("queue", &[OperationKind::Delete], calls.clone());
+        let request = OperationRequest::new(OperationKind::Delete).with_idempotency_key("move-42:delete-source");
+        assert!(plan_operation(&backend, request.clone()).unwrap_err().to_string().contains("does not guarantee idempotency"));
+        let capable = FakeProvider {
+            id: "queue",
+            capabilities: ProviderCapabilities::new([OperationKind::Delete]).with_idempotency(OperationKind::Delete),
+            calls: calls.clone(),
+        };
+        let planned = plan_operation(&capable, request)?;
+        assert_eq!(planned.request.idempotency_key.as_deref(), Some("move-42:delete-source"));
+        let mut plan = ExecutionPlan::new(); plan.push(planned);
+        let decoded: ExecutionPlan = serde_json::from_str(&serde_json::to_string(&plan)?)?;
+        assert_eq!(decoded, plan);
+        let mut invalid = ExecutionPlan::new();
+        invalid.push(PlannedOperation { provider: "queue".into(), request: OperationRequest::new(OperationKind::Delete).with_idempotency_key(" ") });
+        assert!(invalid.validate().unwrap_err().to_string().contains("empty idempotency key"));
+        Ok(())
+    }
+
+    #[test]
+    fn registry_preflight_rejects_idempotency_without_provider_guarantee_before_execution() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let queue: Arc<dyn ResourceProvider> = Arc::new(provider("queue", &[OperationKind::Write], calls.clone()));
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation { provider: "queue".into(), request: OperationRequest::new(OperationKind::Write).with_idempotency_key("request-001") });
+        let registry = HashMap::from([("queue".to_owned(), queue)]);
+        let error = execute_plan(&plan, &registry).unwrap_err();
+        assert!(error.to_string().contains("does not guarantee idempotency"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
 }
