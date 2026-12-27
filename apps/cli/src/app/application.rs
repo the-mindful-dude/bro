@@ -298,13 +298,13 @@ mod tests {
         let report = app.execute_invocation(&invocation, legacy)?;
 
         assert_eq!(report.exit_code, 0);
-        let requests = requests.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].kind, OperationKind::Create);
-        assert_eq!(requests[0].parameters["kind"], "file");
-        assert_eq!(requests[0].parameters["targets"][0], temp.path().join("virtual.txt").to_string_lossy().as_ref());
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert_eq!(captured[0].kind, OperationKind::Create);
+        assert_eq!(captured[0].parameters["kind"], "file");
+        assert_eq!(captured[0].parameters["targets"][0], temp.path().join("virtual.txt").to_string_lossy().as_ref());
         assert!(!temp.path().join("virtual.txt").exists());
-        drop(requests);
+        drop(captured);
 
         let typed_tokens = ["create", "virtual-job", "--kind", "queue_record"].map(str::to_owned);
         let typed_invocation = parse_command_tokens(&typed_tokens, &builtin_command_catalog())
@@ -313,10 +313,10 @@ mod tests {
             "bro", "create", "virtual-job", "--kind", "queue_record",
         ])?.command;
         app.execute_invocation(&typed_invocation, typed_legacy)?;
-        let requests = requests.lock().unwrap();
-        assert_eq!(requests.len(), 2);
-        assert_eq!(requests[1].parameters["kind"], "queue_record");
-        assert_eq!(requests[1].parameters["targets"][0],
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[1].parameters["kind"], "queue_record");
+        assert_eq!(captured[1].parameters["targets"][0],
             temp.path().join("virtual-job").to_string_lossy().as_ref());
         assert!(!temp.path().join("virtual-job").exists());
         Ok(())
