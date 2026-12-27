@@ -73,11 +73,20 @@ pub fn run_provider_conformance(
     let mut names = BTreeSet::new();
     let mut covered = BTreeSet::new();
     let mut results = Vec::with_capacity(cases.len());
+    let mut payload_write_covered = false;
 
     for case in cases {
         anyhow::ensure!(!case.name.trim().is_empty(), "provider conformance case name cannot be empty");
         anyhow::ensure!(names.insert(case.name.as_str()), "duplicate provider conformance case '{}'", case.name);
         let operation = case.request.kind;
+        if !case.request.payloads.is_empty() {
+            anyhow::ensure!(operation == OperationKind::Write,
+                "provider conformance case '{}' supplies content to a non-write operation", case.name);
+            anyhow::ensure!(capabilities.supports_payload_write(),
+                "provider '{}' does not advertise payload-write support required by conformance case '{}'",
+                provider_id, case.name);
+            payload_write_covered = true;
+        }
         anyhow::ensure!(advertised.contains(&operation),
             "provider '{}' does not advertise '{}' required by conformance case '{}'",
             provider_id, operation.as_str(), case.name);
@@ -106,6 +115,8 @@ pub fn run_provider_conformance(
     if !missing.is_empty() {
         bail!("provider '{}' advertises operations without conformance cases: {}", provider_id, missing.join(", "));
     }
+    anyhow::ensure!(!capabilities.supports_payload_write() || payload_write_covered,
+        "provider '{}' advertises payload-write support without a content-write conformance case", provider_id);
     Ok(ProviderConformanceReport { provider: provider_id, covered_operations: covered, results })
 }
 

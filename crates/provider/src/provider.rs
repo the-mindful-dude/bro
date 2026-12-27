@@ -163,6 +163,11 @@ impl ExecutionPlan {
                 );
                 input_ids.insert(resource.id.as_str());
             }
+            if !step.request.payloads.is_empty() {
+                anyhow::ensure!(step.request.kind == OperationKind::Write,
+                    "execution plan step {} supplies content payloads to a non-write operation",
+                    index + 1);
+            }
             let mut payload_ids = BTreeSet::new();
             for payload in &step.request.payloads {
                 payload.validate().with_context(|| format!(
@@ -316,6 +321,8 @@ pub fn plan_operation(
         );
     }
     if !request.payloads.is_empty() {
+        anyhow::ensure!(request.kind == OperationKind::Write,
+            "opaque content payloads are only valid on Write operations");
         anyhow::ensure!(provider.capabilities().supports_payload_write(),
             "provider '{}' does not support opaque content writes", provider_id);
     }
@@ -496,6 +503,32 @@ mod tests {
 
     fn provider(id: &'static str, operations: &[OperationKind], calls: Arc<AtomicUsize>) -> FakeProvider {
         FakeProvider { id, capabilities: ProviderCapabilities::new(operations.iter().copied()), calls }
+    }
+
+    #[test]
+    fn execution_plan_rejects_payloads_on_non_write_or_unrelated_resources() -> anyhow::Result<()> {
+        let resource = ResourceDescriptor::new("record/1", "record", Some("memory://record/1"))?
+            .with_provider("memory");
+        let payload = ResourcePayload::new("record/1", vec![1, 2, 3])?;
+
+        let mut read_plan = ExecutionPlan::new();
+        read_plan.push(PlannedOperation {
+            provider: "memory".into(),
+            request: OperationRequest::new(OperationKind::Read)
+                .with_inputs([resource.clone()])
+                .with_payloads([payload.clone()]),
+        });
+        assert!(read_plan.validate().unwrap_err().to_string().contains("non-write operation"));
+
+        let mut unrelated_plan = ExecutionPlan::new();
+        unrelated_plan.push(PlannedOperation {
+            provider: "memory".into(),
+            request: OperationRequest::new(OperationKind::Write)
+                .with_inputs([resource])
+                .with_payloads([ResourcePayload::new("record/2", vec![4])?]),
+        });
+        assert!(unrelated_plan.validate().unwrap_err().to_string().contains("not an input"));
+        Ok(())
     }
 
     #[test]
