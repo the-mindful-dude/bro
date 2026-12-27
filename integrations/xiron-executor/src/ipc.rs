@@ -451,7 +451,7 @@ mod tests {
                     delivery_id: "delivery-1".into(), payload: BTreeMap::new(),
                 }),
             },
-            params: serde_json::json!({"bro": {}}),
+            params: serde_json::json!({}),
         }, session);
         match response {
             IpcResponse::Execute { response, .. } => {
