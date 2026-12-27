@@ -125,11 +125,12 @@ func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
  if binary=="" { t.Skip("BRO_XIRON_TEST_HOST_BIN is set by the cross-language CI job") }
  socketPath:=filepath.Join(t.TempDir(),"native-host.sock")
  command:=exec.Command(binary,socketPath)
- wait:=make(chan error,1)
+ processDone:=make(chan struct{})
+ var processErr error
  if err:=command.Start();err!=nil { t.Fatalf("start Rust host process: %v",err) }
- go func(){wait<-command.Wait()}()
+ go func(){processErr=command.Wait();close(processDone)}()
  defer func(){
-  select{case <-wait:default:_=command.Process.Kill();<-wait}
+  select{case <-processDone:default:_=command.Process.Kill();<-processDone}
  }()
  deadline:=time.Now().Add(5*time.Second)
  var handler *Handler
@@ -190,7 +191,7 @@ func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
  defer cancel()
  if err:=handler.shutdown(ctx);err!=nil { t.Fatalf("graceful SDK shutdown: %v",err) }
  select {
- case err:=<-wait: if err!=nil { t.Fatalf("Rust host process exit: %v",err) }
+ case <-processDone: if processErr!=nil { t.Fatalf("Rust host process exit: %v",processErr) }
  case <-time.After(3*time.Second): t.Fatal("Rust host process did not exit after shutdown")
  }
 }
