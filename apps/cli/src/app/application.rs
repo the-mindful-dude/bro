@@ -42,7 +42,7 @@ impl Application {
     /// Execute a language-validated invocation. Command meaning comes from
     /// canonical argument roles and option names; Clap's enum is used only for
     /// legacy nested commands that have not yet migrated to the invocation model.
-    pub fn execute_invocation(
+    pub(crate) fn execute_invocation(
         &self,
         invocation: &CommandInvocation,
         legacy: Commands,
@@ -201,7 +201,7 @@ impl Application {
     }
 }
 
-fn split_kind<'a>(arguments: &'a [&'a str]) -> (Option<&'a str>, &'a [&'a str]) {
+fn split_kind<'a>(arguments: &[&'a str]) -> (Option<&'a str>, &[&'a str]) {
     match arguments.first().copied() {
         Some("file") => (Some("file"), &arguments[1..]),
         Some("dir") | Some("directory") => (Some("directory"), &arguments[1..]),
