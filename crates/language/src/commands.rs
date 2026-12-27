@@ -28,6 +28,15 @@ pub struct PositionalSchema {
     pub constraint: ValueConstraint,
 }
 
+/// A positional layout selected by the presence or absence of an option.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PositionalVariant {
+    pub when_option: String,
+    pub option_present: bool,
+    pub positionals: Vec<PositionalSchema>,
+    pub variadic: bool,
+}
+
 /// One named option accepted by a command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OptionSchema {
@@ -82,11 +91,14 @@ pub struct CommandSchema {
     pub options: Vec<OptionSchema>,
     /// When true, values after the declared positionals are accepted.
     pub variadic: bool,
+    /// Conditional positional layouts, evaluated before argument roles are assigned.
+    #[serde(default)]
+    pub positional_variants: Vec<PositionalVariant>,
 }
 
 impl CommandSchema {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), aliases: Vec::new(), positionals: Vec::new(), options: Vec::new(), variadic: false }
+        Self { name: name.into(), aliases: Vec::new(), positionals: Vec::new(), options: Vec::new(), variadic: false, positional_variants: Vec::new() }
     }
 
     pub fn positional(
@@ -111,6 +123,19 @@ impl CommandSchema {
 
     pub fn variadic(mut self) -> Self {
         self.variadic = true;
+        self
+    }
+
+    pub fn positional_variant(
+        mut self,
+        when_option: impl Into<String>,
+        option_present: bool,
+        positionals: Vec<PositionalSchema>,
+        variadic: bool,
+    ) -> Self {
+        self.positional_variants.push(PositionalVariant {
+            when_option: when_option.into(), option_present, positionals, variadic,
+        });
         self
     }
 }
@@ -360,10 +385,15 @@ pub fn validate_command_stage(
         }
     }
 
-    let required = schema.positionals.iter().filter(|argument| argument.required).count();
-    let maximum = if schema.variadic { usize::MAX } else { schema.positionals.len() };
+    let selected_variant = schema.positional_variants.iter().find(|variant| {
+        effective_option_names.contains(&variant.when_option) == variant.option_present
+    });
+    let positionals = selected_variant.map_or(schema.positionals.as_slice(), |variant| variant.positionals.as_slice());
+    let variadic = selected_variant.map_or(schema.variadic, |variant| variant.variadic);
+    let required = positionals.iter().filter(|argument| argument.required).count();
+    let maximum = if variadic { usize::MAX } else { positionals.len() };
     if positional_values.len() < required || positional_values.len() > maximum {
-        let expected = if schema.variadic {
+        let expected = if variadic {
             format!("{required} or more")
         } else if required == schema.positionals.len() {
             required.to_string()
@@ -383,7 +413,7 @@ pub fn validate_command_stage(
 
     let mut arguments = Vec::with_capacity(positional_values.len());
     for (index, value) in positional_values.iter().enumerate() {
-        let Some(argument_schema) = schema.positionals.get(index) else {
+        let Some(argument_schema) = positionals.get(index) else {
             arguments.push(ValidatedArgument {
                 name: format!("argument_{}", index + 1),
                 value: value.value.clone(),
@@ -478,6 +508,18 @@ fn validate_schema(schema: &CommandSchema) -> Result<(), String> {
         for conflict in &option.conflicts_with {
             if !schema.options.iter().any(|candidate| candidate.name == *conflict) {
                 return Err(format!("option '--{}' conflicts with unknown option '{conflict}'", option.name));
+            }
+        }
+    }
+    for variant in &schema.positional_variants {
+        if !schema.options.iter().any(|option| option.name == variant.when_option) {
+            return Err(format!("positional variant references unknown option '--{}'", variant.when_option));
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for positional in &variant.positionals {
+            validate_identifier(&positional.name)?;
+            if !names.insert(positional.name.as_str()) {
+                return Err(format!("duplicate positional role '{}' in variant", positional.name));
             }
         }
     }
@@ -629,10 +671,18 @@ pub fn builtin_command_catalog() -> CommandCatalog {
             .positional("path", true, NonEmpty).variadic(),
         CommandSchema::new("copy")
             .positional("source", true, NonEmpty).variadic()
-            .option(OptionSchema::new("to").short('t').takes_value(NonEmpty)),
+            .option(OptionSchema::new("to").short('t').takes_value(NonEmpty))
+            .positional_variant("to", false, vec![
+                PositionalSchema { name: "source".into(), required: true, constraint: NonEmpty },
+                PositionalSchema { name: "destination".into(), required: true, constraint: NonEmpty },
+            ], false),
         CommandSchema::new("move")
             .positional("source", true, NonEmpty).variadic()
-            .option(OptionSchema::new("to").short('t').takes_value(NonEmpty)),
+            .option(OptionSchema::new("to").short('t').takes_value(NonEmpty))
+            .positional_variant("to", false, vec![
+                PositionalSchema { name: "source".into(), required: true, constraint: NonEmpty },
+                PositionalSchema { name: "destination".into(), required: true, constraint: NonEmpty },
+            ], false),
         CommandSchema::new("delete")
             .positional("path", true, NonEmpty).variadic()
             .option(OptionSchema::new("permanent")),
