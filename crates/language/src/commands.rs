@@ -826,8 +826,8 @@ mod tests {
         let mut catalog = CommandCatalog::default();
         catalog.register(
             CommandSchema::new("deploy")
-                .option(OptionSchema::new("environment").takes_value(NonEmpty).default_value("production"))
-                .option(OptionSchema::new("local").conflicts_with("environment"))
+                .option(OptionSchema::new("environment").takes_value(NonEmpty).default_value("production").conflicts_with("local"))
+                .option(OptionSchema::new("local"))
         ).unwrap();
 
         let diagnostics = parse_command_tokens(
