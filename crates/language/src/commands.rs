@@ -646,7 +646,7 @@ mod tests {
     #[test]
     fn source_text_and_shell_tokens_share_command_semantic_validation() {
         let catalog = builtin_command_catalog();
-        let source = analyze_commands("copy src/ --to=target/ | write out.txt --content=hello", &catalog);
+        let source = analyze_commands("copy src/ --to=target/ and write out.txt --content=hello", &catalog);
         assert!(source.diagnostics.is_empty(), "{:?}", source.diagnostics);
         assert_eq!(source.invocations.len(), 2);
         assert_eq!(source.invocations[0].options[0].value.as_deref(), Some("target/"));
