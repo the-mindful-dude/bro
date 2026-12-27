@@ -193,3 +193,14 @@ func cloneInitializeResult(in *executor.InitializeResult) *executor.InitializeRe
  if in==nil{return nil}
  return &executor.InitializeResult{ProtocolVersion:in.ProtocolVersion,Features:append([]string(nil),in.Features...),Metadata:cloneStrings(in.Metadata)}
 }
+
+
+// NewUnixHandler wires the native Xiron SDK callbacks to the Rust IPC server.
+// Capability flags must match the Rust XironHostCapabilities used by the
+// server; cancellation is disabled on the transport unless explicitly enabled.
+func NewUnixHandler(socketPath string, capabilities Capabilities) (*Handler, error) {
+ bridge, err := NewSocketBridge(socketPath)
+ if err != nil { return nil, err }
+ bridge.WithCancellation(capabilities.Cancellation)
+ return New(bridge, capabilities)
+}

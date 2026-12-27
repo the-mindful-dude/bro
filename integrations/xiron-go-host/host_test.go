@@ -103,3 +103,16 @@ func TestNestedRequestValuesAreCopied(t *testing.T) {
  copied["items"].([]any)[0].(map[string]any)["value"]="changed"
  if nested["items"].([]any)[0].(map[string]any)["value"]!="original"{t.Fatal("nested request values were aliased across bridge boundary")}
 }
+
+
+func TestNewUnixHandlerBuildsSocketBridgeWithMatchingCancellationPolicy(t *testing.T) {
+ handler, err := NewUnixHandler("/tmp/bro-xiron-test.sock", Capabilities{Cancellation:true,Suspend:true})
+ if err != nil { t.Fatal(err) }
+ bridge, ok := handler.bridge.(*SocketBridge)
+ if !ok { t.Fatalf("bridge type=%T",handler.bridge) }
+ if !bridge.EnableCancellation { t.Fatal("cancellation was not enabled on socket transport") }
+ if handler.capabilities != (Capabilities{Cancellation:true,Suspend:true}) { t.Fatalf("capabilities=%#v",handler.capabilities) }
+}
+func TestNewUnixHandlerRejectsEmptySocketPath(t *testing.T) {
+ if _,err:=NewUnixHandler("  ",Capabilities{});err==nil { t.Fatal("expected empty socket path rejection") }
+}

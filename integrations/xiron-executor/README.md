@@ -104,3 +104,10 @@ The Go SDK's `Handler.ExecuteWithRequest` receives the complete execution contex
 The optional Go SDK host module is in ../xiron-go-host. Its SocketBridge is paired with this crate's Unix-only ipc::XironIpcServer. The transport uses a versioned JSON-lines envelope over Unix domain sockets; it does not change the execution engine or provider contracts. The server validates protocol/request identities, routes initialize/execute/health/shutdown, enforces session admission, and accepts a matching cancel frame on an active execute connection. The Go client sends the request-scoped cancellation signal and waits for the execution response, with a bounded cancellation grace period.
 
 Start XironIpcServer with the same socket path configured in the Go host's SocketBridge. Enable cancellation on both the Rust XironHostCapabilities and Go SocketBridge/Handler only when cancellation should be negotiated. The Go SDK still owns its own gRPC listener and lifecycle; this Unix socket is the local bridge between the Go SDK callback and the Rust Bro session.
+
+
+## Production bootstrap
+
+For a native host, construct the Rust `XironHostRuntime` with the host-selected `Arc<dyn ExecutionEngine>`, explicit `XironHostCapabilities`, socket path, and startup timeout. It composes the adapter, session, IPC server, and serving thread, waits for the Unix socket to become connectable, and provides bounded graceful shutdown. A custom `OperationIdentityStrategy` can be injected through `start_with_identity`.
+
+On the Go side, `NewUnixHandler(socketPath, Capabilities)` constructs the SDK callback handler and its SocketBridge together. The cancellation capability configures both the handler and the transport; the same flag must be set on the Rust runtime. The host still chooses and constructs the execution engine/provider registry. No filesystem provider or CLI dependency is introduced by this bootstrap.

@@ -29,6 +29,8 @@ pub const XIRON_IPC_PROTOCOL_VERSION: u32 = 1;
 
 #[cfg(unix)]
 pub mod ipc;
+#[cfg(unix)]
+pub mod host;
 
 /// Features a transport host has actually implemented and can safely advertise.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

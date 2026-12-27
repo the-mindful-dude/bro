@@ -172,3 +172,10 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Implement the Unix-only Rust XironIpcServer with session admission, request validation, per-request connections, cooperative cancellation control frames, and bounded graceful shutdown.
 - [x] Implement Go SocketBridge for the native SDK host, including protocol/request correlation, context cancellation frames, health, shutdown, and suspend/result mapping.
 - [x] Add Rust and Go transport contract tests; run Go race tests and Rust workspace checks in CI.
+
+
+## Xiron host runtime bootstrap
+- [x] Add a Rust process-lifetime bootstrap that composes the injected ExecutionEngine, replaceable identity strategy, capability policy, Xiron session, and Unix IPC server.
+- [x] Add readiness probing, bounded graceful shutdown, serving-thread ownership, and safe handling of active/stale socket paths.
+- [x] Add a Go SDK handler factory that constructs the Unix SocketBridge with matching cancellation configuration.
+- [ ] Add end-to-end Go SDK to Rust host process tests in CI (separate host processes, real Unix socket, initialize/execute/health/shutdown).

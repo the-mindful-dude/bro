@@ -109,6 +109,7 @@ impl IpcResponse {
 /// The server does not own the ExecutionEngine, provider registry, or durable
 /// workflow state. It only provides a versioned transport to the injected
 /// session. Each accepted connection is isolated on its own worker thread.
+#[derive(Clone)]
 pub struct XironIpcServer {
     session: XironExecutorSession,
     stopping: Arc<AtomicBool>,
@@ -129,13 +130,36 @@ impl XironIpcServer {
         if let Ok(metadata) = fs::symlink_metadata(path) {
             anyhow::ensure!(metadata.file_type().is_socket(),
                 "refusing to replace non-socket IPC path '{}'", path.display());
-            fs::remove_file(path).with_context(|| format!("remove stale IPC socket '{}'", path.display()))?;
+            match UnixStream::connect(path) {
+                Ok(_) => anyhow::bail!("Xiron IPC socket '{}' is already accepting connections", path.display()),
+                Err(error) if matches!(error.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
+                    fs::remove_file(path).with_context(|| format!("remove stale IPC socket '{}'", path.display()))?;
+                }
+                Err(error) => return Err(error).with_context(|| format!("probe existing IPC socket '{}'", path.display())),
+            }
         }
         let listener = UnixListener::bind(path)
             .with_context(|| format!("bind Xiron IPC socket '{}'", path.display()))?;
         let result = self.serve(listener);
         let _ = fs::remove_file(path);
         result
+    }
+
+    /// Stop admission, wait for accepted work up to the supplied deadline,
+    /// then stop accepting new IPC connections.
+    pub fn shutdown(&self, drain_timeout: Duration) -> crate::XironShutdownResponse {
+        self.session.shutdown();
+        let drained = self.session.wait_for_drain(drain_timeout);
+        let health = self.session.health();
+        self.stopping.store(true, Ordering::Release);
+        crate::XironShutdownResponse {
+            draining: !drained,
+            active_executions: health.active_executions,
+        }
+    }
+
+    pub(crate) fn stop_accepting(&self) {
+        self.stopping.store(true, Ordering::Release);
     }
 
     /// Serve an already-bound listener. This form is useful for supervisors
@@ -305,14 +329,8 @@ fn handle_connection(
                 write_response(&mut writer, &IpcResponse::error(request_id, "drain_timeout_ms exceeds the 10 minute limit"))?;
                 return Ok(());
             }
-            session.shutdown();
-            let drained = session.wait_for_drain(Duration::from_millis(drain_timeout_ms));
-            let health = session.health();
-            let response = XironShutdownResponse {
-                draining: !drained,
-                active_executions: health.active_executions,
-            };
-            stopping.store(true, Ordering::Release);
+            let server = XironIpcServer { session, stopping: stopping.clone() };
+            let response = server.shutdown(Duration::from_millis(drain_timeout_ms));
             write_response(&mut writer, &IpcResponse::Shutdown {
                 protocol_version: XIRON_IPC_PROTOCOL_VERSION, request_id, response,
             })?;
