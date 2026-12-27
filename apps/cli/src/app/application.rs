@@ -114,26 +114,26 @@ impl Application {
     pub(crate) fn execute_pipeline(
         &self,
         first: Commands,
-        invocation: Option<&CommandInvocation>,
+        invocation: &CommandInvocation,
         stages: Vec<PipelineStage>,
     ) -> anyhow::Result<CommandReport> {
         crate::cli::execution::execute_pipeline_with_host(
             &self.context,
             first,
-            invocation,
+            Some(invocation),
             stages,
             self.engine.clone(),
             self.resource_binding.clone(),
         )
     }
 
-    /// Execute a language-validated invocation through a registered adapter.
-    /// Host adapters override built-ins; the legacy Clap path is only a final
-    /// compatibility fallback for commands without a semantic adapter.
+    /// Execute a language-validated invocation through the adapter registry.
+    /// Host adapters override built-ins. A validated command without an
+    /// implementation is an explicit dispatch error, never a Clap fallback.
     pub(crate) fn execute_invocation(
         &self,
         invocation: &CommandInvocation,
-        legacy: Commands,
+        _legacy: Commands,
     ) -> anyhow::Result<CommandReport> {
         if let Some(adapter) = self.invocation_adapters.get(&invocation.canonical_command) {
             return adapter(&self.context, invocation);
@@ -144,7 +144,10 @@ impl Application {
         if let Some(adapter) = self.builtin_adapters.get(&invocation.canonical_command) {
             return adapter(self, invocation);
         }
-        self.execute(legacy)
+        anyhow::bail!(
+            "no command adapter is registered for validated command '{}'",
+            invocation.canonical_command
+        )
     }
 
     pub fn execute(&self, command: Commands) -> anyhow::Result<CommandReport> {

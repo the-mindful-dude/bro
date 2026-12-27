@@ -159,7 +159,7 @@ pub(crate) fn execute_pipeline_with_engine(
 pub(crate) fn execute_pipeline_with_host(
     context: &AppContext,
     first: Commands,
-    invocation: Option<&platform::language::CommandInvocation>,
+    invocation: &platform::language::CommandInvocation,
     stages: Vec<PipelineStage>,
     supplied_engine: Option<Arc<dyn ExecutionEngine>>,
     binding: Arc<dyn crate::app::application::ResourceBinding>,
@@ -168,7 +168,7 @@ pub(crate) fn execute_pipeline_with_host(
     execute_pipeline_internal(
         context,
         first,
-        invocation,
+        Some(invocation),
         stages,
         supplied_engine,
         &provider_id,

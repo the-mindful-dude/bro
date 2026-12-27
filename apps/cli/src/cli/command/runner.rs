@@ -34,15 +34,15 @@ pub(crate) fn run_cli() -> ExitCode {
     // the semantic authority for command names, option contracts, and arity.
     // Keep this validation on the original command segment so path-bearing
     // OsStrings remain untouched for the actual CLI execution path.
-    let (primary_invocation, schema_validation_error) = if is_pipeline {
-        (None, None)
-    } else {
+    // Validate the first command identically for standalone commands and
+    // pipelines. Pipeline stages are parsed separately, but the producer must
+    // still enter the application through its canonical validated invocation.
+    let (primary_invocation, schema_validation_error) =
         match segments.first().map(|tokens| validate_primary_command(tokens)) {
             Some(Ok(invocation)) => (Some(invocation), None),
             Some(Err(error)) => (None, Some(format_error(&error))),
             None => (None, None),
-        }
-    };
+        };
 
     let command_name = if is_pipeline {
         "pipeline"
@@ -82,7 +82,7 @@ pub(crate) fn run_cli() -> ExitCode {
                 if is_pipeline {
                     let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
                     match stages {
-                        Ok(stages) => Application::new(context).execute_pipeline(cli.command, primary_invocation.as_ref(), stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
+                        Ok(stages) => Application::new(context).execute_pipeline(cli.command, primary_invocation.as_ref().expect("pipeline producer must pass language validation"), stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
                         Err(error) => CommandReport::failure(format_error(&error)),
                     }
                 } else {
