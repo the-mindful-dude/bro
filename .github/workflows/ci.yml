@@ -43,7 +43,7 @@ jobs:
           cache-dependency-path: integrations/xiron-go-host/go.mod
       - name: Resolve pinned Xiron modules
         working-directory: integrations/xiron-go-host
-        run: go mod download
+        run: go mod tidy
       - name: Test host bridge
         working-directory: integrations/xiron-go-host
         run: go test -race ./...

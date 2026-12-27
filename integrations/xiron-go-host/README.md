@@ -20,6 +20,7 @@ Both Xiron Go submodules are pinned to the same immutable upstream commit. The s
 
 ## Test
 
+    go mod tidy
     go test -race ./...
     go vet ./...
 
