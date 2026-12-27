@@ -97,6 +97,9 @@ pub struct OperationRequest {
     /// Opaque content supplied to a provider operation, distinct from JSON metadata.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub payloads: Vec<ResourcePayload>,
+    /// Stable caller-generated key for safe retries of a mutating operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
 }
 
 impl OperationRequest {
@@ -213,6 +216,8 @@ pub struct ExecutionPlanStepPreview {
     pub operation: OperationKind,
     pub inputs: Vec<ResourceDescriptor>,
     pub parameters: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
 }
 
 /// Opaque content returned for a resource by a provider read operation.
