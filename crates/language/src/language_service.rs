@@ -420,7 +420,9 @@ impl WhereParser<'_> {
             TokenKind::GreaterEqual => ">=",
             TokenKind::Less => "<",
             TokenKind::LessEqual => "<=",
-            TokenKind::Word if matches!(operator.value.as_str(), "contains" | "starts-with" | "ends-with") => operator.value.as_str(),
+            TokenKind::Word if matches!(operator.value.as_str(), "equals" | "contains" | "starts-with" | "ends-with") => {
+                if operator.value == "equals" { "=" } else { operator.value.as_str() }
+            },
             _ => {
                 return Err(Diagnostic::error(
                     "PARSE_WHERE_INVALID_OPERATOR",
