@@ -109,7 +109,7 @@ impl XironExecutionContext {
             anyhow::ensure!(delivery_id.len() <= 128, "Xiron delivery_id exceeds 128 bytes");
         }
         if let Some(resume) = &self.resume {
-            anyhow::ensure!(self.delivery_id.as_deref().is_some_and(|id| id == self.delivery_id.as_deref().unwrap_or_default()),
+            anyhow::ensure!(self.delivery_id.is_some(),
                 "Xiron resume context requires a delivery identity");
             anyhow::ensure!(matches!(resume.cause.as_str(), "signal" | "timer" | "deadline"),
                 "unsupported Xiron resume cause '{}'", resume.cause);
@@ -494,7 +494,8 @@ mod tests {
         let failure = ExecutionFailure::new(
             execution::ExecutionFailureKind::ProviderExecution,
             execution::RetryDisposition::ReconcileBeforeRetry,
-            "provider outcome uncertain",
+            Some(0), Some("objects".into()), 0,
+            "provider outcome uncertain", Some("connection closed".into()),
         );
         let response = XironExecutorResponse::failure("provider outcome uncertain".into(), Some(failure.clone()));
         let wire = serde_json::to_value(&response).unwrap();
