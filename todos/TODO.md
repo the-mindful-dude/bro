@@ -44,9 +44,9 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Add option-dependent positional layouts to command schemas so copy/move distinguish positional source/destination syntax from multi-source `--to` syntax; adapters consume the assigned `source` and `destination` roles.
 - [x] Add provider-defined `--kind KIND` syntax to create/copy/move/delete/find/list schemas and forward the validated value to provider operation requests; retain legacy `file`/`dir` forms as compatibility syntax.
 - [x] Migrate restore execution to consume the validated `recovery-path` and optional `destination` invocation roles instead of reinterpreting the Clap command struct.
-- [ ] Migrate recover/config/env and all nested command variants to direct invocation adapters; restore now consumes validated invocation roles, and nested recover/config/env actions now have action-specific language schemas. Remove the remaining Clap-typed execution fallback.
+- [x] Migrate recover/config/env action execution to validated invocation adapters; recover consumes action/path/options and config/env consume action/key-or-name/value roles. Add persistence and recovery integration tests. Completion remains CLI-owned; remove the remaining Clap-typed execution fallback only after all command families have explicit adapters.
 - [ ] Replace the remaining CLI-only resource-kind interpretation with explicit language-owned syntax variants while preserving provider-defined resource kinds. The new `--kind KIND` contract is in place; legacy `file`/`dir` prefixes still need to become normalized language roles. Nested action layouts are now language-owned.
-- [ ] Prove CLI and editor analysis agree for the same source programs.
+- [ ] Prove CLI and editor analysis agree for the same source programs; nested action schemas now have source-analysis/token-parser parity coverage.
 - [ ] Keep parsing and analysis side-effect-free.
 
 ## Phase 2 — Language packages and isolated profiles
