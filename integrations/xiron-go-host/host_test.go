@@ -88,7 +88,7 @@ func TestInitializeIsIdempotentAndReturnsSameMetadata(t *testing.T) {
 func initResult(t *testing.T,h *Handler)*executor.InitializeResult{t.Helper();r,e:=h.initialize(context.Background(),ProtocolV1,map[string]string{"host":"xiron"});if e!=nil{t.Fatal(e)};return r}
 
 func TestCancellationContextReachesBridge(t *testing.T) {
- started:=make(chan struct{});b:=&fakeBridge{started:started}
+ started,release:=make(chan struct{}),make(chan struct{});b:=&fakeBridge{started:started,release:release}
  h:=newHandler(t,b,Capabilities{Cancellation:true});initHandler(t,h)
  ctx,cancel:=context.WithCancel(context.Background());done:=make(chan error,1)
  go func(){_,err:=h.execute(ctx,validRequest());done<-err}()
