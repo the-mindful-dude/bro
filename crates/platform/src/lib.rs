@@ -1,7 +1,7 @@
 //! Bro's stable public facade.
 //!
 //! Implementations live in focused workspace crates. This crate preserves the
-//! ergonomic public bro API while keeping ownership and dependency boundaries
+//! ergonomic public platform API while keeping ownership and dependency boundaries
 //! explicit. It contains no CLI, filesystem, configuration, compiler-toolchain,
 //! or runtime-lifecycle implementation.
 

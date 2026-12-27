@@ -60,12 +60,10 @@ These rules apply to every change in this repository.
 1. Update the relevant package README, architecture documentation, and `todos/TODO.md` whenever ownership, public API, contracts, dependencies, or behavior changes.
 2. Update linked GitHub issues when implementation status, scope, dependencies, or acceptance criteria change.
 3. Keep the root README focused on the project purpose, motivation, aims, and practical entry points. Detailed architecture belongs under `docs/architecture/`.
-4. Do not add SVGs, diagrams, animations, decorative link flows, or visual assets unless they communicate a concrete concept that cannot be explained more clearly with concise text or a code example.
-5. Do not animate documentation by default. Animation requires a specific explanatory purpose and must improve comprehension.
-6. Do not add package README graphics merely to make documents look consistent. Prefer clear ownership and contract descriptions.
-7. Keep diagrams synchronized with implementation. Label planned capabilities as planned and never depict them as implemented.
-8. Avoid Markdown tables. Use headings, concise prose, lists, and code examples.
-9. Avoid duplicated specifications that can drift. Link to the authoritative document when further detail is needed.
+4. Use diagrams only when they materially improve understanding. Do not add decorative visuals, animations, or link flows.
+5. Keep diagrams synchronized with implementation. Label planned capabilities as planned and never depict them as implemented.
+6. Avoid Markdown tables. Use headings, concise prose, lists, and code examples.
+7. Avoid duplicated specifications that can drift. Link to the authoritative document when further detail is needed.
 
 ## Questions and decisions
 
