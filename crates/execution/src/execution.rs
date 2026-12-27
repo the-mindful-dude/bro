@@ -7,7 +7,8 @@
 
 use crate::{ExecutionControl, ExecutionEvent, ExecutionFailure, ExecutionFailureKind, ExecutionStopReason, RetryDisposition};
 use crate::provider::{
-    ExecutionPlan, ExecutionPlanPreview, ExecutionStepResult, ProviderRegistry,
+    ExecutionPlan, ExecutionPlanPreview, ExecutionStepResult, PlannedOperation,
+    ProviderOperationStatus, ProviderRegistry,
 };
 use std::{sync::Arc, time::Instant};
 
@@ -26,6 +27,16 @@ pub trait ExecutionEngine: Send + Sync {
 
     /// Execute a plan and return one result for each completed plan step.
     fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>>;
+
+    /// Reconcile the provider's recorded state for an idempotent operation.
+    /// This is a read-only query: it never retries or replays the operation.
+    /// Custom engines may implement an equivalent host-specific lookup.
+    fn operation_status(
+        &self,
+        _operation: &PlannedOperation,
+    ) -> anyhow::Result<ProviderOperationStatus> {
+        Ok(ProviderOperationStatus::Unknown)
+    }
 
     /// Execute with cooperative cancellation, a monotonic deadline, and
     /// structured lifecycle events. Existing custom engines remain compatible:
@@ -121,6 +132,13 @@ impl ExecutionEngine for ProviderExecutionEngine {
 
     fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
         self.providers.execute(plan)
+    }
+
+    fn operation_status(
+        &self,
+        operation: &PlannedOperation,
+    ) -> anyhow::Result<ProviderOperationStatus> {
+        self.providers.operation_status(operation)
     }
 
     fn execute_with_control(
@@ -476,6 +494,32 @@ mod tests {
         assert_eq!(failure.retry, RetryDisposition::Never);
         assert_eq!(failure.completed_steps, 0);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+
+    #[test]
+    fn execution_engine_exposes_provider_status_without_replaying_operation() -> anyhow::Result<()> {
+        use crate::provider::{OperationKind, OperationRequest, PlannedOperation, ProviderOperationStatus};
+        use resource::ResourceDescriptor;
+        let provider = Arc::new(crate::provider::memory::MemoryProvider::new());
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(provider.clone())?;
+        let resource = ResourceDescriptor::new("durable/status", "record", None)?;
+        let operation = PlannedOperation {
+            provider: "memory".into(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(&resource)?)
+                .with_idempotency_key("durable-status-key"),
+        };
+        assert_eq!(engine.operation_status(&operation)?, ProviderOperationStatus::Unknown);
+        let mut plan = ExecutionPlan::new();
+        plan.push(operation.clone());
+        let result = engine.execute(&plan)?.remove(0);
+        assert_eq!(engine.operation_status(&operation)?, ProviderOperationStatus::Committed(
+            crate::provider::ProviderExecutionOutput::resources(result.output)
+        ));
+        assert_eq!(provider.len()?, 1);
         Ok(())
     }
 
