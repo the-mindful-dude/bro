@@ -505,7 +505,7 @@ mod tests {
         let provider = Arc::new(crate::provider::memory::MemoryProvider::new());
         let mut engine = ProviderExecutionEngine::empty();
         engine.register_provider(provider.clone())?;
-        let resource = ResourceDescriptor::new("durable/status", "record", None)?;
+        let resource = ResourceDescriptor::new("durable/status", "record", Some("memory://durable/status"))?;
         let operation = PlannedOperation {
             provider: "memory".into(),
             request: OperationRequest::new(OperationKind::Create)
