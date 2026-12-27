@@ -14,6 +14,12 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+#[derive(Debug, Clone)]
+struct CompletedIdempotentOperation {
+    request: OperationRequest,
+    output: ProviderExecutionOutput,
+}
+
 /// Provider identifier used by the built-in in-memory backend.
 pub const MEMORY_PROVIDER_ID: &str = "memory";
 
@@ -25,6 +31,10 @@ pub const MEMORY_PROVIDER_ID: &str = "memory";
 #[derive(Debug, Default)]
 pub struct MemoryProvider {
     resources: Mutex<BTreeMap<String, ResourceDescriptor>>,
+    // The resource mutation and result cache are serialized together. This
+    // provider is ephemeral, so its idempotency guarantee is process-local.
+    idempotency_gate: Mutex<()>,
+    idempotency_results: Mutex<BTreeMap<String, CompletedIdempotentOperation>>,
 }
 
 impl MemoryProvider {
@@ -199,6 +209,54 @@ impl MemoryProvider {
         Ok(vec![resource])
     }
 
+    fn execute_uncached(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        anyhow::ensure!(operation.provider == MEMORY_PROVIDER_ID,
+            "memory provider received operation assigned to '{}'", operation.provider);
+        Self::validate_inputs(operation)?;
+        match operation.request.kind {
+            OperationKind::Discover => {
+                anyhow::ensure!(operation.request.inputs.is_empty(), "memory discover does not accept input resources");
+                Ok(self.snapshot()?)
+            }
+            OperationKind::Read => self.read(operation),
+            OperationKind::Search => bail!("memory provider does not support search operations"),
+            OperationKind::Create => self.create(operation),
+            OperationKind::Copy => self.copy(operation),
+            OperationKind::Move => self.move_resource(operation),
+            OperationKind::Delete => self.delete(operation),
+            OperationKind::Write => self.write(operation),
+        }
+    }
+
+    fn execute_idempotent(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
+        let Some(key) = operation.request.idempotency_key.as_deref() else {
+            return self.execute_uncached(operation).map(ProviderExecutionOutput::resources);
+        };
+        anyhow::ensure!(!key.trim().is_empty(), "memory provider received an empty idempotency key");
+        let _gate = self.idempotency_gate.lock()
+            .map_err(|_| anyhow::anyhow!("memory provider idempotency gate was poisoned"))?;
+        let mut logical_request = operation.request.clone();
+        logical_request.idempotency_key = None;
+        {
+            let cache = self.idempotency_results.lock()
+                .map_err(|_| anyhow::anyhow!("memory provider idempotency cache was poisoned"))?;
+            if let Some(completed) = cache.get(key) {
+                anyhow::ensure!(completed.request == logical_request,
+                    "idempotency key '{}' was already used for a different logical request", key);
+                return Ok(completed.output.clone());
+            }
+        }
+        // A failed mutation is not cached and can be retried with the same key.
+        let output = ProviderExecutionOutput::resources(self.execute_uncached(operation)?);
+        self.idempotency_results.lock()
+            .map_err(|_| anyhow::anyhow!("memory provider idempotency cache was poisoned"))?
+            .insert(key.to_owned(), CompletedIdempotentOperation {
+                request: logical_request,
+                output: output.clone(),
+            });
+        Ok(output)
+    }
+
     fn delete(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
         Self::require_inputs(operation)?;
         let mut store = self.lock()?;
@@ -222,36 +280,22 @@ impl ResourceProvider for MemoryProvider {
 
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities::new([
-            OperationKind::Discover,
-            OperationKind::Read,
-            OperationKind::Create,
-            OperationKind::Copy,
-            OperationKind::Move,
-            OperationKind::Delete,
-            OperationKind::Write,
+            OperationKind::Discover, OperationKind::Read, OperationKind::Create,
+            OperationKind::Copy, OperationKind::Move, OperationKind::Delete, OperationKind::Write,
         ])
+        .with_idempotency(OperationKind::Create)
+        .with_idempotency(OperationKind::Copy)
+        .with_idempotency(OperationKind::Move)
+        .with_idempotency(OperationKind::Delete)
+        .with_idempotency(OperationKind::Write)
     }
 
     fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
-        anyhow::ensure!(
-            operation.provider == MEMORY_PROVIDER_ID,
-            "memory provider received operation assigned to '{}'",
-            operation.provider
-        );
-        Self::validate_inputs(operation)?;
-        match operation.request.kind {
-            OperationKind::Discover => {
-                anyhow::ensure!(operation.request.inputs.is_empty(), "memory discover does not accept input resources");
-                Ok(self.snapshot()?)
-            }
-            OperationKind::Read => self.read(operation),
-            OperationKind::Search => bail!("memory provider does not support search operations"),
-            OperationKind::Create => self.create(operation),
-            OperationKind::Copy => self.copy(operation),
-            OperationKind::Move => self.move_resource(operation),
-            OperationKind::Delete => self.delete(operation),
-            OperationKind::Write => self.write(operation),
-        }
+        self.execute_with_data(operation).map(|output| output.resources)
+    }
+
+    fn execute_with_data(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
+        self.execute_idempotent(operation)
     }
 }
 
