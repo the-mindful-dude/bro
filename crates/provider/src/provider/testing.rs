@@ -6,7 +6,7 @@
 
 use super::{
     execute_plan, ExecutionPlan, ExecutionStepResult, OperationKind, OperationRequest,
-    PlannedOperation, ProviderCapabilities, ProviderRegistry, ResourceProvider,
+    PlannedOperation, ProviderCapabilities, ResourceProvider,
 };
 use anyhow::{Context, bail};
 use std::collections::{BTreeSet, HashMap};

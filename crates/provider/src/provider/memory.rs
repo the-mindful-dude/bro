@@ -390,8 +390,10 @@ mod tests {
         let provider = Arc::new(MemoryProvider::new());
         let first = ResourceDescriptor::new("records/1", "record", Some("memory://records/1"))?;
         let owned_first = first.clone().with_provider(MEMORY_PROVIDER_ID);
-        let copied = owned_first.clone();
-        let moved = copied.clone();
+        let copied = ResourceDescriptor::new("records/2", "record", Some("memory://records/2"))?
+            .with_provider(MEMORY_PROVIDER_ID);
+        let moved = ResourceDescriptor::new("records/3", "record", Some("memory://records/3"))?
+            .with_provider(MEMORY_PROVIDER_ID);
         let updated = moved.clone();
         let expected = |id: &str| Some(vec![ExpectedResource::new(id, "record")]);
         let cases = vec![
@@ -407,7 +409,7 @@ mod tests {
                 .with_inputs([copied.clone()]).with_parameter("new_id", "records/2"))
                 .expect_resources(expected("records/2").unwrap()),
             ProviderConformanceCase::new("move", super::super::OperationRequest::new(OperationKind::Move)
-                .with_inputs([moved.clone()]).with_parameter("new_id", "records/3"))
+                .with_inputs([copied]).with_parameter("new_id", "records/3"))
                 .expect_resources(expected("records/3").unwrap()),
             ProviderConformanceCase::new("write", super::super::OperationRequest::new(OperationKind::Write)
                 .with_inputs([updated.clone()]).with_parameter("attributes", serde_json::json!({"status":"conformant"})))
