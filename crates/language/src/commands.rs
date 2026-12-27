@@ -579,15 +579,19 @@ pub fn builtin_command_catalog() -> CommandCatalog {
             .positional("path", true, NonEmpty).variadic()
             .option(OptionSchema::new("permanent")),
         CommandSchema::new("find")
+            .positional("kind", false, Any)
             .positional("query", false, Any)
             .positional("search-from", false, Any)
             .option(OptionSchema::new("auto")),
-        CommandSchema::new("list").positional("path", false, Any),
+        CommandSchema::new("list")
+            .positional("kind", false, Any)
+            .positional("path", false, Any),
         CommandSchema::new("write")
             .positional("path", true, NonEmpty).variadic()
             .option(OptionSchema::new("content").short('c').takes_value(NonEmpty).required()),
-        CommandSchema::new("restore").positional("path", true, NonEmpty),
-        CommandSchema::new("recover").positional("path", false, Any),
+        CommandSchema::new("restore").positional("recovery-path", true, NonEmpty)
+            .positional("destination", false, Any),
+        CommandSchema::new("recover").positional("action", true, NonEmpty).variadic(),
         CommandSchema::new("config").positional("action", true, NonEmpty)
             .positional("key", false, Any).positional("value", false, Any),
         CommandSchema::new("env").positional("action", true, NonEmpty)
