@@ -152,6 +152,19 @@ impl Application {
                 let listing = crate::cli::list::ListArgs::from_invocation(invocation)?;
                 crate::cli::list::ListManager::from_provider_report(&self.context, listing, report)
             }
+            "recover" => {
+                let action = invocation.arguments.iter()
+                    .find(|argument| argument.name == "action")
+                    .map(|argument| argument.value.as_str())
+                    .context("recover requires an action")?;
+                let path = invocation.arguments.iter()
+                    .find(|argument| argument.name == "path")
+                    .map(|argument| argument.value.as_str());
+                let options = invocation.options.iter()
+                    .map(|option| (option.name.clone(), option.value.clone()))
+                    .collect::<Vec<_>>();
+                RecoverManager.execute_invocation(&self.context, action, path, &options)
+            }
             "restore" => {
                 let recovery_path = invocation.arguments.iter()
                     .find(|argument| argument.name == "recovery-path")
