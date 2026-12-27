@@ -788,9 +788,12 @@ pub fn builtin_command_catalog() -> CommandCatalog {
                 PositionalSchema { name: "action".into(), required: true, constraint: Literal("purge".into()) },
                 PositionalSchema { name: "path".into(), required: false, constraint: NonEmpty },
             ], false)
-            .option(OptionSchema::new("older-than").takes_value(NonEmpty))
-            .option(OptionSchema::new("retention"))
-            .option(OptionSchema::new("all"))
+            .option(OptionSchema::new("older-than").takes_value(NonEmpty)
+                .conflicts_with("retention").conflicts_with("all"))
+            .option(OptionSchema::new("retention")
+                .conflicts_with("older-than").conflicts_with("all"))
+            .option(OptionSchema::new("all")
+                .conflicts_with("older-than").conflicts_with("retention"))
             .option(OptionSchema::new("dry-run"))
             .option(OptionSchema::new("yes").short('y')),
         CommandSchema::new("config")
@@ -883,6 +886,37 @@ mod tests {
                 expected_roles,
                 "{tokens:?}"
             );
+        }
+    }
+
+    #[test]
+    fn nested_action_source_analysis_matches_shell_token_validation() {
+        let catalog = builtin_command_catalog();
+        for source in [
+            "config set recovery.retention_days 30",
+            "config get recovery.retention_days",
+            "env set APP_MODE production",
+            "recover purge . --older-than 30d --yes",
+        ] {
+            let analysis = analyze_commands(source, &catalog);
+            assert!(analysis.diagnostics.is_empty(), "{source}: {:?}", analysis.diagnostics);
+            let tokens = source.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+            let invocation = parse_command_tokens(&tokens, &catalog)
+                .unwrap_or_else(|diagnostics| panic!("{source}: {diagnostics:?}"));
+            assert_eq!(analysis.invocations, vec![invocation], "{source}");
+        }
+    }
+
+    #[test]
+    fn recover_purge_rejects_conflicting_retention_scopes() {
+        let catalog = builtin_command_catalog();
+        for tokens in [
+            vec!["recover", "purge", ".", "--all", "--retention"],
+            vec!["recover", "purge", ".", "--all", "--older-than", "30d"],
+            vec!["recover", "purge", ".", "--retention", "--older-than", "30d"],
+        ] {
+            let owned = tokens.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
+            assert!(parse_command_tokens(&owned, &catalog).is_err(), "{tokens:?}");
         }
     }
 
