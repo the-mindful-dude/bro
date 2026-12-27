@@ -6,6 +6,7 @@ members = [
     "crates/diagnostics",
     "crates/execution",
     "crates/filesystem",
+    "crates/filesystem-journal",
     "crates/language",
     "crates/provider",
     "crates/resource",
