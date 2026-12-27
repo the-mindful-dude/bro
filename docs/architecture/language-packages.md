@@ -12,11 +12,13 @@ The frontend does not own a compiler toolchain, artifact executor, resource prov
 
 The `language` crate now defines a serializable `LanguageDescriptor` with a stable identifier, display name, syntax and semantic versions, feature set, entry conventions, required dialect versions, exact language dependencies, and optional documentation reference. Descriptor validation rejects malformed identifiers, duplicate or self dependencies, and empty contract values.
 
-`LanguageFrontend` is the host-facing native Rust contract for source analysis, context-aware completion, and hover. The built-in Bro service is exposed through `BuiltinLanguageFrontend`, so hosts select it through the same interface as independently authored frontends rather than depending on its concrete service type.
+`LanguageFrontend` is the host-facing native Rust contract for lexing, parsing, AST construction, semantic analysis, context-aware completion, and hover. The built-in Bro service is exposed through `BuiltinLanguageFrontend`, so hosts select it through the same interface as independently authored frontends rather than depending on its concrete service type.
+
+The language package now exposes a serializable `AstDocument` with the original source, source ranges, command stages, positional arguments, options, inline option values, and an explicit end-of-options marker. It preserves lexical categories and the existing structured `where` expression tree. Generic AST construction deliberately does not infer option arity or assign filesystem-specific meaning to arguments.
 
 `LanguageRegistry` rejects duplicate registrations by default and exposes replacement as a separate explicit operation. Resolving requested languages checks exact syntax and semantic dependency versions, detects missing dependencies and dependency cycles, and produces a deterministic `LanguageProfile`. A profile is an immutable snapshot of selected frontend references; resolving another project's profile does not mutate it or the registry.
 
-The current frontend contract does not yet expose independent lexer, parser, AST, or IR-lowering hooks. Those remain explicit extension work and must be added without forcing all languages to use the built-in Bro parser.
+The frontend contract now exposes lexer, parser, and AST hooks independently of the built-in service implementation. Semantic analysis, completion, and hover remain available through the same interface. IR lowering is still a planned extension and must be added without forcing all languages to use the built-in Bro parser.
 
 ## Extension model
 
@@ -30,4 +32,4 @@ Do not promise a stable Rust dynamic-library ABI in v1 until symbol stability, d
 
 The current bro-language crate contains Bro's source lexer, parser, semantic service, completion and hover APIs, and composition IR/compiler backend contracts. It is the first language implementation, not yet a general language package registry.
 
-The next step is to define the frontend contract and move built-in CLI grammar ownership fully into this crate. The terminal shell parser should be a compatibility adapter that feeds the same grammar, not a parallel implementation.
+The next step is to move all remaining CLI command and pipeline syntax interpretation onto the shared AST and language-owned command schemas. Shell argument vectors should remain compatibility inputs to the shared grammar, not a second implementation. The `where` predicate parser has already been consolidated and now uses the language-owned grammar.
