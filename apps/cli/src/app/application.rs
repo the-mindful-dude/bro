@@ -10,7 +10,6 @@ use super::context::AppContext;
 use crate::language::PipelineStage;
 use platform::language::CommandInvocation;
 use std::collections::HashMap;
-use std::fs;
 
 /// Host-provided semantic command adapter. Adapters receive validated language
 /// invocations; they never need to parse terminal tokens or depend on Clap.
@@ -98,65 +97,55 @@ impl Application {
 
         match invocation.canonical_command.as_str() {
             "create" => {
-                let (kind, paths) = split_kind(&arguments);
-                anyhow::ensure!(!paths.is_empty(), "provide at least one path to create");
-                let targets = paths.iter().map(|path| self.context.resolve_path(path).to_string_lossy().into_owned())
+                anyhow::ensure!(!arguments.is_empty(), "provide at least one path to create");
+                let targets = arguments.iter().map(|path| self.context.resolve_path(path).to_string_lossy().into_owned())
                     .collect::<Vec<_>>();
                 let mut request = OperationRequest::new(OperationKind::Create)
                     .with_parameter("targets", serde_json::json!(targets));
-                if let Some(kind) = option("kind").or(kind) { request = request.with_parameter("kind", kind); }
+                if let Some(kind) = option("kind") { request = request.with_parameter("kind", kind); }
                 self.execute_provider(request)
             }
             "copy" | "move" => {
-                let (kind, raw_sources) = split_kind(&arguments);
-                // The language schema assigns the destination role when --to is
-                // absent. With --to present, every positional is a source.
+                // The language schema assigns source/destination roles. With
+                // --to present, every positional is a source; otherwise the
+                // final positional is the destination.
                 let destination = option("to").or_else(|| {
                     invocation.arguments.iter()
                         .find(|argument| argument.name == "destination")
                         .map(|argument| argument.value.as_str())
                 }).context("copy/move requires a destination path or --to/-t")?;
-                let sources: Vec<&str> = if option("to").is_some() {
-                    raw_sources.to_vec()
-                } else {
-                    vec![invocation.arguments.iter()
-                        .find(|argument| argument.name == "source")
-                        .map(|argument| argument.value.as_str())
-                        .context("copy/move requires a source path")?]
-                };
+                let sources = invocation.arguments.iter()
+                    .filter(|argument| argument.name == "source")
+                    .map(|argument| argument.value.as_str())
+                    .collect::<Vec<_>>();
                 anyhow::ensure!(!sources.is_empty(), "provide at least one source path");
+                let kind = option("kind").unwrap_or("resource");
                 let inputs = sources.iter().map(|source| {
-                    let path = self.context.resolve_path(*source);
-                    let metadata = fs::symlink_metadata(&path)
-                        .map_err(|error| anyhow::anyhow!("could not inspect source '{}': {error}", path.display()))?;
-                    let resource_kind = if metadata.file_type().is_dir() { "directory" } else { "file" };
+                    let path = self.context.resolve_path(source);
                     Ok(platform::resource::ResourceDescriptor::new(
-                        path.to_string_lossy().into_owned(), resource_kind,
+                        path.to_string_lossy().into_owned(), kind,
                         Some(path.to_string_lossy().into_owned()),
                     )?.with_provider("filesystem"))
                 }).collect::<anyhow::Result<Vec<_>>>()?;
                 let operation = if invocation.canonical_command == "copy" { OperationKind::Copy } else { OperationKind::Move };
                 let mut request = OperationRequest::new(operation).with_inputs(inputs)
                     .with_parameter("destination", self.context.resolve_path(destination).to_string_lossy().into_owned());
-                if let Some(kind) = option("kind").or(kind) { request = request.with_parameter("kind", kind); }
+                if let Some(kind) = option("kind") { request = request.with_parameter("kind", kind); }
                 self.execute_provider(request)
             }
             "delete" => {
-                let (kind, paths) = split_kind(&arguments);
-                anyhow::ensure!(!paths.is_empty(), "provide at least one path to delete");
-                let inputs = paths.iter().map(|input| {
+                anyhow::ensure!(!arguments.is_empty(), "provide at least one path to delete");
+                let kind = option("kind").unwrap_or("resource");
+                let inputs = arguments.iter().map(|input| {
                     let path = self.context.resolve_path(input);
-                    let metadata = fs::symlink_metadata(&path)
-                        .map_err(|error| anyhow::anyhow!("could not inspect '{}': {error}", path.display()))?;
-                    let resource_kind = if metadata.file_type().is_dir() { "directory" } else { "file" };
                     Ok(platform::resource::ResourceDescriptor::new(
-                        path.to_string_lossy().into_owned(), resource_kind,
+                        path.to_string_lossy().into_owned(), kind,
                         Some(path.to_string_lossy().into_owned()),
                     )?.with_provider("filesystem"))
                 }).collect::<anyhow::Result<Vec<_>>>()?;
                 let mut request = OperationRequest::new(OperationKind::Delete).with_inputs(inputs)
                     .with_parameter("permanent", invocation.options.iter().any(|option| option.name == "permanent"));
-                if let Some(kind) = option("kind").or(kind) { request = request.with_parameter("kind", kind); }
+                if let Some(kind) = option("kind") { request = request.with_parameter("kind", kind); }
                 self.execute_provider(request)
             }
             "write" => {
@@ -174,20 +163,18 @@ impl Application {
                 self.execute_provider(request)
             }
             "find" => {
-                let (kind, values) = split_kind(&arguments);
-                let query = values.first().copied();
-                let search_from = values.get(1).copied().unwrap_or(".");
+                let query = invocation.arguments.iter().find(|argument| argument.name == "query").map(|argument| argument.value.as_str());
+                let search_from = invocation.arguments.iter().find(|argument| argument.name == "search-from").map(|argument| argument.value.as_str()).unwrap_or(".");
                 if query == Some("") { anyhow::bail!("search query cannot be empty"); }
                 let request = OperationRequest::new(OperationKind::Search)
                     .with_parameter("root", self.context.resolve_path(search_from).to_string_lossy().into_owned())
                     .with_parameter("query", query.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null))
                     .with_parameter("case_insensitive", invocation.options.iter().any(|option| option.name == "auto"));
-                let request = if let Some(kind) = option("kind").or(kind) { request.with_parameter("kind", kind) } else { request };
+                let request = if let Some(kind) = option("kind") { request.with_parameter("kind", kind) } else { request };
                 self.execute_provider(request)
             }
             "list" => {
-                let (_, values) = split_kind(&arguments);
-                let root = values.first().copied().unwrap_or(".");
+                let root = invocation.arguments.iter().find(|argument| argument.name == "path").map(|argument| argument.value.as_str()).unwrap_or(".");
                 let mut request = OperationRequest::new(OperationKind::Discover)
                     .with_parameter("root", self.context.resolve_path(root).to_string_lossy().into_owned())
                     .with_parameter("recursive", self.context.recursive);
@@ -276,14 +263,6 @@ impl Application {
         report.output = Some(crate::output::contract::CommandOutput::new(results[0].output.clone()));
         report.data = results[0].metadata.clone();
         Ok(report)
-    }
-}
-
-fn split_kind<'a, 'b>(arguments: &'b [&'a str]) -> (Option<&'a str>, &'b [&'a str]) {
-    match arguments.first().copied() {
-        Some("file") => (Some("file"), &arguments[1..]),
-        Some("dir") | Some("directory") => (Some("directory"), &arguments[1..]),
-        _ => (None, arguments),
     }
 }
 
