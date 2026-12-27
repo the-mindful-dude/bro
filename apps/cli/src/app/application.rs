@@ -733,7 +733,7 @@ mod tests {
             OsString::from("copy"), OsString::from("to"), OsString::from("destination.txt"),
         ])?;
 
-        let report = app.execute_pipeline(Commands::Write(first), vec![stage])?;
+        let report = app.execute_pipeline(Commands::Write(first), None, vec![stage])?;
         assert_eq!(report.exit_code, 0);
         assert_eq!(*calls.lock().unwrap(), vec![OperationKind::Write, OperationKind::Copy]);
         assert!(!temp.path().join("virtual.txt").exists());

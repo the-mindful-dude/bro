@@ -158,7 +158,7 @@ pub(crate) fn execute_pipeline_with_engine(
 pub(crate) fn execute_pipeline_with_host(
     context: &AppContext,
     first: Commands,
-    invocation: Option<&crate::language::CommandInvocation>,
+    invocation: Option<&platform::language::CommandInvocation>,
     stages: Vec<PipelineStage>,
     supplied_engine: Option<Arc<dyn ExecutionEngine>>,
     binding: Arc<dyn crate::app::application::ResourceBinding>,
@@ -282,6 +282,25 @@ fn preflight_pipeline_stages(
         engine.preview(&plan)?;
     }
     Ok(())
+}
+
+fn provider_for_pipeline_resources(resources: &[ResourceDescriptor]) -> anyhow::Result<Option<&str>> {
+    let mut provider: Option<&str> = None;
+    for resource in resources {
+        let owner = resource.provider.as_deref().with_context(|| {
+            format!("pipeline resource '{}' has no provider owner", resource.id)
+        })?;
+        anyhow::ensure!(!owner.trim().is_empty(),
+            "pipeline resource '{}' has an empty provider owner", resource.id);
+        if let Some(selected) = provider {
+            anyhow::ensure!(selected == owner,
+                "pipeline mutation stages cannot operate on resources from multiple providers ('{}' and '{}'); use provider-specific selection or an explicit transfer operation",
+                selected, owner);
+        } else {
+            provider = Some(owner);
+        }
+    }
+    Ok(provider)
 }
 
 fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceDescriptor]) -> anyhow::Result<()> {
