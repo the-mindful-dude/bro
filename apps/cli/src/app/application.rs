@@ -201,7 +201,7 @@ impl Application {
     }
 }
 
-fn split_kind<'a>(arguments: &[&'a str]) -> (Option<&'a str>, &[&'a str]) {
+fn split_kind<'a>(arguments: &[&'a str]) -> (Option<&'a str>, &'a [&'a str]) {
     match arguments.first().copied() {
         Some("file") => (Some("file"), &arguments[1..]),
         Some("dir") | Some("directory") => (Some("directory"), &arguments[1..]),
