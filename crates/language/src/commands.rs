@@ -478,6 +478,33 @@ fn split_token_option(value: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
+/// Result of source-text command validation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandAnalysis {
+    pub ast: crate::AstDocument,
+    pub invocations: Vec<CommandInvocation>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Parse source text and validate every non-expression command stage against
+/// the supplied catalog. This is the source-oriented counterpart to
+/// `parse_command_tokens`; both paths use `validate_command_stage`.
+pub fn analyze_commands(source: &str, catalog: &CommandCatalog) -> CommandAnalysis {
+    let ast = crate::parse_ast(source);
+    let mut invocations = Vec::new();
+    let mut diagnostics = ast.diagnostics.clone();
+    for stage in &ast.stages {
+        if stage.expression.is_some() {
+            continue;
+        }
+        match validate_command_stage(stage, catalog) {
+            Ok(invocation) => invocations.push(invocation),
+            Err(mut stage_diagnostics) => diagnostics.append(&mut stage_diagnostics),
+        }
+    }
+    CommandAnalysis { ast, invocations, diagnostics }
+}
+
 /// Validate a shell-tokenized command invocation using the same schema model
 /// used by source AST semantic analysis. Token strings are supplied without
 /// shell expansion; hosts remain responsible for their own quoting rules.
@@ -617,6 +644,27 @@ mod tests {
         assert!(validate_command_stage(&stage("sort", &["unknown"]), &catalog).is_err());
         // Resource kinds are provider-owned and must not be hard-coded by the language.
         assert!(validate_command_stage(&stage("create", &["queue_record", "job"]), &catalog).is_ok());
+    }
+
+    #[test]
+    fn source_text_and_shell_tokens_share_command_semantic_validation() {
+        let catalog = builtin_command_catalog();
+        let source = analyze_commands("copy src/ --to=target/ | write out.txt --content=hello", &catalog);
+        assert!(source.diagnostics.is_empty(), "{:?}", source.diagnostics);
+        assert_eq!(source.invocations.len(), 2);
+        assert_eq!(source.invocations[0].options[0].value.as_deref(), Some("target/"));
+        assert_eq!(source.invocations[1].options[0].value.as_deref(), Some("hello"));
+
+        let tokenized = parse_command_tokens(
+            &["copy".into(), "src/".into(), "--to=target/".into()],
+            &catalog,
+        ).unwrap();
+        assert_eq!(source.invocations[0].canonical_command, tokenized.canonical_command);
+        assert_eq!(source.invocations[0].arguments[0].value, tokenized.arguments[0].value);
+        assert_eq!(source.invocations[0].options[0].value, tokenized.options[0].value);
+
+        let invalid = analyze_commands("write out.txt", &catalog);
+        assert!(invalid.diagnostics.iter().any(|diagnostic| diagnostic.code == "SEM_REQUIRED_OPTION"));
     }
 
     #[test]
