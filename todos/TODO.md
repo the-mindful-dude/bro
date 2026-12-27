@@ -7,18 +7,18 @@ The governing design is [docs/architecture/README.md](../docs/architecture/READM
 ## V1 foundation — Cargo workspace and boundaries
 
 - [x] Replace the single root application source tree with a Cargo workspace.
-- [x] Move reusable language services into bro-language.
-- [x] Move provider-neutral resource and output contracts into bro-resource.
-- [x] Move provider interfaces, registries, operation plans, and the memory provider into bro-provider.
-- [x] Isolate the provider-operation execution interface in bro-execution.
-- [x] Isolate reusable diagnostics in bro-diagnostics.
-- [x] Isolate filesystem primitives in bro-filesystem.
-- [x] Isolate global configuration in bro-config.
-- [x] Preserve the public bro::... API through the bro-core facade crate.
-- [x] Move the terminal application into apps/bro-cli.
+- [x] Move reusable language services into language.
+- [x] Move provider-neutral resource and output contracts into resource.
+- [x] Move provider interfaces, registries, operation plans, and the memory provider into provider.
+- [x] Isolate the provider-operation execution interface in execution.
+- [x] Isolate reusable diagnostics in diagnostics.
+- [x] Isolate filesystem primitives in filesystem.
+- [x] Isolate global configuration in config.
+- [x] Preserve the public platform::... API through the platform facade crate.
+- [x] Move the terminal application into apps/cli.
 - [x] Give every crate and application package an ownership README.
 - [x] Establish AGENTS.md rules for branch discipline, boundaries, contracts, tests, and docs.
-- [x] Move architecture docs under docs/architecture/ and add concept-specific animated diagrams.
+- [x] Move architecture documentation under docs/architecture/.
 - [ ] Verify the workspace using formatting, check, Clippy, unit, integration, and documentation tests.
 - [ ] Verify CI against the first workspace commit and fix any integration failures.
 - [ ] Define the Bro v1 public API, semantic-versioning, serialized-contract, and deprecation policy.
@@ -30,7 +30,7 @@ The governing design is [docs/architecture/README.md](../docs/architecture/READM
 Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](https://github.com/the-mindful-dude/bro/issues/4), [#6](https://github.com/the-mindful-dude/bro/issues/6)
 
 - [ ] Finish command-specific AST nodes for every built-in command and pipeline stage.
-- [ ] Move all grammar and semantic validation into bro-language.
+- [ ] Move all grammar and semantic validation into language.
 - [ ] Make shell-token parsing a compatibility input adapter, not a second parser.
 - [ ] Route CLI interpretation through the same parsed and semantically validated structures returned to editor clients.
 - [ ] Define stable diagnostic codes, related locations, severity, and machine-readable fixes.
@@ -56,8 +56,8 @@ Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
 
 Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 
-- [ ] Extract the existing composition-level CompilationUnit into a dedicated bro-composition crate without conflating it with semantic ProgramIR.
-- [ ] Create bro-ir with a real, serializable, typed semantic ProgramIR owned by Bro.
+- [ ] Extract the existing composition-level CompilationUnit into a dedicated composition crate without conflating it with semantic ProgramIR.
+- [ ] Create ir with a real, serializable, typed semantic ProgramIR owned by Bro.
 - [ ] Define the initial supported semantic subset before expanding the IR; every operation must have specified meaning and verifier invariants.
 - [ ] Define modules, symbols, values, typed operations, control/data flow, effects, and source provenance.
 - [ ] Define a namespaced dialect registry and explicit dialect dependencies.
@@ -76,8 +76,8 @@ Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 Related issues: [#8](https://github.com/the-mindful-dude/bro/issues/8), [#10](https://github.com/the-mindful-dude/bro/issues/10)
 
 - [x] Define the initial compiler-backend contract that returns opaque artifacts and diagnostics without executing them.
-- [ ] Extract compiler-backend contracts and registry from bro-language into bro-compiler without coupling it to a specific toolchain.
-- [ ] Define a verified-IR input contract between bro-ir and bro-compiler.
+- [ ] Extract compiler-backend contracts and registry from language into compiler without coupling it to a specific toolchain.
+- [ ] Define a verified-IR input contract between ir and compiler.
 - [ ] Implement a deterministic lowering pass manager and backend capability negotiation.
 - [ ] Allow multiple implementations of one language and resolve them by explicit policy rather than a single backend-per-language map.
 - [ ] Require backend descriptors to declare semantic versions, features, dialects, targets, ABIs, and artifact formats.
@@ -95,7 +95,7 @@ Related issues: [#7](https://github.com/the-mindful-dude/bro/issues/7), [#5](htt
 
 - [x] Define a replaceable engine for provider-operation plans, separate from providers.
 - [ ] Keep the provider-plan engine distinct from any future ProgramEngine that interprets common IR or executes compiled artifacts.
-- [ ] Create bro-program-engine only when a complete public contract and a real implementation are ready.
+- [ ] Create program-engine only when a complete public contract and a real implementation are ready.
 - [ ] Define engine descriptors and supported plan, IR, and artifact versions.
 - [ ] Define host capability and permission contracts for filesystem, network, process, secrets, and environment access.
 - [ ] Define typed execution failures, cancellation, deadlines, progress, and structured events.

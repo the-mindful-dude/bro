@@ -1,9 +1,5 @@
 # Language Packages and Frontends
 
-<p align="center">
-  <img src="assets/workspace.svg" alt="Independent language frontends converge on shared platform contracts" width="100%">
-</p>
-
 Bro should host independently defined languages without embedding every keyword, grammar rule, or semantic rule in the built-in CLI language.
 
 ## Frontend responsibilities

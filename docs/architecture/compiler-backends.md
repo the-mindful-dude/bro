@@ -1,9 +1,5 @@
 # Compiler Backends and Artifacts
 
-<p align="center">
-  <img src="assets/common-ir.svg" alt="Verified IR dispatched to interchangeable compiler backends" width="100%">
-</p>
-
 A compiler backend is an implementation of a declared language/IR-to-artifact contract. Bro owns backend descriptors, selection policy, compatibility checks, artifact metadata, and conformance infrastructure. A backend may invoke an external toolchain, but Bro must not represent an absent toolchain as an implemented compiler.
 
 ## Current implementation

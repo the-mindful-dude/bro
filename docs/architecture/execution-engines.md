@@ -1,9 +1,5 @@
 # Execution Engines and Host Capabilities
 
-<p align="center">
-  <img src="assets/boundaries.svg" alt="Compiler, provider, and execution engine responsibilities remain independent" width="100%">
-</p>
-
 Bro has an execution interface, but its current scope must be described accurately.
 
 ## Existing resource-plan engine

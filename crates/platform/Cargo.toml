@@ -1,0 +1,25 @@
+[package]
+name = "platform"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "The public facade for the independent language and program infrastructure crates."
+readme = "README.md"
+repository = "https://github.com/the-mindful-dude/bro"
+keywords = ["language-platform", "compiler-infrastructure", "ir"]
+categories = ["development-tools"]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+diagnostics = { path = "../diagnostics" }
+execution = { path = "../execution" }
+language = { path = "../language" }
+provider = { path = "../provider" }
+resource = { path = "../resource" }
+
+[dev-dependencies]
+serde_json = "1.0"
+tempfile = "3.27.0"

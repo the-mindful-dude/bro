@@ -1,9 +1,5 @@
 # Stable Language, Replaceable Implementation
 
-<p align="center">
-  <img src="assets/common-ir.svg" alt="One stable semantic contract supported by replaceable implementation backends" width="100%">
-</p>
-
 Bro's portability goal is to let a program retain its source-language and observable semantic contract while its compiler implementation or execution host changes.
 
 This is a compatibility architecture, not a promise that any arbitrary implementation can be swapped without consequences.

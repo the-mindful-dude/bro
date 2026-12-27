@@ -65,28 +65,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
-name = "bro"
+name = "platform"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bro-diagnostics",
- "bro-execution",
- "bro-language",
- "bro-provider",
- "bro-resource",
+ "diagnostics",
+ "execution",
+ "language",
+ "provider",
+ "resource",
  "serde_json",
  "tempfile",
 ]
 
 [[package]]
-name = "bro-cli"
+name = "cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bro",
- "bro-config",
- "bro-diagnostics",
- "bro-filesystem",
+ "platform",
+ "config",
+ "diagnostics",
+ "filesystem",
  "clap",
  "indicatif",
  "serde",
@@ -95,7 +95,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bro-config"
+name = "config"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -104,23 +104,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "bro-diagnostics"
+name = "diagnostics"
 version = "0.1.0"
 dependencies = [
  "anyhow",
 ]
 
 [[package]]
-name = "bro-execution"
+name = "execution"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bro-provider",
- "bro-resource",
+ "provider",
+ "resource",
 ]
 
 [[package]]
-name = "bro-filesystem"
+name = "filesystem"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -129,27 +129,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "bro-language"
+name = "language"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bro-resource",
+ "resource",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "bro-provider"
+name = "provider"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bro-resource",
+ "resource",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "bro-resource"
+name = "resource"
 version = "0.1.0"
 dependencies = [
  "anyhow",

@@ -1,59 +1,42 @@
-# bro
+# Bro
 
-<p align="center"><strong>An independent platform for defining, composing, compiling, and tooling languages.</strong></p>
-<p align="center"><img src="assets/bro-terminal.svg" alt="Bro command language in a terminal" width="100%"></p>
+<p align="center"><strong>A language and program infrastructure platform designed to keep languages independent from the systems that implement them.</strong></p>
+<p align="center"><img src="assets/bro-terminal.svg" alt="The Bro command line application" width="100%"></p>
 
-Bro is a language and program infrastructure project. Its built-in resource-management CLI is one application of the platform, not its architectural boundary.
+## Why Bro exists
 
-Bro separates source languages, semantic representations, compiler implementations, resource contracts, and execution engines. A language frontend describes meaning; a common representation preserves program structure and contracts; interchangeable backends produce artifacts; and a host-selected engine decides how supported programs or plans are executed.
+Software languages and the systems that implement them are often tied together more closely than they need to be. A team may choose a language because of its compiler, runtime, ecosystem, or current implementation. When a better implementation becomes available, adopting it can require a costly migration even when the language still expresses the software clearly.
 
-## Workspace architecture
+Bro exists to separate those decisions.
 
-<p align="center"><img src="docs/architecture/assets/workspace.svg" alt="Bro Cargo workspace and one-way crate dependencies" width="100%"></p>
+Bro is being built as an independent platform for defining languages and building the infrastructure around them. A language should describe a program and define what that program means. The compiler, execution engine, and host environment should be replaceable implementations of clearly defined contracts rather than permanent dependencies of the language itself.
 
-The repository is a Cargo workspace. Each crate owns one responsibility and exposes only documented public contracts.
+## What Bro aims to provide
 
-- crates/bro-language owns source-language services and the initial composition IR.
-- crates/bro-resource owns provider-neutral resource descriptors and versioned output.
-- crates/bro-provider owns provider capabilities, operation plans, registries, and provider contracts.
-- crates/bro-execution owns the replaceable engine for provider operation plans. It is not a general compiled-program runtime.
-- crates/bro-diagnostics owns reusable diagnostic formatting.
-- crates/bro-filesystem owns filesystem operation primitives.
-- crates/bro-config owns global configuration.
-- crates/bro-core is the small public bro facade over reusable crates.
-- apps/bro-cli owns the terminal application, shell compatibility parsing, presentation, and filesystem provider adapter.
+Bro aims to let language authors build independent frontends while sharing a common foundation for semantic representation, verification, transformation, compiler integration, and tooling.
 
-The root is a workspace root, not an application source directory. There is no root-level src/.
+The foundation is a common intermediate representation implemented and owned by Bro. It will define program structure, types, operations, effects, interfaces, and source provenance. It will also define verification rules and controlled extension points. Language frontends will lower valid programs into this representation. Compiler backends will declare which representations and semantics they support and produce identified artifacts. Hosts will choose the appropriate execution mechanism.
 
-## Stable language, replaceable implementation
+This separation is intended to make implementation replacement practical without pretending that different compilers are automatically equivalent. Semantic versions, supported features, interfaces, targets, and conformance evidence must establish compatibility. Unsupported behavior must fail clearly rather than disappear during compilation.
 
-<p align="center"><img src="docs/architecture/assets/common-ir.svg" alt="Language frontends lower into a shared representation and target backends" width="100%"></p>
+Bro is not intended to be a wrapper around an existing compiler framework or runtime. External tools can be integrated when they are useful, but the language infrastructure and common representation must be real Bro implementations with their own contracts and tests.
 
-Bro's portability goal is to keep a program's language contract and observable semantics stable while compiler implementations and execution hosts evolve independently. That requires more than syntax compatibility: backends must declare supported semantic versions, features, interfaces, and targets, and Bro must reject incompatible selections.
+## A practical application
 
-## Common IR
-
-The existing bro::language::ir module provides a target-neutral composition model with components, typed ports, explicit boundaries, dependency validation, and replaceable compiler-backend contracts.
-
-This is a foundation, not a claim that a complete universal semantic IR, lowering pipeline, linker, or production compiler toolchain already exists. Those are explicit Bro v1 workstreams.
-
-## A practical CLI
-
-Bro's built-in CLI manages files and directories through a consistent resource-oriented interface. Resource kinds and locations are provider-neutral at the public boundary; filesystem path interpretation stays inside filesystem-specific code.
+Bro also provides a command line application for resource oriented operations such as creating, copying, finding, listing, and managing files and directories. This is a useful application of the platform and a real product in its own right. It is not the boundary of what Bro is intended to become.
 
 ~~~bash
 bro create main.ts packages/
-bro create file main.ts
 bro copy src/ resource/
-bro copy src/ packages/ -t project/
 bro find file README.md ./src/
 bro list . where type = file and extension = rs
-bro find dir docs/ . and create file README.md and write file "Hello"
 ~~~
 
 See the [CLI reference](docs/CLI.md) and [command documentation](docs/commands/README.md).
 
-## Build and test
+## Development
+
+Bro is maintained as a Cargo workspace with independently owned packages and explicit public contracts. The aim is to make each subsystem understandable, testable, and replaceable without exposing its internal implementation to other packages.
 
 Install the development CLI with:
 
@@ -67,18 +50,4 @@ Run workspace checks with:
 bash scripts/script.sh
 ~~~
 
-CI checks every workspace member. A crate is not complete because its interface compiles in isolation: dependency boundaries, tests, docs, and workspace integration must remain healthy.
-
-## Architecture documentation
-
-- [Architecture overview](docs/architecture/README.md)
-- [Workspace and crate map](docs/architecture/workspace.md)
-- [Dependency and contract boundaries](docs/architecture/boundaries.md)
-- [Common IR and dialect design](docs/architecture/common-ir.md)
-- [Language packages](docs/architecture/language-packages.md)
-- [Compiler backends](docs/architecture/compiler-backends.md)
-- [Execution engines](docs/architecture/execution-engines.md)
-- [Stable language portability](docs/architecture/language-portability.md)
-- [Xiron integration boundary](docs/architecture/xiron-integration.md)
-
-Development rules live in [AGENTS.md](AGENTS.md). The active v1 plan is [todos/TODO.md](todos/TODO.md).
+The active engineering roadmap is [todos/TODO.md](todos/TODO.md). Repository engineering requirements are in [AGENTS.md](AGENTS.md).

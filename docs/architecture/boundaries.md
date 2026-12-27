@@ -1,9 +1,5 @@
 # Crate Boundaries and Contracts
 
-<p align="center">
-  <img src="assets/boundaries.svg" alt="One-way public-contract dependencies between Bro crates" width="100%">
-</p>
-
 The architecture is a directed graph. A crate may depend on another crate's documented public API, but it must not know how the dependency implements that API. Private fields and modules remain owned by their crate.
 
 ## Allowed dependency direction

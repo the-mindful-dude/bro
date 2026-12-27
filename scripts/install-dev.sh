@@ -20,7 +20,7 @@ echo "==> Building bro workspace application from $ROOT"
 mkdir -p "$DEV_DIR"
 (
   cd "$ROOT"
-  cargo build --release --package bro-cli --bin bro
+  cargo build --release --package cli --bin bro
   install -m 755 target/release/bro "$BINARY"
 )
 
