@@ -2,7 +2,9 @@
 
 Owns the host replaceable `ExecutionEngine` contract for serializable resource operation plans and its optional provider registry backed implementation.
 
-Does not own language semantics, parsing, common IR, compiler backends, compilation artifacts, general program interpretation, artifact execution, scheduling, retries, durability, deployment, process supervision, or worker lifecycle.
+Does not own language semantics, parsing, common IR, compiler backends, compilation artifacts, general program interpretation, artifact execution, scheduling, retries, durability, deployment, process supervision, or worker lifecycle. It does not implement a generic durable execution journal or workflow recovery runtime; when hosted by Xiron, those lifecycle responsibilities belong to Xiron Engine.
+
+The move journal described below is domain-specific saga state, not a generic execution-attempt journal. It records the resource move's irreversible boundary so a host can safely finish source deletion after destination commit. For Xiron-hosted work, Xiron persists and recovers the workflow; Bro supplies the resource operation semantics and provider reconciliation.
 
 The execution crate also provides `move_resource_content` and `resume_resource_move` for cross-provider content moves. The move is an explicit saga: it preflights source Read, destination payload Write, and source Delete; it derives stable idempotency keys from the move operation ID for destination Write and source Delete, so both providers must explicitly advertise idempotency for those mutations; writes and reads back the destination; and only then deletes the source. If source deletion fails, the API returns `SourceRetained` with a serializable `ResourceMoveJournal` that the host can persist and resume. This is not a distributed transaction, and hosts own journal durability and operational recovery.
 

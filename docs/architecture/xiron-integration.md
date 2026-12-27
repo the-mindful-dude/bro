@@ -59,3 +59,22 @@ These changes belong in Xiron. Bro should not duplicate its manifest compiler, r
 ## Independence test
 
 A valid integration demonstrates that Bro can build the Assembly manifest without linking to Xiron runtime internals; Xiron can validate and compile the artifact without importing Bro implementation packages; the same Assembly authored in Bro and an existing Xiron frontend has equivalent declared contracts and observable runtime behavior; and Bro remains useful when Xiron is not installed.
+
+
+## Durable execution ownership
+
+Xiron Engine owns durable workflow orchestration. Its durable mode persists execution state and dispatch intents, uses owner leases and fencing, reconciles undispatched work, and manages retries, deadlines, timers, waits, and restart recovery. Xiron documents this delivery model as at-least-once; it does not make arbitrary external side effects exactly-once.
+
+Bro must not implement a competing generic execution-attempt journal, workflow scheduler, retry coordinator, worker lease system, or startup recovery loop for Xiron-hosted work. Those responsibilities belong to Xiron.
+
+Bro retains the resource-domain guarantees that Xiron cannot infer: provider capability validation, resource ownership, operation idempotency, read-only operation-status reconciliation, and cross-provider transfer/move semantics. In particular, Bro's `ResourceMoveJournal` records a domain-specific saga boundary (destination committed and verified; source deletion pending). It is not a second workflow execution history.
+
+The optional integration adapter should:
+
+1. Expose selected Bro resource operations through a versioned Xiron Executor contract without importing Xiron internals into Bro core.
+2. Derive stable Bro operation identities and provider idempotency keys from Xiron's stable logical operation identity plus a deterministic operation-step suffix.
+3. Preserve Bro's preflight and provider ownership checks inside the Executor.
+4. Use provider operation-status lookup when an outcome is uncertain; never interpret an absent/unknown status as proof that a mutation did not commit.
+5. Return typed outcomes to Xiron and let Xiron own durable retries, scheduling, dispatch, and restart recovery.
+
+Bro's resource-plan `ExecutionEngine` remains independently host-replaceable for standalone use. Xiron integration is optional; Bro must remain useful without Xiron installed.

@@ -139,6 +139,8 @@ See [Xiron integration boundary](../docs/architecture/xiron-integration.md).
 - [ ] Implement an external compiler or adapter that emits a canonical JSON artifact; do not introduce Rust-Go FFI without a demonstrated need.
 - [ ] Extend Xiron's builder/language registration through its public integration seam.
 - [ ] Test a Bro-authored Assembly through Xiron's existing compiler, planner, and engine.
+- [ ] Define an optional Xiron Executor/host adapter for Bro resource operations; map Xiron's stable logical operation identity to Bro provider idempotency keys and operation-status reconciliation.
+- [ ] Verify restart recovery through Xiron's durable runtime without adding a generic execution journal, scheduler, retry loop, or worker lifecycle to Bro.
 - [ ] Compare against an equivalent YAML- or TypeScript-authored Assembly.
 - [ ] Keep Xiron manifests, runtime types, scheduler, executor resolution, and engine internals out of Bro core.
 
