@@ -8,4 +8,6 @@ The binary remains named `bro`. The Cargo package and application directory are 
 
 The application consumes the `platform`, `config`, `diagnostics`, and `filesystem` public APIs. No reusable package may depend on this application.
 
-Primary create/copy/move/delete/find/list/write execution consumes the validated language `CommandInvocation` and constructs provider-neutral operation requests from its normalized values. Clap remains responsible for process-level options and the remaining unmigrated nested command families; it is not the semantic source for the migrated execution path.\n\nVerify with `cargo build -p cli --bin bro` and `cargo test -p cli`.
+Primary create/copy/move/delete/find/list/write execution consumes the validated language `CommandInvocation` and constructs provider-neutral operation requests from its normalized values. Clap remains responsible for process-level options and the remaining unmigrated nested command families; it is not the semantic source for the migrated execution path.
+
+Verify with `cargo build -p cli --bin bro` and `cargo test -p cli`.
