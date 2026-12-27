@@ -296,6 +296,14 @@ pub struct LanguageProfile {
     frontends: BTreeMap<String, Arc<dyn LanguageFrontend>>,
 }
 
+impl fmt::Debug for LanguageProfile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("LanguageProfile")
+            .field("languages", &self.frontends.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
 impl LanguageProfile {
     pub fn get(&self, language_id: &str) -> Option<&Arc<dyn LanguageFrontend>> {
         self.frontends.get(language_id)
