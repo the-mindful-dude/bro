@@ -42,10 +42,10 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 
 Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
 
-- [ ] Define a versioned LanguageDescriptor with identity, syntax version, semantic version, features, entry conventions, dependencies, and docs.
-- [ ] Define a LanguageFrontend contract for lexing, parsing, AST construction, semantic analysis, completion, hover, and IR lowering.
-- [ ] Implement a language registry with deterministic registration, selection, conflict detection, and explicit replacement policy.
-- [ ] Build immutable language profiles so projects cannot mutate each other's grammar or semantic registries.
+- [x] Define a versioned LanguageDescriptor with identity, syntax version, semantic version, features, entry conventions, exact language dependencies, required dialect versions, and documentation.
+- [ ] Extend LanguageFrontend with independent lexing, parsing, AST construction, diagnostics, source mapping, and IR lowering hooks. The current contract provides analysis, completion, and hover.
+- [x] Implement deterministic language registration, selection, duplicate conflict detection, explicit replacement, exact dependency compatibility checks, and cycle detection.
+- [x] Build immutable language profile snapshots so resolving one project's languages cannot mutate another project's selected frontend set.
 - [ ] Define extension points for lexical rules, grammar productions, AST builders, type rules, semantic passes, editor services, and lowering.
 - [ ] Define deterministic extension ordering and diagnostics for ambiguous grammar contributions.
 - [ ] Keep native Rust language implementations as the first extension mechanism; do not promise an unstable dynamic-library ABI.
