@@ -347,6 +347,7 @@ struct BroRequest {
 
 /// Transport-neutral representation of Xiron's ExecuteResponse.suspend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct XironSuspendOutcome {
     pub correlation_key: String,
     pub wait_type: String,
@@ -572,9 +573,9 @@ mod tests {
         let wire = serde_json::to_value(&response).unwrap();
         assert!(wire["result"].as_object().unwrap().is_empty());
         assert!(wire.get("error").is_none());
-        assert_eq!(wire["suspend"]["wait_type"], "signal");
-        assert_eq!(wire["suspend"]["expected_signal"], "approval");
-        assert_eq!(wire["suspend"]["payload_schema"], "approval.v1");
+        assert_eq!(wire["suspend"]["waitType"], "signal");
+        assert_eq!(wire["suspend"]["expectedSignal"], "approval");
+        assert_eq!(wire["suspend"]["payloadSchema"], "approval.v1");
     }
 
     #[test]
