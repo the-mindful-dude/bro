@@ -76,7 +76,7 @@ pub fn run_provider_conformance(
 
     for case in cases {
         anyhow::ensure!(!case.name.trim().is_empty(), "provider conformance case name cannot be empty");
-        anyhow::ensure!(names.insert(case.name.as_str()), "duplicate provider conformance case '{}'"," , case.name);
+        anyhow::ensure!(names.insert(case.name.as_str()), "duplicate provider conformance case '{}'", case.name);
         let operation = case.request.kind;
         anyhow::ensure!(advertised.contains(&operation),
             "provider '{}' does not advertise '{}' required by conformance case '{}'",
