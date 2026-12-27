@@ -1,0 +1,464 @@
+//! Versioned language frontend contracts and isolated project profiles.
+//!
+//! The registry stores native Rust frontend implementations. A resolved
+//! profile is an immutable snapshot: resolving another project never mutates
+//! an existing profile or its frontend instances.
+
+use crate::{
+    CompletionContext, CompletionItem, Document, HoverInfo, LanguageService,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
+
+/// Semantic version used by language and syntax contracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct LanguageVersion {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+}
+
+impl LanguageVersion {
+    pub const fn new(major: u32, minor: u32, patch: u32) -> Self {
+        Self { major, minor, patch }
+    }
+}
+
+impl fmt::Display for LanguageVersion {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+/// An exact dependency on another language contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LanguageDependency {
+    pub language_id: String,
+    pub syntax_version: LanguageVersion,
+    pub semantic_version: LanguageVersion,
+}
+
+/// Serializable metadata describing one independently implemented language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LanguageDescriptor {
+    /// Stable reverse-domain or package-style identifier, e.g. `bro.native`.
+    pub id: String,
+    pub display_name: String,
+    pub syntax_version: LanguageVersion,
+    pub semantic_version: LanguageVersion,
+    #[serde(default)]
+    pub features: BTreeSet<String>,
+    #[serde(default)]
+    pub entry_conventions: Vec<String>,
+    /// Required dialect IDs mapped to exact dialect contract versions.
+    #[serde(default)]
+    pub required_dialects: BTreeMap<String, LanguageVersion>,
+    #[serde(default)]
+    pub dependencies: Vec<LanguageDependency>,
+    pub documentation: Option<String>,
+}
+
+impl LanguageDescriptor {
+    /// Validate metadata before it enters a host registry.
+    pub fn validate(&self) -> Result<(), LanguageRegistryError> {
+        if !valid_identifier(&self.id) {
+            return Err(LanguageRegistryError::new(
+                "LANG_INVALID_ID",
+                format!("invalid language identifier '{}'", self.id),
+            ));
+        }
+        if self.display_name.trim().is_empty() {
+            return Err(LanguageRegistryError::new(
+                "LANG_EMPTY_DISPLAY_NAME",
+                format!("language '{}' has an empty display name", self.id),
+            ));
+        }
+        let mut dependencies = BTreeSet::new();
+        for dependency in &self.dependencies {
+            if !valid_identifier(&dependency.language_id) {
+                return Err(LanguageRegistryError::new(
+                    "LANG_INVALID_DEPENDENCY_ID",
+                    format!("language '{}' declares invalid dependency '{}'", self.id, dependency.language_id),
+                ));
+            }
+            if dependency.language_id == self.id {
+                return Err(LanguageRegistryError::new(
+                    "LANG_SELF_DEPENDENCY",
+                    format!("language '{}' cannot depend on itself", self.id),
+                ));
+            }
+            if !dependencies.insert(dependency.language_id.as_str()) {
+                return Err(LanguageRegistryError::new(
+                    "LANG_DUPLICATE_DEPENDENCY",
+                    format!("language '{}' declares dependency '{}' more than once", self.id, dependency.language_id),
+                ));
+            }
+        }
+        for dialect in self.required_dialects.keys() {
+            if !valid_identifier(dialect) {
+                return Err(LanguageRegistryError::new(
+                    "LANG_INVALID_DIALECT_ID",
+                    format!("language '{}' requires invalid dialect identifier '{dialect}'", self.id),
+                ));
+            }
+        }
+        if self.features.iter().any(|feature| feature.trim().is_empty())
+            || self.entry_conventions.iter().any(|entry| entry.trim().is_empty())
+        {
+            return Err(LanguageRegistryError::new(
+                "LANG_EMPTY_CONTRACT_VALUE",
+                format!("language '{}' contains an empty feature or entry convention", self.id),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Language-neutral frontend contract consumed by CLI, editor, and build hosts.
+///
+/// Frontends own their grammar and semantics. The host owns selection, profile
+/// isolation, compiler choice, execution, and runtime lifecycle.
+pub trait LanguageFrontend: Send + Sync {
+    fn descriptor(&self) -> &LanguageDescriptor;
+    fn analyze(&self, source: &str) -> Document;
+    fn complete(
+        &self,
+        source: &str,
+        offset: usize,
+        context: &CompletionContext,
+    ) -> Vec<CompletionItem>;
+    fn hover(&self, source: &str, offset: usize) -> Option<HoverInfo>;
+}
+
+/// Adapter exposing the built-in Bro language service through the same
+/// replaceable frontend contract used by independently authored languages.
+#[derive(Debug, Clone)]
+pub struct BuiltinLanguageFrontend {
+    descriptor: LanguageDescriptor,
+    service: LanguageService,
+}
+
+impl BuiltinLanguageFrontend {
+    pub fn new(descriptor: LanguageDescriptor) -> Result<Self, LanguageRegistryError> {
+        descriptor.validate()?;
+        Ok(Self { descriptor, service: LanguageService })
+    }
+
+    pub fn bro() -> Self {
+        Self::new(LanguageDescriptor {
+            id: "bro.native".to_owned(),
+            display_name: "Bro Native".to_owned(),
+            syntax_version: LanguageVersion::new(1, 0, 0),
+            semantic_version: LanguageVersion::new(1, 0, 0),
+            features: ["pipelines", "where-expressions", "resource-commands"]
+                .into_iter().map(str::to_owned).collect(),
+            entry_conventions: vec!["command-pipeline".to_owned()],
+            required_dialects: BTreeMap::new(),
+            dependencies: Vec::new(),
+            documentation: Some("https://github.com/the-mindful-dude/bro".to_owned()),
+        }).expect("built-in language descriptor is valid")
+    }
+}
+
+impl LanguageFrontend for BuiltinLanguageFrontend {
+    fn descriptor(&self) -> &LanguageDescriptor { &self.descriptor }
+
+    fn analyze(&self, source: &str) -> Document {
+        self.service.analyze(source)
+    }
+
+    fn complete(
+        &self,
+        source: &str,
+        offset: usize,
+        context: &CompletionContext,
+    ) -> Vec<CompletionItem> {
+        self.service.complete_with_context(source, offset, context)
+    }
+
+    fn hover(&self, source: &str, offset: usize) -> Option<HoverInfo> {
+        self.service.hover(source, offset)
+    }
+}
+
+/// Deterministic native frontend registry. Registration never replaces an
+/// existing implementation implicitly.
+#[derive(Default, Clone)]
+pub struct LanguageRegistry {
+    frontends: BTreeMap<String, Arc<dyn LanguageFrontend>>,
+}
+
+impl LanguageRegistry {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn register(
+        &mut self,
+        frontend: Arc<dyn LanguageFrontend>,
+    ) -> Result<(), LanguageRegistryError> {
+        let descriptor = frontend.descriptor();
+        descriptor.validate()?;
+        if self.frontends.contains_key(&descriptor.id) {
+            return Err(LanguageRegistryError::new(
+                "LANG_DUPLICATE_REGISTRATION",
+                format!("language '{}' is already registered", descriptor.id),
+            ));
+        }
+        self.frontends.insert(descriptor.id.clone(), frontend);
+        Ok(())
+    }
+
+    /// Explicit replacement is separate from registration so host policy is
+    /// visible at the call site.
+    pub fn replace(
+        &mut self,
+        frontend: Arc<dyn LanguageFrontend>,
+    ) -> Result<Option<Arc<dyn LanguageFrontend>>, LanguageRegistryError> {
+        let descriptor = frontend.descriptor();
+        descriptor.validate()?;
+        Ok(self.frontends.insert(descriptor.id.clone(), frontend))
+    }
+
+    pub fn get(&self, language_id: &str) -> Option<&Arc<dyn LanguageFrontend>> {
+        self.frontends.get(language_id)
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.frontends.keys().map(String::as_str)
+    }
+
+    /// Resolve requested languages and their exact-version dependencies into
+    /// an isolated immutable profile. Dependency traversal and profile ordering
+    /// are deterministic because identifiers are stored in ordered maps.
+    pub fn resolve(
+        &self,
+        requested: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<LanguageProfile, LanguageRegistryError> {
+        let mut selected = BTreeMap::new();
+        let mut visiting = BTreeSet::new();
+        for id in requested {
+            self.resolve_one(id.as_ref(), &mut visiting, &mut selected)?;
+        }
+        Ok(LanguageProfile { frontends: selected })
+    }
+
+    fn resolve_one(
+        &self,
+        id: &str,
+        visiting: &mut BTreeSet<String>,
+        selected: &mut BTreeMap<String, Arc<dyn LanguageFrontend>>,
+    ) -> Result<(), LanguageRegistryError> {
+        if selected.contains_key(id) { return Ok(()); }
+        let frontend = self.frontends.get(id).ok_or_else(|| LanguageRegistryError::new(
+            "LANG_NOT_REGISTERED",
+            format!("language '{id}' is not registered"),
+        ))?;
+        if !visiting.insert(id.to_owned()) {
+            return Err(LanguageRegistryError::new(
+                "LANG_DEPENDENCY_CYCLE",
+                format!("language dependency cycle includes '{id}'"),
+            ));
+        }
+
+        for dependency in &frontend.descriptor().dependencies {
+            let dependency_frontend = self.frontends.get(&dependency.language_id).ok_or_else(|| {
+                LanguageRegistryError::new(
+                    "LANG_MISSING_DEPENDENCY",
+                    format!("language '{id}' requires unregistered language '{}'", dependency.language_id),
+                )
+            })?;
+            let actual = dependency_frontend.descriptor();
+            if actual.syntax_version != dependency.syntax_version
+                || actual.semantic_version != dependency.semantic_version
+            {
+                return Err(LanguageRegistryError::new(
+                    "LANG_INCOMPATIBLE_DEPENDENCY",
+                    format!(
+                        "language '{id}' requires '{}@syntax-{} semantic-{}', found syntax-{} semantic-{}",
+                        dependency.language_id, dependency.syntax_version, dependency.semantic_version,
+                        actual.syntax_version, actual.semantic_version,
+                    ),
+                ));
+            }
+            self.resolve_one(&dependency.language_id, visiting, selected)?;
+        }
+
+        visiting.remove(id);
+        selected.insert(id.to_owned(), Arc::clone(frontend));
+        Ok(())
+    }
+}
+
+/// Immutable set of frontends selected for one project or analysis session.
+#[derive(Clone, Default)]
+pub struct LanguageProfile {
+    frontends: BTreeMap<String, Arc<dyn LanguageFrontend>>,
+}
+
+impl LanguageProfile {
+    pub fn get(&self, language_id: &str) -> Option<&Arc<dyn LanguageFrontend>> {
+        self.frontends.get(language_id)
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.frontends.keys().map(String::as_str)
+    }
+
+    pub fn len(&self) -> usize { self.frontends.len() }
+    pub fn is_empty(&self) -> bool { self.frontends.is_empty() }
+}
+
+/// Stable machine-readable registry or resolution failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageRegistryError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl LanguageRegistryError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
+    }
+}
+
+impl fmt::Display for LanguageRegistryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for LanguageRegistryError {}
+
+fn valid_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.split('.').all(|segment| {
+            !segment.is_empty()
+                && segment.as_bytes()[0].is_ascii_lowercase()
+                && segment.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-')
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn descriptor(id: &str) -> LanguageDescriptor {
+        LanguageDescriptor {
+            id: id.to_owned(),
+            display_name: id.to_owned(),
+            syntax_version: LanguageVersion::new(1, 0, 0),
+            semantic_version: LanguageVersion::new(1, 0, 0),
+            features: BTreeSet::new(),
+            entry_conventions: vec!["source".to_owned()],
+            required_dialects: BTreeMap::new(),
+            dependencies: Vec::new(),
+            documentation: None,
+        }
+    }
+
+    #[derive(Clone)]
+    struct TestFrontend {
+        descriptor: LanguageDescriptor,
+    }
+
+    impl LanguageFrontend for TestFrontend {
+        fn descriptor(&self) -> &LanguageDescriptor { &self.descriptor }
+        fn analyze(&self, source: &str) -> Document { LanguageService.analyze(source) }
+        fn complete(&self, source: &str, offset: usize, context: &CompletionContext) -> Vec<CompletionItem> {
+            LanguageService.complete_with_context(source, offset, context)
+        }
+        fn hover(&self, source: &str, offset: usize) -> Option<HoverInfo> {
+            LanguageService.hover(source, offset)
+        }
+    }
+
+    fn frontend(descriptor: LanguageDescriptor) -> Arc<dyn LanguageFrontend> {
+        Arc::new(TestFrontend { descriptor })
+    }
+
+    #[test]
+    fn registration_rejects_duplicate_and_invalid_language_ids() {
+        let mut registry = LanguageRegistry::new();
+        registry.register(frontend(descriptor("sample.lang"))).unwrap();
+        let duplicate = registry.register(frontend(descriptor("sample.lang"))).unwrap_err();
+        assert_eq!(duplicate.code, "LANG_DUPLICATE_REGISTRATION");
+
+        let invalid = registry.register(frontend(descriptor("Sample"))).unwrap_err();
+        assert_eq!(invalid.code, "LANG_INVALID_ID");
+    }
+
+    #[test]
+    fn profiles_resolve_exact_dependencies_without_mutating_registry_or_other_profiles() {
+        let mut registry = LanguageRegistry::new();
+        registry.register(frontend(descriptor("base.lang"))).unwrap();
+
+        let mut app = descriptor("app.lang");
+        app.dependencies.push(LanguageDependency {
+            language_id: "base.lang".to_owned(),
+            syntax_version: LanguageVersion::new(1, 0, 0),
+            semantic_version: LanguageVersion::new(1, 0, 0),
+        });
+        registry.register(frontend(app)).unwrap();
+
+        let first = registry.resolve(["app.lang"]).unwrap();
+        let second = registry.resolve(["base.lang"]).unwrap();
+        assert_eq!(first.ids().collect::<Vec<_>>(), vec!["app.lang", "base.lang"]);
+        assert_eq!(second.ids().collect::<Vec<_>>(), vec!["base.lang"]);
+        assert_eq!(first.len(), 2);
+        assert_eq!(second.len(), 1);
+        assert_eq!(registry.ids().collect::<Vec<_>>(), vec!["app.lang", "base.lang"]);
+    }
+
+    #[test]
+    fn resolution_rejects_missing_and_incompatible_dependencies() {
+        let mut registry = LanguageRegistry::new();
+        let mut app = descriptor("app.lang");
+        app.dependencies.push(LanguageDependency {
+            language_id: "missing.lang".to_owned(),
+            syntax_version: LanguageVersion::new(1, 0, 0),
+            semantic_version: LanguageVersion::new(1, 0, 0),
+        });
+        registry.register(frontend(app)).unwrap();
+        assert_eq!(registry.resolve(["app.lang"]).unwrap_err().code, "LANG_MISSING_DEPENDENCY");
+
+        let mut registry = LanguageRegistry::new();
+        registry.register(frontend(descriptor("base.lang"))).unwrap();
+        let mut app = descriptor("app.lang");
+        app.dependencies.push(LanguageDependency {
+            language_id: "base.lang".to_owned(),
+            syntax_version: LanguageVersion::new(2, 0, 0),
+            semantic_version: LanguageVersion::new(1, 0, 0),
+        });
+        registry.register(frontend(app)).unwrap();
+        assert_eq!(registry.resolve(["app.lang"]).unwrap_err().code, "LANG_INCOMPATIBLE_DEPENDENCY");
+    }
+
+    #[test]
+    fn resolution_rejects_dependency_cycles() {
+        let mut registry = LanguageRegistry::new();
+        let mut a = descriptor("a.lang");
+        a.dependencies.push(LanguageDependency {
+            language_id: "b.lang".to_owned(),
+            syntax_version: LanguageVersion::new(1, 0, 0),
+            semantic_version: LanguageVersion::new(1, 0, 0),
+        });
+        let mut b = descriptor("b.lang");
+        b.dependencies.push(LanguageDependency {
+            language_id: "a.lang".to_owned(),
+            syntax_version: LanguageVersion::new(1, 0, 0),
+            semantic_version: LanguageVersion::new(1, 0, 0),
+        });
+        registry.register(frontend(a)).unwrap();
+        registry.register(frontend(b)).unwrap();
+        assert_eq!(registry.resolve(["a.lang"]).unwrap_err().code, "LANG_DEPENDENCY_CYCLE");
+    }
+
+    #[test]
+    fn builtin_frontend_uses_the_same_contract_as_external_frontends() {
+        let frontend = BuiltinLanguageFrontend::bro();
+        assert_eq!(frontend.descriptor().id, "bro.native");
+        assert!(frontend.analyze("find file .").diagnostics.is_empty());
+        assert!(!frontend.complete("fin", 3, &CompletionContext::default()).is_empty());
+    }
+}
