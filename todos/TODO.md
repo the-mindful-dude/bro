@@ -30,9 +30,9 @@ The governing design is [docs/architecture/README.md](../docs/architecture/READM
 Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](https://github.com/the-mindful-dude/bro/issues/4), [#6](https://github.com/the-mindful-dude/bro/issues/6)
 
 - [ ] Finish command-specific AST nodes for every built-in command and pipeline stage.
-- [ ] Move all grammar and semantic validation into language.
-- [ ] Make shell-token parsing a compatibility input adapter, not a second parser.
-- [ ] Route CLI interpretation through the same parsed and semantically validated structures returned to editor clients.
+- [ ] Move all remaining command-specific grammar and semantic validation into language; the shared `where` predicate grammar is now consumed by both source analysis and the CLI compatibility adapter.
+- [x] Make shell-token `where` parsing a compatibility input adapter over the shared language grammar; finish routing command and pipeline syntax through the shared AST.
+- [ ] Route all CLI command and pipeline interpretation through the same parsed and semantically validated structures returned to editor clients; the `where` predicate grammar now shares one implementation.
 - [ ] Define stable diagnostic codes, related locations, severity, and machine-readable fixes.
 - [ ] Add valid, invalid, and incomplete golden fixtures for every command family.
 - [ ] Prove CLI and editor analysis agree for the same source programs.
@@ -43,10 +43,10 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
 
 - [x] Define a versioned LanguageDescriptor with identity, syntax version, semantic version, features, entry conventions, exact language dependencies, required dialect versions, and documentation.
-- [ ] Extend LanguageFrontend with independent lexing, parsing, AST construction, diagnostics, source mapping, and IR lowering hooks. The current contract provides analysis, completion, and hover.
+- [x] Extend LanguageFrontend with independent lexing, parsing, and AST construction hooks; semantic analysis, diagnostics, completion, and hover remain host-facing services. IR lowering and explicit source-map interfaces remain open.
 - [x] Implement deterministic language registration, selection, duplicate conflict detection, explicit replacement, exact dependency compatibility checks, and cycle detection.
 - [x] Build immutable language profile snapshots so resolving one project's languages cannot mutate another project's selected frontend set.
-- [ ] Define extension points for lexical rules, grammar productions, AST builders, type rules, semantic passes, editor services, and lowering.
+- [ ] Define composable extension points for lexical rules, grammar productions, AST builders, type rules, semantic passes, editor services, and lowering.
 - [ ] Define deterministic extension ordering and diagnostics for ambiguous grammar contributions.
 - [ ] Keep native Rust language implementations as the first extension mechanism; do not promise an unstable dynamic-library ABI.
 - [ ] Place the built-in Bro language implementation in its own language package when the frontend contract is stable.
