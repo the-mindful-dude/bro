@@ -28,6 +28,9 @@ pub(crate) fn run_cli() -> ExitCode {
     first.extend(global_args);
     first.extend(segments.first().cloned().unwrap_or_default());
     let cli = Cli::parse_from(first);
+    // The global Clap field only decodes the option; semantic validation and
+    // execution consume the corresponding language invocation option.
+    let _decoded_kind = cli.kind.as_deref();
     // Clap remains the terminal argument decoder. Bro's language catalog is
     // the semantic authority for command names, option contracts, and arity.
     // Keep this validation on the original command segment so path-bearing
