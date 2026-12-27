@@ -6,7 +6,7 @@
 
 use crate::{
     AstDocument, CompletionContext, CompletionItem, Document, HoverInfo, LanguageService,
-    LexResult,
+    LexResult, CommandCatalog, CommandSchema,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,6 +124,10 @@ impl LanguageDescriptor {
 pub trait LanguageFrontend: Send + Sync {
     fn descriptor(&self) -> &LanguageDescriptor;
 
+    /// Syntax contracts contributed by this language package. The default is
+    /// empty so existing independent frontends do not inherit Bro commands.
+    fn command_catalog(&self) -> CommandCatalog { CommandCatalog::default() }
+
     /// Tokenize source while retaining exact UTF-8 byte ranges.
     fn lex(&self, source: &str) -> LexResult;
 
@@ -176,6 +180,8 @@ impl BuiltinLanguageFrontend {
 
 impl LanguageFrontend for BuiltinLanguageFrontend {
     fn descriptor(&self) -> &LanguageDescriptor { &self.descriptor }
+
+    fn command_catalog(&self) -> CommandCatalog { crate::builtin_command_catalog() }
 
     fn lex(&self, source: &str) -> LexResult {
         crate::lex(source)
@@ -339,6 +345,38 @@ impl LanguageProfile {
 
     pub fn len(&self) -> usize { self.frontends.len() }
     pub fn is_empty(&self) -> bool { self.frontends.is_empty() }
+
+    /// Compose command syntax from the selected language packages. Conflicting
+    /// command names and aliases are rejected instead of depending on package
+    /// registration order. Hosts can apply explicit overrides separately.
+    pub fn command_catalog(&self) -> Result<CommandCatalog, LanguageRegistryError> {
+        let mut catalog = CommandCatalog::default();
+        for (language_id, frontend) in &self.frontends {
+            for schema in frontend.command_catalog().schemas() {
+                catalog.register(schema.clone()).map_err(|error| LanguageRegistryError::new(
+                    "LANG_COMMAND_CONFLICT",
+                    format!("language '{language_id}' contributes an incompatible command contract: {error}"),
+                ))?;
+            }
+        }
+        Ok(catalog)
+    }
+
+    /// Apply deliberate host-owned replacements after language composition.
+    /// This keeps override policy explicit and independent from registration
+    /// order while allowing project-specific command adapters.
+    pub fn command_catalog_with_overrides(
+        &self,
+        overrides: &CommandCatalog,
+    ) -> Result<CommandCatalog, LanguageRegistryError> {
+        let mut catalog = self.command_catalog()?;
+        for schema in overrides.schemas() {
+            catalog.replace(schema.clone()).map_err(|error| LanguageRegistryError::new(
+                "LANG_COMMAND_OVERRIDE_INVALID", error,
+            ))?;
+        }
+        Ok(catalog)
+    }
 }
 
 /// Stable machine-readable registry or resolution failure.
