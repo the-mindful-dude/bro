@@ -144,6 +144,7 @@ pub(crate) fn execute_pipeline(
     execute_pipeline_with_engine(context, first, stages, None)
 }
 
+#[cfg(test)]
 pub(crate) fn execute_pipeline_with_engine(
     context: &AppContext,
     first: Commands,

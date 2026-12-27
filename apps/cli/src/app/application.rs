@@ -475,6 +475,90 @@ mod tests {
     }
 
     #[test]
+    fn pipeline_uses_host_binding_for_first_invocation_and_provider_owned_stages() -> anyhow::Result<()> {
+        use platform::language::{builtin_command_catalog, parse_command_tokens};
+        use platform::provider::{ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult};
+        use std::sync::Mutex;
+
+        struct Binding;
+        impl ResourceBinding for Binding {
+            fn provider_id(&self) -> &str { "object-store" }
+            fn resolve_locator(&self, _context: &AppContext, locator: &str) -> anyhow::Result<String> {
+                Ok(format!("s3://tenant/{locator}"))
+            }
+        }
+        struct Engine(Mutex<Vec<ExecutionPlan>>);
+        impl ExecutionEngine for Engine {
+            fn id(&self) -> &str { "test.pipeline-object-store" }
+            fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+                plan.validate()?;
+                Ok(ExecutionPlanPreview {
+                    version: plan.version,
+                    steps: plan.steps.iter().enumerate().map(|(index, step)| ExecutionPlanStepPreview {
+                        step_index: index,
+                        provider: step.provider.clone(),
+                        operation: step.request.kind,
+                        inputs: step.request.inputs.clone(),
+                        parameters: step.request.parameters.clone(),
+                    }).collect(),
+                })
+            }
+            fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+                self.0.lock().unwrap().push(plan.clone());
+                let mut results = Vec::new();
+                for (index, step) in plan.steps.iter().enumerate() {
+                    let output = if step.request.kind == OperationKind::Search {
+                        vec![platform::resource::ResourceDescriptor::new(
+                            "reports/annual.csv",
+                            "file",
+                            Some("s3://tenant/reports/annual.csv"),
+                        )?.with_provider("object-store")]
+                    } else {
+                        Vec::new()
+                    };
+                    results.push(ExecutionStepResult {
+                        step_index: index,
+                        provider: step.provider.clone(),
+                        output,
+                        payloads: Vec::new(),
+                        metadata: None,
+                    });
+                }
+                Ok(results)
+            }
+        }
+
+        let temp = tempdir()?;
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let app = Application::with_execution_engine(
+            context(temp.path().to_path_buf(), false, false),
+            Arc::new(Engine(captured.clone())),
+        ).with_resource_binding(Arc::new(Binding));
+        let tokens = ["find", "needle", "."].map(str::to_owned);
+        let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
+            .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
+        let legacy = Cli::try_parse_from(["bro", "find", "needle", "."])?.command;
+
+        let report = app.execute_pipeline(
+            legacy,
+            Some(&invocation),
+            vec![crate::language::PipelineStage::Delete(None)],
+        )?;
+        assert_eq!(report.exit_code, 0);
+
+        let plans = captured.lock().unwrap();
+        assert_eq!(plans.len(), 2);
+        assert_eq!(plans[0].steps[0].request.kind, OperationKind::Search);
+        assert_eq!(plans[0].steps[0].provider, "object-store");
+        assert_eq!(plans[0].steps[0].request.parameters["root"], "s3://tenant/.");
+        assert_eq!(plans[1].steps[0].request.kind, OperationKind::Delete);
+        assert_eq!(plans[1].steps[0].provider, "object-store");
+        assert_eq!(plans[1].steps[0].request.inputs[0].id, "reports/annual.csv");
+        assert!(!temp.path().join("reports/annual.csv").exists());
+        Ok(())
+    }
+
+    #[test]
     fn host_command_adapter_overrides_builtin_execution_from_validated_invocation() -> anyhow::Result<()> {
         use platform::language::{builtin_command_catalog, parse_command_tokens};
 

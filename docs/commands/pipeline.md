@@ -22,7 +22,7 @@ bro list . -r where type = file and extension = rs and sort name asc and take 10
 
 ## Where it applies
 - The first command must publish the typed resource output contract, including an explicit provider owner for every resource.
-- Provider-backed stages are preflighted against the owner of the first command's output and execute against that same provider.
+- The first command uses the host's resource binding to select its provider. Provider-backed stages are preflighted against that provider before the first command executes; the published output is checked against the selected owner, and each stage is routed using its live input resources.
 - A mutation stage rejects a selection containing resources from multiple providers; cross-provider transfer requires an explicit operation and is not inferred from a pipeline.
 - Stage syntax is checked before execution.
 - Known resource-type incompatibilities are rejected before mutations.
