@@ -208,7 +208,7 @@ mod tests {
         assert!(result[0].output.is_empty());
         Ok(())
     }
-}
+
     #[test]
     fn provider_engine_cancels_between_steps_and_reports_partial_progress() -> anyhow::Result<()> {
         use crate::{CancellationToken, ExecutionEvent, ExecutionEventSink, ExecutionStopReason};
@@ -311,4 +311,4 @@ mod tests {
         }) if provider == "failing" && error.contains("injected provider failure")));
         Ok(())
     }
-
+}
