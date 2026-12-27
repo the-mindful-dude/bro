@@ -5,7 +5,7 @@
 //! own, or invoke an engine. The built-in provider engine is one implementation,
 //! not a requirement for embedding applications.
 
-use crate::{ExecutionControl, ExecutionEvent};
+use crate::{ExecutionControl, ExecutionEvent, ExecutionFailure, ExecutionFailureKind, ExecutionStopReason, RetryDisposition};
 use crate::provider::{
     ExecutionPlan, ExecutionPlanPreview, ExecutionStepResult, ProviderRegistry,
 };
@@ -88,6 +88,28 @@ impl ProviderExecutionEngine {
     }
 }
 
+fn stop_failure(
+    reason: ExecutionStopReason,
+    step_index: Option<usize>,
+    provider: Option<String>,
+    completed_steps: usize,
+    cause: Option<String>,
+) -> ExecutionFailure {
+    let (kind, message) = match reason {
+        ExecutionStopReason::Cancelled => (ExecutionFailureKind::Cancelled, "execution was cancelled"),
+        ExecutionStopReason::DeadlineExceeded => (ExecutionFailureKind::DeadlineExceeded, "execution deadline was exceeded"),
+    };
+    ExecutionFailure::new(
+        kind,
+        RetryDisposition::Never,
+        step_index,
+        provider,
+        completed_steps,
+        message,
+        cause,
+    )
+}
+
 impl ExecutionEngine for ProviderExecutionEngine {
     fn id(&self) -> &str {
         "bro.provider-engine"
@@ -107,9 +129,20 @@ impl ExecutionEngine for ProviderExecutionEngine {
         control: &ExecutionControl,
     ) -> anyhow::Result<Vec<ExecutionStepResult>> {
         let started = Instant::now();
-        control.check()?;
+        control.check().map_err(|error| stop_failure(
+            control.stop_reason().expect("failed control check has a stop reason"),
+            None, None, 0, Some(format!("{error:#}")),
+        ).into_anyhow())?;
         // Preserve the all-steps-before-side-effects guarantee.
-        self.preview(plan)?;
+        self.preview(plan).map_err(|error| ExecutionFailure::new(
+            ExecutionFailureKind::PlanRejected,
+            RetryDisposition::Never,
+            None,
+            None,
+            0,
+            "execution plan failed preflight",
+            Some(format!("{error:#}")),
+        ).into_anyhow())?;
         let total_steps = plan.steps.len();
         control.emit(ExecutionEvent::PlanStarted { total_steps });
         let mut results = Vec::with_capacity(total_steps);
@@ -119,7 +152,10 @@ impl ExecutionEngine for ProviderExecutionEngine {
                 control.emit(ExecutionEvent::ExecutionStopped {
                     completed_steps: results.len(), total_steps, reason,
                 });
-                anyhow::bail!("execution stopped before step {}: {reason:?}", index + 1);
+                return Err(stop_failure(
+                    reason, Some(index), plan.steps.get(index).map(|step| step.provider.clone()),
+                    results.len(), None,
+                ).into_anyhow());
             }
             let step_started = Instant::now();
             control.emit(ExecutionEvent::StepStarted {
@@ -145,7 +181,21 @@ impl ExecutionEngine for ProviderExecutionEngine {
                             completed_steps: results.len(), total_steps, reason,
                         });
                     }
-                    return Err(error.context(format!("execution plan stopped at step {}", index + 1)));
+                    if let Some(reason) = control.stop_reason() {
+                        return Err(stop_failure(
+                            reason, Some(index), Some(step.provider.clone()), results.len(),
+                            Some(format!("{error:#}")),
+                        ).into_anyhow());
+                    }
+                    return Err(ExecutionFailure::new(
+                        ExecutionFailureKind::ProviderExecution,
+                        RetryDisposition::ReconcileBeforeRetry,
+                        Some(index),
+                        Some(step.provider.clone()),
+                        results.len(),
+                        format!("provider '{}' failed execution plan step {}", step.provider, index + 1),
+                        Some(format!("{error:#}")),
+                    ).into_anyhow());
                 }
             }
         }
@@ -154,7 +204,7 @@ impl ExecutionEngine for ProviderExecutionEngine {
             control.emit(ExecutionEvent::ExecutionStopped {
                 completed_steps: results.len(), total_steps, reason,
             });
-            anyhow::bail!("execution stopped after step completion: {reason:?}");
+            return Err(stop_failure(reason, None, None, results.len(), None).into_anyhow());
         }
         control.emit(ExecutionEvent::PlanCompleted { total_steps, elapsed: started.elapsed() });
         Ok(results)
