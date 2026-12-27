@@ -68,7 +68,14 @@ impl ListArgs {
             [path, ..] => (None, Some(PathBuf::from(*path))),
             [] => (None, None),
         };
-        Ok(Self { action, path })
+        let kind = invocation.options.iter().find(|option| option.name == "kind")
+            .and_then(|option| option.value.as_deref()).map(str::to_owned);
+        let (action, path) = match (kind.as_deref(), action, path) {
+            (Some("file"), _, path) => (Some(ListCommands::File { path: path.clone() }), None),
+            (Some("dir" | "directory"), _, path) => (Some(ListCommands::Dir { path: path.clone() }), None),
+            (_, action, path) => (action, path),
+        };
+        Ok(Self { action, path, kind })
     }
 
     pub(crate) fn provider_request(&self, context: &AppContext) -> anyhow::Result<platform::provider::OperationRequest> {
@@ -77,9 +84,11 @@ impl ListArgs {
             None => self.path.clone(),
         }.unwrap_or_else(|| PathBuf::from("."));
         let root = context.resolve_path(path);
-        Ok(platform::provider::OperationRequest::new(platform::provider::OperationKind::Discover)
+        let mut request = platform::provider::OperationRequest::new(platform::provider::OperationKind::Discover)
             .with_parameter("root", root.to_string_lossy().into_owned())
-            .with_parameter("recursive", context.recursive))
+            .with_parameter("recursive", context.recursive);
+        if let Some(kind) = &self.kind { request = request.with_parameter("kind", kind); }
+        Ok(request)
     }
 
     pub(crate) fn known_output_types(&self) -> Option<Vec<OutputResourceType>> {
