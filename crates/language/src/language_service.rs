@@ -159,9 +159,19 @@ pub fn lex(source: &str) -> LexResult {
             continue;
         }
 
+        // Keep equals signs inside option tokens so --name=value and -n=value
+        // remain one syntactic argument. Comparison operators outside option
+        // spellings continue to be emitted as punctuation tokens.
+        let option_token = ch == '-' && (
+            source[start..].starts_with("--")
+                || source[start..].chars().nth(1).is_some_and(|next| next.is_ascii_alphabetic())
+        );
         while cursor < bytes.len() {
             let current = source[cursor..].chars().next().expect("cursor is a character boundary");
-            if current.is_whitespace() || matches!(current, '(' | ')' | '=' | '>' | '<' | '!' | '"' | '\'') {
+            if current.is_whitespace()
+                || matches!(current, '(' | ')' | '>' | '<' | '!' | '"' | '\'')
+                || (current == '=' && !option_token)
+            {
                 break;
             }
             cursor += current.len_utf8();
@@ -1192,6 +1202,16 @@ mod tests {
         assert_eq!(result.tokens.len(), 3);
         assert_eq!(result.diagnostics[0].code, "LEX_UNTERMINATED_STRING");
         assert_eq!(result.diagnostics[0].range.end, "write file 'unfinished".len());
+    }
+
+    #[test]
+    fn lexer_keeps_inline_option_values_in_one_token() {
+        let lexed = lex("--mode=fast -t=");
+        assert_eq!(
+            lexed.tokens.iter().map(|token| token.value.as_str()).collect::<Vec<_>>(),
+            ["--mode=fast", "-t="],
+        );
+        assert!(lexed.diagnostics.is_empty());
     }
 
     #[test]
