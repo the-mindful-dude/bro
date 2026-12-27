@@ -5,12 +5,11 @@
 //! own, or invoke an engine. The built-in provider engine is one implementation,
 //! not a requirement for embedding applications.
 
-use crate::{ExecutionControl, ExecutionEvent, ExecutionStopReason};
+use crate::{ExecutionControl, ExecutionEvent};
 use crate::provider::{
     ExecutionPlan, ExecutionPlanPreview, ExecutionStepResult, ProviderRegistry,
 };
 use std::{sync::Arc, time::Instant};
-use anyhow::Context;
 
 /// Executes a validated, serializable plan.
 ///
