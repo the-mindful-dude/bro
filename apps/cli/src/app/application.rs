@@ -13,6 +13,36 @@ use std::collections::HashMap;
 
 /// Host-provided semantic command adapter. Adapters receive validated language
 /// invocations; they never need to parse terminal tokens or depend on Clap.
+/// Host-owned mapping from language resource identifiers to provider resources.
+///
+/// This is deliberately separate from language syntax and execution engines:
+/// a host decides how opaque user locators are resolved and which provider owns
+/// them. Implementations may target filesystems, databases, object stores, or
+/// application-specific resource namespaces.
+pub trait ResourceBinding: Send + Sync {
+    fn provider_id(&self) -> &str;
+    fn resolve_locator(&self, context: &AppContext, locator: &str) -> anyhow::Result<String>;
+
+    fn describe(
+        &self,
+        context: &AppContext,
+        locator: &str,
+        kind: &str,
+    ) -> anyhow::Result<platform::resource::ResourceDescriptor> {
+        let location = self.resolve_locator(context, locator)?;
+        platform::resource::ResourceDescriptor::new(locator, kind, Some(location))
+            .map(|resource| resource.with_provider(self.provider_id()))
+    }
+}
+
+struct FilesystemResourceBinding;
+impl ResourceBinding for FilesystemResourceBinding {
+    fn provider_id(&self) -> &str { "filesystem" }
+    fn resolve_locator(&self, context: &AppContext, locator: &str) -> anyhow::Result<String> {
+        Ok(context.resolve_path(locator).to_string_lossy().into_owned())
+    }
+}
+
 pub type CommandInvocationHandler =
     dyn Fn(&AppContext, &CommandInvocation) -> anyhow::Result<CommandReport> + Send + Sync;
 type BuiltinCommandHandler = fn(&Application, &CommandInvocation) -> anyhow::Result<CommandReport>;
@@ -22,6 +52,7 @@ pub struct Application {
     engine: Option<Arc<dyn ExecutionEngine>>,
     invocation_adapters: HashMap<String, Arc<CommandInvocationHandler>>,
     builtin_adapters: HashMap<String, BuiltinCommandHandler>,
+    resource_binding: Arc<dyn ResourceBinding>,
 }
 impl Application {
     pub fn new(context: AppContext) -> Self {
@@ -30,6 +61,7 @@ impl Application {
             engine: None,
             invocation_adapters: HashMap::new(),
             builtin_adapters: builtin_command_adapters(),
+            resource_binding: Arc::new(FilesystemResourceBinding),
         }
     }
 
@@ -44,8 +76,17 @@ impl Application {
             engine: Some(engine),
             invocation_adapters: HashMap::new(),
             builtin_adapters: builtin_command_adapters(),
+            resource_binding: Arc::new(FilesystemResourceBinding),
         }
     }
+    /// Replace the CLI's default filesystem locator policy with a host-owned
+    /// resource binding. The binding selects the provider and resolves opaque
+    /// command locators; the execution engine remains independently replaceable.
+    pub fn with_resource_binding(mut self, binding: Arc<dyn ResourceBinding>) -> Self {
+        self.resource_binding = binding;
+        self
+    }
+
     /// Register or replace a command implementation for this application host.
     ///
     /// The handler receives only a validated invocation and application context.
@@ -97,8 +138,8 @@ impl Application {
         let arguments = invocation_arguments(invocation);
         anyhow::ensure!(!arguments.is_empty(), "provide at least one path to create");
         let targets = arguments.iter()
-            .map(|path| self.context.resolve_path(path).to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
+            .map(|path| self.resource_binding.resolve_locator(&self.context, path))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let mut request = OperationRequest::new(OperationKind::Create)
             .with_parameter("targets", serde_json::json!(targets));
         if let Some(kind) = invocation_option(invocation, "kind") {
@@ -122,13 +163,9 @@ impl Application {
             .collect::<Vec<_>>();
         anyhow::ensure!(!sources.is_empty(), "provide at least one source path");
         let kind = invocation_option(invocation, "kind").unwrap_or("resource");
-        let inputs = sources.iter().map(|source| {
-            let path = self.context.resolve_path(source);
-            Ok(platform::resource::ResourceDescriptor::new(
-                path.to_string_lossy().into_owned(), kind,
-                Some(path.to_string_lossy().into_owned()),
-            )?.with_provider("filesystem"))
-        }).collect::<anyhow::Result<Vec<_>>>()?;
+        let inputs = sources.iter()
+            .map(|source| self.resource_binding.describe(&self.context, source, kind))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let operation = if invocation.canonical_command == "copy" {
             OperationKind::Copy
         } else {
@@ -137,7 +174,7 @@ impl Application {
         let mut request = OperationRequest::new(operation).with_inputs(inputs)
             .with_parameter(
                 "destination",
-                self.context.resolve_path(destination).to_string_lossy().into_owned(),
+                self.resource_binding.resolve_locator(&self.context, destination)?,
             );
         if let Some(kind) = invocation_option(invocation, "kind") {
             request = request.with_parameter("kind", kind);
@@ -149,13 +186,9 @@ impl Application {
         let arguments = invocation_arguments(invocation);
         anyhow::ensure!(!arguments.is_empty(), "provide at least one path to delete");
         let kind = invocation_option(invocation, "kind").unwrap_or("resource");
-        let inputs = arguments.iter().map(|input| {
-            let path = self.context.resolve_path(input);
-            Ok(platform::resource::ResourceDescriptor::new(
-                path.to_string_lossy().into_owned(), kind,
-                Some(path.to_string_lossy().into_owned()),
-            )?.with_provider("filesystem"))
-        }).collect::<anyhow::Result<Vec<_>>>()?;
+        let inputs = arguments.iter()
+            .map(|input| self.resource_binding.describe(&self.context, input, kind))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let mut request = OperationRequest::new(OperationKind::Delete).with_inputs(inputs)
             .with_parameter(
                 "permanent",
@@ -170,13 +203,9 @@ impl Application {
     fn execute_write(&self, invocation: &CommandInvocation) -> anyhow::Result<CommandReport> {
         let content = invocation_option(invocation, "content")
             .context("write requires --content/-c")?;
-        let inputs = invocation_arguments(invocation).iter().map(|input| {
-            let path = self.context.resolve_path(input);
-            Ok(platform::resource::ResourceDescriptor::new(
-                path.to_string_lossy().into_owned(), "file",
-                Some(path.to_string_lossy().into_owned()),
-            )?.with_provider("filesystem"))
-        }).collect::<anyhow::Result<Vec<_>>>()?;
+        let inputs = invocation_arguments(invocation).iter()
+            .map(|input| self.resource_binding.describe(&self.context, input, "file"))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         anyhow::ensure!(!inputs.is_empty(), "provide at least one file path to write");
         let request = OperationRequest::new(OperationKind::Write).with_inputs(inputs)
             .with_parameter("content", content);
@@ -197,7 +226,7 @@ impl Application {
         let request = OperationRequest::new(OperationKind::Search)
             .with_parameter(
                 "root",
-                self.context.resolve_path(search_from).to_string_lossy().into_owned(),
+                self.resource_binding.resolve_locator(&self.context, search_from)?,
             )
             .with_parameter(
                 "query",
@@ -223,7 +252,7 @@ impl Application {
         let mut request = OperationRequest::new(OperationKind::Discover)
             .with_parameter(
                 "root",
-                self.context.resolve_path(root).to_string_lossy().into_owned(),
+                self.resource_binding.resolve_locator(&self.context, root)?,
             )
             .with_parameter("recursive", self.context.recursive);
         if let Some(kind) = invocation_option(invocation, "kind") {
@@ -294,8 +323,14 @@ impl Application {
             engine.register_provider(filesystem)?;
             Arc::new(engine)
         };
+        let provider = request.inputs.first()
+            .and_then(|resource| resource.provider.as_deref())
+            .unwrap_or_else(|| self.resource_binding.provider_id());
+        anyhow::ensure!(!provider.trim().is_empty(), "resource binding selected an empty provider identifier");
+        anyhow::ensure!(request.inputs.iter().all(|resource| resource.provider.as_deref() == Some(provider)),
+            "one operation cannot span multiple resource providers; split the operation into provider-specific steps");
         let mut plan = ExecutionPlan::new();
-        plan.push(PlannedOperation { provider: "filesystem".into(), request });
+        plan.push(PlannedOperation { provider: provider.to_owned(), request });
         if let Err(error) = engine.preview(&plan) {
             return Ok(CommandReport::failure(format_message(&format!("{error:#}"))));
         }
@@ -381,6 +416,58 @@ mod tests {
             recursive: false, yes: true, json: true, dry_run,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         }
+    }
+
+    #[test]
+    fn host_resource_binding_routes_opaque_locators_to_non_filesystem_provider() -> anyhow::Result<()> {
+        use platform::language::{builtin_command_catalog, parse_command_tokens};
+        use platform::provider::{ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult};
+        use std::sync::Mutex;
+
+        struct Binding;
+        impl ResourceBinding for Binding {
+            fn provider_id(&self) -> &str { "object-store" }
+            fn resolve_locator(&self, _context: &AppContext, locator: &str) -> anyhow::Result<String> {
+                Ok(format!("s3://tenant/{locator}"))
+            }
+        }
+        struct Engine(Arc<Mutex<Vec<ExecutionPlan>>>);
+        impl ExecutionEngine for Engine {
+            fn id(&self) -> &str { "test.object-store" }
+            fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+                plan.validate()?;
+                Ok(ExecutionPlanPreview { version: plan.version, steps: plan.steps.iter().enumerate().map(|(i, step)| ExecutionPlanStepPreview {
+                    step_index: i, provider: step.provider.clone(), operation: step.request.kind,
+                    inputs: step.request.inputs.clone(), parameters: step.request.parameters.clone(),
+                }).collect() })
+            }
+            fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+                self.0.lock().unwrap().push(plan.clone());
+                Ok(vec![ExecutionStepResult { step_index: 0, provider: plan.steps[0].provider.clone(),
+                    output: plan.steps[0].request.inputs.clone(), payloads: vec![], metadata: None }])
+            }
+        }
+        let temp = tempdir()?;
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let app = Application::with_execution_engine(
+            context(temp.path().to_path_buf(), false, false),
+            Arc::new(Engine(captured.clone())),
+        ).with_resource_binding(Arc::new(Binding));
+        let tokens = ["copy", "reports/annual.csv", "archive/"].map(str::to_owned);
+        let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
+            .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
+        let legacy = Cli::try_parse_from(["bro", "copy", "reports/annual.csv", "archive/"])?.command;
+        let report = app.execute_invocation(&invocation, legacy)?;
+        assert_eq!(report.exit_code, 0);
+        let plans = captured.lock().unwrap();
+        let step = &plans[0].steps[0];
+        assert_eq!(step.provider, "object-store");
+        assert_eq!(step.request.inputs[0].id, "reports/annual.csv");
+        assert_eq!(step.request.inputs[0].location.as_deref(), Some("s3://tenant/reports/annual.csv"));
+        assert_eq!(step.request.inputs[0].provider.as_deref(), Some("object-store"));
+        assert_eq!(step.request.parameters["destination"], "s3://tenant/archive/");
+        assert!(!temp.path().join("reports/annual.csv").exists());
+        Ok(())
     }
 
     #[test]
