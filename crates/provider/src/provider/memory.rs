@@ -5,7 +5,8 @@
 //! contract; it is not a persistent storage backend.
 
 use super::{
-    OperationKind, PlannedOperation, ProviderCapabilities, ResourceProvider,
+    OperationKind, OperationRequest, PlannedOperation, ProviderCapabilities,
+    ProviderExecutionOutput, ResourceProvider,
 };
 use crate::resource::ResourceDescriptor;
 use anyhow::{Context, bail};
