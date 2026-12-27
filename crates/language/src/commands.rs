@@ -555,6 +555,15 @@ fn validate_value(constraint: &ValueConstraint, value: &str) -> Result<(), Strin
 
 fn validate_schema(schema: &CommandSchema) -> Result<(), String> {
     validate_identifier(&schema.name)?;
+    if schema.resource_kind_prefix
+        && !schema.options.iter().any(|option| option.name == "kind" && option.takes_value
+            && option.constraint == ValueConstraint::ResourceKind)
+    {
+        return Err(format!(
+            "command '{}' enables resource-kind prefixes without a resource-kind '--kind' option",
+            schema.name
+        ));
+    }
     let mut option_names = std::collections::BTreeSet::new();
     let mut short_names = std::collections::BTreeSet::new();
     for option in &schema.options {
