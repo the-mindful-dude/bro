@@ -322,13 +322,13 @@ pub fn validate_command_stage(
                 None,
             ));
         }
-        if occurrences.is_some_and(|values| !values.is_empty()) {
+        if let Some(occurrences) = occurrences.filter(|values| !values.is_empty()) {
             for conflict in &option.conflicts_with {
                 if option_values.get(conflict).is_some_and(|values| !values.is_empty()) {
                     diagnostics.push(Diagnostic::error(
                         "SEM_CONFLICTING_OPTIONS",
                         format!("'--{}' conflicts with '--{}'", option.name, conflict),
-                        values[0].range,
+                        occurrences[0].range,
                         None,
                     ));
                 }
@@ -560,6 +560,32 @@ pub fn parse_command_tokens(
         range: TextRange::new(0, offset.saturating_sub(1)),
     };
     validate_command_stage(&stage, catalog)
+}
+
+/// Built-in syntax contracts for Bro's composable pipeline stages.
+pub fn builtin_pipeline_catalog() -> CommandCatalog {
+    use ValueConstraint::*;
+    let mut catalog = CommandCatalog::default();
+    let schemas = [
+        CommandSchema::new("copy").positional("operation", true, Literal("to".into()))
+            .positional("destination", true, NonEmpty),
+        CommandSchema::new("move").positional("operation", true, Literal("to".into()))
+            .positional("destination", true, NonEmpty),
+        CommandSchema::new("delete").positional("kind", false, ResourceKind),
+        CommandSchema::new("create").positional("kind", true, ResourceKind)
+            .positional("name", true, NonEmpty),
+        CommandSchema::new("write").positional("target", true, Literal("file".into()))
+            .positional("content", true, Any),
+        CommandSchema::new("take").positional("count", true, UnsignedInteger),
+        CommandSchema::new("skip").positional("count", true, UnsignedInteger),
+        CommandSchema::new("reverse"),
+        CommandSchema::new("sort").positional("field", true, SortField)
+            .positional("direction", false, SortDirection),
+    ];
+    for schema in schemas {
+        catalog.register(schema).expect("built-in command schemas are valid");
+    }
+    catalog
 }
 
 /// Built-in syntax contracts for Bro's composable pipeline stages and primary CLI commands.
