@@ -513,9 +513,16 @@ fn validate_schema(schema: &CommandSchema) -> Result<(), String> {
             }
         }
     }
+    let mut variant_conditions = std::collections::BTreeSet::new();
     for variant in &schema.positional_variants {
         if !schema.options.iter().any(|option| option.name == variant.when_option) {
             return Err(format!("positional variant references unknown option '--{}'", variant.when_option));
+        }
+        if !variant_conditions.insert((variant.when_option.as_str(), variant.option_present)) {
+            return Err(format!(
+                "duplicate positional variant for option '--{}' present={}",
+                variant.when_option, variant.option_present
+            ));
         }
         let mut names = std::collections::BTreeSet::new();
         for positional in &variant.positionals {
@@ -856,6 +863,20 @@ mod tests {
             &catalog,
         ).unwrap_err();
         assert!(duplicate.iter().any(|diagnostic| diagnostic.code == "SEM_DUPLICATE_OPTION"));
+    }
+
+    #[test]
+    fn command_schema_rejects_ambiguous_positional_variant_conditions() {
+        let mut catalog = CommandCatalog::default();
+        let duplicate = CommandSchema::new("copy")
+            .option(OptionSchema::new("to").takes_value(NonEmpty))
+            .positional_variant("to", true, vec![
+                PositionalSchema { name: "source".into(), required: true, constraint: NonEmpty },
+            ], true)
+            .positional_variant("to", true, vec![
+                PositionalSchema { name: "item".into(), required: true, constraint: NonEmpty },
+            ], true);
+        assert!(catalog.register(duplicate).unwrap_err().contains("duplicate positional variant"));
     }
 
     #[test]
