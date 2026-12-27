@@ -1,7 +1,7 @@
 use super::{Cli, Commands};
 use super::super::completion;
 use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
-use platform::language::{builtin_command_catalog, parse_command_tokens};
+use platform::language::{BuiltinLanguageFrontend, CommandInvocation, LanguageRegistry, parse_command_tokens};
 use crate::cli::execution::{execute_config_command, execute_env_command};
 use clap::Parser;
 use std::ffi::OsString;
@@ -11,6 +11,7 @@ use crate::config::{ConfigFile, default_config_path};
 use crate::output::{report::CommandReport, response::CommandResponse};
 use crate::utils::{diagnostics::format_error, time::unix_timestamp_ms, ui::Ui};
 use std::io::{self, Write};
+use std::sync::Arc;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -31,6 +32,18 @@ pub(crate) fn run_cli() -> ExitCode {
     // the semantic authority for command names, option contracts, and arity.
     // Keep this validation on the original command segment so path-bearing
     // OsStrings remain untouched for the actual CLI execution path.
+    let primary_invocation = if is_pipeline {
+        None
+    } else {
+        segments.first().and_then(|tokens| match validate_primary_command(tokens) {
+            Ok(invocation) => Some(invocation),
+            Err(error) => {
+                // Keep the diagnostic as a report so JSON and human output use
+                // the same command response contract.
+                None
+            }
+        })
+    };
     let schema_validation_error = if is_pipeline {
         None
     } else {
@@ -38,7 +51,13 @@ pub(crate) fn run_cli() -> ExitCode {
             .map(|error| format_error(&error))
     };
 
-    let command_name = if is_pipeline { "pipeline" } else { cli.command.name() };
+    let command_name = if is_pipeline {
+        "pipeline"
+    } else {
+        primary_invocation.as_ref()
+            .map(|invocation| invocation.canonical_command.as_str())
+            .unwrap_or_else(|| cli.command.name())
+    };
     let started_at = unix_timestamp_ms();
     let timer = Instant::now();
     let current_dir = std::env::current_dir();
@@ -92,9 +111,16 @@ pub(crate) fn run_cli() -> ExitCode {
     ExitCode::from(report.exit_code.clamp(0, 255) as u8)
 }
 
-fn validate_primary_command(tokens: &[OsString]) -> anyhow::Result<()> {
+fn validate_primary_command(tokens: &[OsString]) -> anyhow::Result<CommandInvocation> {
     let values = tokens.iter().map(|token| token.to_string_lossy().into_owned()).collect::<Vec<_>>();
-    parse_command_tokens(&values, &builtin_command_catalog()).map(|_| ()).map_err(|diagnostics| {
+    let mut registry = LanguageRegistry::new();
+    registry.register(Arc::new(BuiltinLanguageFrontend::bro()))
+        .map_err(|error| anyhow::Error::msg(error.to_string()))?;
+    let profile = registry.resolve(["bro.native"])
+        .map_err(|error| anyhow::Error::msg(error.to_string()))?;
+    let catalog = profile.command_catalog()
+        .map_err(|error| anyhow::Error::msg(error.to_string()))?;
+    parse_command_tokens(&values, &catalog).map_err(|diagnostics| {
         anyhow::Error::msg(diagnostics.into_iter()
             .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
             .collect::<Vec<_>>().join("; "))
@@ -123,6 +149,15 @@ mod language_schema_tests {
         assert!(validate_primary_command(&args(&["write", "file.txt", "--content", "hello"])).is_ok());
         assert!(validate_primary_command(&args(&["find", "file", "needle", "."])).is_ok());
         assert!(validate_primary_command(&args(&["list", "dir", "."])).is_ok());
+    }
+
+    #[test]
+    fn cli_uses_profile_resolved_canonical_command_identity() {
+        let invocation = validate_primary_command(&args(&["copy", "source", "-t", "target"])).unwrap();
+        assert_eq!(invocation.command, "copy");
+        assert_eq!(invocation.canonical_command, "copy");
+        assert_eq!(invocation.arguments[0].name, "source");
+        assert_eq!(invocation.options[0].name, "to");
     }
 
     #[test]
