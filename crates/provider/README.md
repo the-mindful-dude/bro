@@ -37,3 +37,8 @@ The reference `MemoryProvider` implements keyed Create, Copy, Move, Delete, and 
 ## Cooperative operation controls
 
 The ResourceProvider::execute_with_control method exposes the provider-owned ProviderOperationControl contract. Providers with long-running operations should override it and poll control.check() during blocking loops, retries, streaming, and I/O. Cancellation tokens are cloneable across host and provider threads; deadlines use monotonic time. The default adapter checks before entering legacy provider code and intentionally does not reinterpret a completed legacy mutation as a cancellation failure. Providers must stop before reporting success when they observe cancellation themselves.
+
+
+## Idempotent operation reconciliation
+
+ResourceProvider::operation_status lets a host query the provider's recorded state for a previously submitted idempotency key without replaying the mutation. The result distinguishes Unsupported (no reconciliation API), Unknown (the provider has no record), InProgress, Committed (with the original execution output), and Failed (the provider confirms no commit and reports retryability). Unknown is not proof that a mutation did not happen. Providers should only return Committed when the mutation and idempotency record are atomically coupled. The memory provider implements this contract using its process-local idempotency cache; its status is lost on restart and is not a durable backend guarantee.
