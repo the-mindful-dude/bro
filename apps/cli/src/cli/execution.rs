@@ -216,7 +216,12 @@ fn execute_pipeline_internal(
         application.execute(first)?
     };
     let mut resources = resources_from_report(&current, &first_name)?;
-    if !resources.is_empty() {
+    let has_provider_stages = stages.iter().any(|stage| matches!(
+        stage,
+        PipelineStage::CopyTo(_) | PipelineStage::MoveTo(_) | PipelineStage::Delete(_)
+            | PipelineStage::Create(_, _) | PipelineStage::Write(_)
+    ));
+    if has_provider_stages && !resources.is_empty() {
         let owner = provider_for_pipeline_resources(&resources)?
             .context("pipeline command output has no provider owner")?;
         anyhow::ensure!(owner == provider_id,
