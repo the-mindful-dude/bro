@@ -11,6 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub mod memory;
+pub mod testing;
 
 /// Version of the serialized execution-plan contract.
 pub const EXECUTION_PLAN_VERSION: u32 = 1;

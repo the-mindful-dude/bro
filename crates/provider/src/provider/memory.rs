@@ -383,4 +383,43 @@ mod tests {
         assert_eq!(actual[0].attributes["status"], "new");
         Ok(())
     }
+    #[test]
+    fn built_in_memory_provider_passes_the_reusable_provider_conformance_suite() -> anyhow::Result<()> {
+        use crate::provider::testing::{run_provider_conformance, ExpectedResource, ProviderConformanceCase};
+
+        let provider = Arc::new(MemoryProvider::new());
+        let first = ResourceDescriptor::new("records/1", "record", Some("memory://records/1"))?;
+        let owned_first = first.clone().with_provider(MEMORY_PROVIDER_ID);
+        let copied = owned_first.clone();
+        let moved = copied.clone();
+        let updated = moved.clone();
+        let expected = |id: &str| Some(vec![ExpectedResource::new(id, "record")]);
+        let cases = vec![
+            ProviderConformanceCase::new("discover-empty", super::super::OperationRequest::new(OperationKind::Discover))
+                .expect_resources(vec![]),
+            ProviderConformanceCase::new("create", super::super::OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(&first)?))
+                .expect_resources(expected("records/1").unwrap()),
+            ProviderConformanceCase::new("read", super::super::OperationRequest::new(OperationKind::Read)
+                .with_inputs([owned_first.clone()]))
+                .expect_resources(expected("records/1").unwrap()),
+            ProviderConformanceCase::new("copy", super::super::OperationRequest::new(OperationKind::Copy)
+                .with_inputs([copied.clone()]).with_parameter("new_id", "records/2"))
+                .expect_resources(expected("records/2").unwrap()),
+            ProviderConformanceCase::new("move", super::super::OperationRequest::new(OperationKind::Move)
+                .with_inputs([moved.clone()]).with_parameter("new_id", "records/3"))
+                .expect_resources(expected("records/3").unwrap()),
+            ProviderConformanceCase::new("write", super::super::OperationRequest::new(OperationKind::Write)
+                .with_inputs([updated.clone()]).with_parameter("attributes", serde_json::json!({"status":"conformant"})))
+                .expect_resources(expected("records/3").unwrap()),
+            ProviderConformanceCase::new("delete", super::super::OperationRequest::new(OperationKind::Delete)
+                .with_inputs([updated]))
+                .expect_resources(expected("records/3").unwrap()),
+        ];
+        let report = run_provider_conformance(provider, &cases)?;
+        assert_eq!(report.covered_operations.len(), 7);
+        assert_eq!(report.results.len(), 7);
+        Ok(())
+    }
+
 }
