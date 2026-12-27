@@ -134,14 +134,13 @@ impl Application {
                 self.execute_provider(request)
             }
             "list" => {
-                let (kind, values) = split_kind(arguments);
+                let (_, values) = split_kind(arguments);
                 let root = values.first().copied().unwrap_or(".");
                 let request = OperationRequest::new(OperationKind::Discover)
                     .with_parameter("root", self.context.resolve_path(root).to_string_lossy().into_owned())
                     .with_parameter("recursive", self.context.recursive);
                 let report = self.execute_provider(request)?;
                 let listing = crate::cli::list::ListArgs::from_invocation(invocation)?;
-                let _selected_kind = kind;
                 crate::cli::list::ListManager::from_provider_report(&self.context, listing, report)
             }
             "restore" => self.execute(legacy),
