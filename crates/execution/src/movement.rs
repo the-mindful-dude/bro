@@ -139,10 +139,13 @@ pub fn move_resource_content(
     let (source_provider, destination_provider) = validate_pair(&source, &destination)?;
     let source_read = OperationRequest::new(OperationKind::Read).with_inputs([source.clone()]);
     let destination_probe = OperationRequest::new(OperationKind::Write)
+        .with_idempotency_key(format!("{operation_id}:destination-write"))
         .with_inputs([destination.clone()])
         .with_payloads([ResourcePayload::new(&destination.id, Vec::new())?]);
     let destination_verify = OperationRequest::new(OperationKind::Read).with_inputs([destination.clone()]);
-    let source_delete = OperationRequest::new(OperationKind::Delete).with_inputs([source.clone()]);
+    let source_delete = OperationRequest::new(OperationKind::Delete)
+        .with_idempotency_key(format!("{operation_id}:source-delete"))
+        .with_inputs([source.clone()]);
     let mut preflight = ExecutionPlan::new();
     preflight.push(PlannedOperation { provider: source_provider.clone(), request: source_read.clone() });
     preflight.push(PlannedOperation { provider: destination_provider.clone(), request: destination_probe });
@@ -165,10 +168,12 @@ pub fn move_resource_content(
         media_type: payload.media_type,
         bytes: payload.bytes,
     };
+    let destination_write_key = format!("{operation_id}:destination-write");
     single_result(
         engine,
         &destination_provider,
         OperationRequest::new(OperationKind::Write)
+            .with_idempotency_key(destination_write_key)
             .with_inputs([destination.clone()])
             .with_payloads([destination_payload]),
         "destination write failed; source resource was retained",
@@ -240,7 +245,9 @@ pub fn resume_resource_move(
     match single_result(
         engine,
         &journal.source_provider,
-        OperationRequest::new(OperationKind::Delete).with_inputs([journal.source.clone()]),
+        OperationRequest::new(OperationKind::Delete)
+            .with_idempotency_key(format!("{}:source-delete", journal.operation_id))
+            .with_inputs([journal.source.clone()]),
         "source deletion failed after destination commit",
     ) {
         Ok(result) if result.output.iter().any(|resource|
@@ -394,6 +401,7 @@ mod tests {
         stores: Mutex<BTreeMap<String, Store>>,
         fail_delete: AtomicBool,
         fail_write: AtomicBool,
+        observed_idempotency: Mutex<Vec<(OperationKind, Option<String>)>>,
     }
 
     impl SagaEngine {
@@ -407,7 +415,7 @@ mod tests {
             destination_store.resources.insert(destination.id.clone(), destination.clone());
             stores.insert(source.provider.clone().unwrap(), source_store);
             stores.insert(destination.provider.clone().unwrap(), destination_store);
-            Self { stores: Mutex::new(stores), fail_delete: AtomicBool::new(false), fail_write: AtomicBool::new(false) }
+            Self { stores: Mutex::new(stores), fail_delete: AtomicBool::new(false), fail_write: AtomicBool::new(false), observed_idempotency: Mutex::new(Vec::new()) }
         }
         fn has_resource(&self, provider: &str, id: &str) -> bool {
             self.stores.lock().unwrap().get(provider).is_some_and(|store| store.resources.contains_key(id))
@@ -421,6 +429,7 @@ mod tests {
         fn id(&self) -> &str { "test.saga" }
         fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
             plan.validate()?;
+            self.observed_idempotency.lock().unwrap().extend(plan.steps.iter().map(|step| (step.request.kind, step.request.idempotency_key.clone())));
             let stores = self.stores.lock().unwrap();
             let mut steps = Vec::new();
             for (index, step) in plan.steps.iter().enumerate() {
@@ -531,6 +540,7 @@ mod tests {
             panic!("expected persisted pending move");
         };
         assert_eq!(store.load_pending("managed-001").unwrap(), Some(pending.journal.clone()));
+        assert!(engine.observed_idempotency.lock().unwrap().contains(&(OperationKind::Delete, Some("managed-001:source-delete".into()))));
         assert!(engine.has_resource("source-store", "source"));
         engine.fail_delete.store(false, Ordering::SeqCst);
         let attempts = recover_pending_moves(&engine, &store).unwrap();
