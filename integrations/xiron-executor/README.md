@@ -17,7 +17,7 @@ It deliberately does not persist workflow state, schedule retries, own worker le
 
 ## Transport requirement
 
-Use an Xiron Executor transport/SDK that supplies the full execution context. Xiron's gRPC Executor request carries execution_id, correlation_id, attempt_id, logical_operation_id, and timeout_ms. The one-shot JSON/stdio request carries only params and resume, so it cannot safely derive idempotency keys for durable mutations. The host must pass Xiron's LogicalOperationID and, when resuming, Resume.DeliveryID into XironExecutionContext; it must never substitute AttemptID.
+Use an Xiron Executor transport/SDK that supplies the full execution context. Xiron's gRPC Executor request carries execution_id, correlation_id, attempt_id, logical_operation_id, timeout_ms, and optional ResumeInput (cause, signal_name, delivery_id). The one-shot JSON/stdio request carries only params and resume, so it cannot safely derive idempotency keys for durable mutations. Map the native ExecuteRequest fields through `XironExecutorRequestContext` and `TryFrom`: execution ID, correlation ID, attempt ID, logical operation ID, timeout, and optional resume cause/signal/delivery ID are preserved. Xiron's timeout value of zero maps to no deadline; negative values and malformed resume metadata are rejected. The adapter requires a non-empty logical operation ID for resource execution. Never substitute AttemptID for LogicalOperationID.
 
 This crate is transport-neutral by design. A Go Executor built with Xiron's SDK, a Rust gRPC host, or another adapter can map its native request into this API without importing Xiron internals into Bro.
 
@@ -61,7 +61,7 @@ Mutating keys are derived by an injected `OperationIdentityStrategy`. The defaul
 
 ## Embedding
 
-A host creates `XironExecutorAdapter` with an `Arc<dyn ExecutionEngine>`, optionally injects an `Arc<dyn OperationIdentityStrategy>`, maps the Xiron SDK request into `XironExecutionContext`, and calls `execute` with the decoded params map. Xiron SDK field names and transport-specific conversion remain outside Bro's core crates. The response serializes to the Executor result/error envelope. A host can supply CancellationToken when its transport exposes cancellation.
+A host creates `XironExecutorAdapter` with an `Arc<dyn ExecutionEngine>`, optionally injects an `Arc<dyn OperationIdentityStrategy>`, maps the Xiron SDK request into `XironExecutionContext`, and calls `execute` with the decoded params map. Xiron SDK field names and transport-specific conversion remain outside Bro's core crates. The response serializes to the Executor result/error/metadata envelope. Bro's typed execution failure is encoded under `metadata["bro.execution_failure.v1"]`, because Xiron's protocol metadata is a string map and does not define a top-level failure field. A host can supply CancellationToken when its transport exposes cancellation.
 
 ## Verification
 

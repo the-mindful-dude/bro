@@ -99,3 +99,10 @@ Xiron is under active development and its protocol, SDK structures, and runtime 
 ### Delivery-aware idempotency
 
 The Xiron Executor `ExecuteRequest` on the `dev` branch carries `logical_operation_id` and `attempt_id`; its `ResumeInput` additionally carries `delivery_id`. Xiron documents that a resumed invocation retains the logical operation ID, receives a new attempt ID, and may redeliver the same delivery. Therefore provider idempotency identity must be scoped to `(logical_operation_id, delivery_id, deterministic step identity)`, not merely `(logical_operation_id, step)` and never to `attempt_id`. The initial invocation has no delivery ID and uses a distinct initial-delivery namespace. A retry of the same resume delivery reuses the same key; a later signal/timer delivery does not. The host mapping must populate `XironExecutionContext.delivery_id` from `req.Resume.DeliveryID` when `Resume` is present. This contract is validated by adapter tests.
+
+
+### Native Executor context and response mapping
+
+`integrations/xiron-executor` exposes `XironExecutorRequestContext` and `XironResumeRequest` as transport-neutral projections of Xiron's `ExecuteRequest` and `ResumeInput`. A host maps generated protocol fields into these DTOs and uses `TryFrom` to validate and create `XironExecutionContext`. This keeps protobuf and SDK dependencies out of Bro's adapter while preserving execution, correlation, attempt, logical-operation, timeout, and resume-delivery metadata. Xiron's protocol timeout `0` means no timeout; negative values are rejected. A resume must include a recognized cause and non-empty delivery ID; signal resumes also require a signal name.
+
+The adapter response now follows Xiron's actual `ExecuteResponse` wire shape: `result`, `error`, and string-valued `metadata`. Bro's typed `ExecutionFailure` is encoded in `metadata[\"bro.execution_failure.v1\"]`, rather than a non-protocol top-level field. This allows an Xiron executor host to preserve structured retry/reconciliation information without changing Xiron's protocol. The failure can be decoded through `failure_from_metadata()`.

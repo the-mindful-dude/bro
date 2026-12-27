@@ -13,6 +13,7 @@ use provider::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub const XIRON_ADAPTER_SCHEMA_VERSION: u32 = 1;
@@ -31,10 +32,70 @@ pub struct XironExecutionContext {
     pub correlation_id: String,
     pub attempt_id: String,
     pub logical_operation_id: String,
-    /// Xiron resume delivery identity. Retries of one delivery reuse it;
-    /// each later signal/timer delivery receives a distinct value.
+    /// Xiron resume delivery identity. Redelivery of the same delivery reuses it.
     pub delivery_id: Option<String>,
+    /// Original resume metadata, retained for host policy and diagnostics.
+    pub resume: Option<XironResumeContext>,
     pub timeout_ms: Option<u64>,
+}
+
+/// Resume metadata from Xiron's Executor protocol, represented without a
+/// dependency on generated protobuf or a particular SDK.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XironResumeContext {
+    pub cause: String,
+    pub signal_name: String,
+}
+
+/// Transport-neutral projection of Xiron Executor's native ExecuteRequest.
+/// The host maps generated protobuf fields into this type at the integration edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XironExecutorRequestContext {
+    pub execution_id: String,
+    pub correlation_id: String,
+    pub attempt_id: String,
+    pub logical_operation_id: String,
+    /// Xiron protocol uses zero to mean no timeout.
+    pub timeout_ms: i64,
+    pub resume: Option<XironResumeRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XironResumeRequest {
+    pub cause: String,
+    pub signal_name: String,
+    pub delivery_id: String,
+}
+
+impl TryFrom<XironExecutorRequestContext> for XironExecutionContext {
+    type Error = anyhow::Error;
+
+    fn try_from(request: XironExecutorRequestContext) -> anyhow::Result<Self> {
+        anyhow::ensure!(request.timeout_ms >= 0, "Xiron timeout_ms cannot be negative");
+        let (delivery_id, resume) = match request.resume {
+            Some(resume) => {
+                anyhow::ensure!(!resume.delivery_id.trim().is_empty(),
+                    "Xiron resume delivery_id is required for resumed executions");
+                anyhow::ensure!(matches!(resume.cause.as_str(), "signal" | "timer" | "deadline"),
+                    "unsupported Xiron resume cause '{}'", resume.cause);
+                (Some(resume.delivery_id), Some(XironResumeContext {
+                    cause: resume.cause, signal_name: resume.signal_name,
+                }))
+            }
+            None => (None, None),
+        };
+        let context = Self {
+            execution_id: request.execution_id,
+            correlation_id: request.correlation_id,
+            attempt_id: request.attempt_id,
+            logical_operation_id: request.logical_operation_id,
+            delivery_id,
+            resume,
+            timeout_ms: (request.timeout_ms > 0).then_some(request.timeout_ms as u64),
+        };
+        context.validate()?;
+        Ok(context)
+    }
 }
 
 impl XironExecutionContext {
@@ -46,6 +107,14 @@ impl XironExecutionContext {
         if let Some(delivery_id) = &self.delivery_id {
             anyhow::ensure!(!delivery_id.trim().is_empty(), "Xiron delivery_id must not be empty when supplied");
             anyhow::ensure!(delivery_id.len() <= 128, "Xiron delivery_id exceeds 128 bytes");
+        }
+        if let Some(resume) = &self.resume {
+            anyhow::ensure!(self.delivery_id.as_deref().is_some_and(|id| id == self.delivery_id.as_deref().unwrap_or_default()),
+                "Xiron resume context requires a delivery identity");
+            anyhow::ensure!(matches!(resume.cause.as_str(), "signal" | "timer" | "deadline"),
+                "unsupported Xiron resume cause '{}'", resume.cause);
+            anyhow::ensure!(resume.cause != "signal" || !resume.signal_name.trim().is_empty(),
+                "Xiron signal resume requires signal_name");
         }
         if let Some(timeout) = self.timeout_ms {
             anyhow::ensure!(timeout > 0, "Xiron timeout_ms must be positive when supplied");
@@ -271,23 +340,40 @@ struct BroRequest {
     step_index: Option<usize>,
 }
 
-/// Xiron's result/error response envelope with optional typed Bro failure data.
+/// Wire-compatible projection of Xiron Executor's ExecuteResponse. Typed Bro
+/// failures are retained in memory and encoded into Xiron's string metadata map.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct XironExecutorResponse {
     pub result: Map<String, Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, String>,
+    #[serde(skip)]
     pub failure: Option<ExecutionFailure>,
 }
 impl XironExecutorResponse {
     fn success(result: Map<String, Value>) -> Self {
-        Self { result, error: None, failure: None }
+        Self { result, error: None, metadata: BTreeMap::new(), failure: None }
     }
     fn failure(message: String, failure: Option<ExecutionFailure>) -> Self {
-        Self { result: Map::new(), error: Some(message), failure }
+        let mut metadata = BTreeMap::new();
+        if let Some(details) = &failure {
+            if let Ok(encoded) = serde_json::to_string(details) {
+                metadata.insert("bro.execution_failure.v1".into(), encoded);
+            }
+        }
+        Self { result: Map::new(), error: Some(message), metadata, failure }
     }
     pub fn is_success(&self) -> bool { self.error.is_none() }
+
+    /// Convert the typed failure metadata supplied by Bro back from the
+    /// protocol's string-only metadata map.
+    pub fn failure_from_metadata(&self) -> anyhow::Result<Option<ExecutionFailure>> {
+        self.metadata.get("bro.execution_failure.v1")
+            .map(|encoded| serde_json::from_str(encoded).context("invalid Bro execution failure metadata"))
+            .transpose()
+    }
 }
 
 #[cfg(test)]
@@ -338,7 +424,7 @@ mod tests {
     fn context(logical: &str, attempt: &str) -> XironExecutionContext {
         XironExecutionContext {
             execution_id: "exec-1".into(), correlation_id: "corr-1".into(),
-            attempt_id: attempt.into(), logical_operation_id: logical.into(), delivery_id: None, timeout_ms: Some(5_000),
+            attempt_id: attempt.into(), logical_operation_id: logical.into(), delivery_id: None, resume: None, timeout_ms: Some(5_000),
         }
     }
     fn params(action: &str, plan: Option<ExecutionPlan>, operation: Option<PlannedOperation>) -> Value {
@@ -358,6 +444,66 @@ mod tests {
         });
         plan
     }
+    #[test]
+    fn maps_native_xiron_execute_and_resume_context_without_sdk_dependency() {
+        let initial = XironExecutionContext::try_from(XironExecutorRequestContext {
+            execution_id: "exec-native".into(), correlation_id: "corr-native".into(),
+            attempt_id: "attempt-1".into(), logical_operation_id: "logical-native".into(),
+            timeout_ms: 0, resume: None,
+        }).unwrap();
+        assert_eq!(initial.timeout_ms, None);
+        assert_eq!(initial.delivery_id, None);
+        assert!(initial.resume.is_none());
+
+        let resumed = XironExecutionContext::try_from(XironExecutorRequestContext {
+            execution_id: "exec-native".into(), correlation_id: "corr-native".into(),
+            attempt_id: "attempt-2".into(), logical_operation_id: "logical-native".into(),
+            timeout_ms: 2500,
+            resume: Some(XironResumeRequest {
+                cause: "signal".into(), signal_name: "approval".into(),
+                delivery_id: "delivery-17".into(),
+            }),
+        }).unwrap();
+        assert_eq!(resumed.timeout_ms, Some(2500));
+        assert_eq!(resumed.delivery_id.as_deref(), Some("delivery-17"));
+        assert_eq!(resumed.resume.as_ref().unwrap().signal_name, "approval");
+        assert_eq!(resumed.logical_operation_id, initial.logical_operation_id);
+    }
+
+    #[test]
+    fn rejects_invalid_native_xiron_resume_metadata() {
+        let mut request = XironExecutorRequestContext {
+            execution_id: "exec".into(), correlation_id: "corr".into(),
+            attempt_id: "attempt".into(), logical_operation_id: "logical".into(),
+            timeout_ms: -1, resume: None,
+        };
+        assert!(XironExecutionContext::try_from(request.clone()).is_err());
+        request.timeout_ms = 100;
+        request.resume = Some(XironResumeRequest {
+            cause: "unknown".into(), signal_name: String::new(), delivery_id: "delivery".into(),
+        });
+        assert!(XironExecutionContext::try_from(request.clone()).is_err());
+        request.resume = Some(XironResumeRequest {
+            cause: "signal".into(), signal_name: "approval".into(), delivery_id: String::new(),
+        });
+        assert!(XironExecutionContext::try_from(request).is_err());
+    }
+
+    #[test]
+    fn typed_failures_serialize_using_xiron_execute_response_metadata() {
+        let failure = ExecutionFailure::new(
+            execution::ExecutionFailureKind::ProviderExecution,
+            execution::RetryDisposition::ReconcileBeforeRetry,
+            "provider outcome uncertain",
+        );
+        let response = XironExecutorResponse::failure("provider outcome uncertain".into(), Some(failure.clone()));
+        let wire = serde_json::to_value(&response).unwrap();
+        assert!(wire.get("failure").is_none());
+        assert_eq!(wire["error"], "provider outcome uncertain");
+        assert!(wire["metadata"]["bro.execution_failure.v1"].is_string());
+        assert_eq!(response.failure_from_metadata().unwrap(), Some(failure));
+    }
+
     #[test]
     fn retries_reuse_logical_operation_key() {
         let key = stable_idempotency_key("logical-42", 0, "objects", OperationKind::Write);
