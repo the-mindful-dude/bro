@@ -287,7 +287,6 @@ mod tests {
         let tokens = ["copy", "reports/annual.csv", "archive/"].map(str::to_owned);
         let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
             .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
-        let legacy = Cli::try_parse_from(["bro", "copy", "reports/annual.csv", "archive/"])?.command;
         let report = app.execute_invocation(&invocation)?;
         assert_eq!(report.exit_code, 0);
         let plans = captured.lock().unwrap();
@@ -401,7 +400,6 @@ mod tests {
         let tokens = ["create", "file", "must-not-exist.txt"].map(str::to_owned);
         let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
             .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
-        let legacy = Cli::try_parse_from(["bro", "create", "file", "must-not-exist.txt"])?.command;
 
         let report = app.execute_invocation(&invocation)?;
         assert_eq!(report.exit_code, 0);
@@ -448,7 +446,6 @@ mod tests {
         let tokens = ["create", "file", "virtual.txt"].map(str::to_owned);
         let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
             .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
-        let legacy = Cli::try_parse_from(["bro", "create", "file", "virtual.txt"])?.command;
         let report = app.execute_invocation(&invocation)?;
 
         assert_eq!(report.exit_code, 0);
@@ -463,9 +460,6 @@ mod tests {
         let typed_tokens = ["create", "virtual-job", "--kind", "queue_record"].map(str::to_owned);
         let typed_invocation = parse_command_tokens(&typed_tokens, &builtin_command_catalog())
             .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
-        let typed_legacy = Cli::try_parse_from([
-            "bro", "create", "virtual-job", "--kind", "queue_record",
-        ])?.command;
         app.execute_invocation(&typed_invocation)?;
         let captured = requests.lock().unwrap();
         assert_eq!(captured.len(), 2);
@@ -553,9 +547,6 @@ mod tests {
             .map(str::to_owned);
         let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
             .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
-        let legacy = Cli::try_parse_from([
-            "bro", "restore", recovery.file_name().unwrap().to_str().unwrap(),
-        ])?.command;
         let report = app.execute_invocation(&invocation)?;
         assert_eq!(report.exit_code, 0);
         assert_eq!(fs::read_to_string(&original)?, "restore through invocation");
@@ -938,13 +929,6 @@ mod configuration_adapter_registry_tests {
             yes: true, json: true, dry_run: false, excludes: vec![],
             exclude_defaults: false, ui: Ui::new(true, false),
         })
-    }
-
-    fn legacy(tokens: &[&str]) -> Commands {
-        use clap::Parser;
-        let mut argv = vec!["bro"];
-        argv.extend_from_slice(tokens);
-        crate::cli::command::Cli::try_parse_from(argv).unwrap().command
     }
 
     #[test]
