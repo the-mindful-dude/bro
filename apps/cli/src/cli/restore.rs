@@ -15,9 +15,9 @@ use std::{fs, path::PathBuf};
 #[derive(Debug, Args)]
 pub(crate) struct RestoreArgs {
     #[arg(value_name = "RECOVERY_PATH")]
-    recovery_path: PathBuf,
+    pub(crate) recovery_path: PathBuf,
     #[arg(value_name = "DESTINATION")]
-    destination: Option<PathBuf>,
+    pub(crate) destination: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize)]
