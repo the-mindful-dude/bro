@@ -137,19 +137,22 @@ impl XironExecutionContext {
             anyhow::ensure!(!delivery_id.trim().is_empty(), "Xiron delivery_id must not be empty when supplied");
             anyhow::ensure!(delivery_id.len() <= 128, "Xiron delivery_id exceeds 128 bytes");
         }
-        if let Some(resume) = &self.resume {
-            let delivery_id = self.delivery_id.as_deref()
-                .context("Xiron resume context requires a delivery identity")?;
-            anyhow::ensure!(delivery_id == resume.delivery_id,
-                "Xiron resume delivery identity is inconsistent");
-            anyhow::ensure!(matches!(resume.cause.as_str(), "signal" | "timer" | "deadline"),
-                "unsupported Xiron resume cause '{}'", resume.cause);
-            anyhow::ensure!(resume.cause != "signal" || !resume.signal_name.trim().is_empty(),
-                "Xiron signal resume requires signal_name");
-            anyhow::ensure!(
-                resume.cause == "signal" || resume.payload.is_empty(),
-                "Xiron timer and deadline resumes must not contain a payload",
-            );
+        match (&self.delivery_id, &self.resume) {
+            (None, None) => {}
+            (Some(delivery_id), Some(resume)) => {
+                anyhow::ensure!(delivery_id == &resume.delivery_id,
+                    "Xiron resume delivery identity is inconsistent");
+                anyhow::ensure!(matches!(resume.cause.as_str(), "signal" | "timer" | "deadline"),
+                    "unsupported Xiron resume cause '{}'", resume.cause);
+                anyhow::ensure!(resume.cause != "signal" || !resume.signal_name.trim().is_empty(),
+                    "Xiron signal resume requires signal_name");
+                anyhow::ensure!(
+                    resume.cause == "signal" || resume.payload.is_empty(),
+                    "Xiron timer and deadline resumes must not contain a payload",
+                );
+            }
+            (Some(_), None) => anyhow::bail!("Xiron delivery identity requires resume metadata"),
+            (None, Some(_)) => anyhow::bail!("Xiron resume metadata requires a delivery identity"),
         }
         if let Some(timeout) = self.timeout_ms {
             anyhow::ensure!(timeout > 0, "Xiron timeout_ms must be positive when supplied");
@@ -759,6 +762,12 @@ mod tests {
 
         let mut resumed = context("logical-resume", "attempt-2");
         resumed.delivery_id = Some("delivery-approval-17".into());
+        resumed.resume = Some(XironResumeContext {
+            delivery_id: "delivery-approval-17".into(),
+            cause: "signal".into(),
+            signal_name: "approval".into(),
+            payload: BTreeMap::new(),
+        });
         let response = adapter.execute(&resumed, &params("execute", Some(plan.clone()), None));
         assert!(response.is_success(), "{:?}", response.error);
         let resumed_key = engine.last_plan.lock().unwrap().as_ref().unwrap().steps[0].request.idempotency_key.clone().unwrap();
