@@ -78,3 +78,28 @@ func TestSDKHandlerUsesOutcomeAwareCallback(t *testing.T){
  h:=newHandler(t,&fakeBridge{},Capabilities{});sdk:=h.SDKHandler()
  if sdk.Initialize==nil||sdk.ExecuteWithRequest==nil||sdk.Health==nil||sdk.Shutdown==nil||sdk.Execute!=nil{t.Fatalf("unexpected SDK handler wiring: %#v",sdk)}
 }
+
+func TestInitializeIsIdempotentAndReturnsSameMetadata(t *testing.T) {
+ b:=&fakeBridge{};h:=newHandler(t,b,Capabilities{Cancellation:true})
+ first:=initResult(t,h);second,err:=h.initialize(context.Background(),ProtocolV1,map[string]string{"host":"xiron"})
+ if err!=nil{t.Fatal(err)}
+ if first.Metadata["engine"]!=second.Metadata["engine"]||len(second.Features)!=1{t.Fatalf("first=%#v second=%#v",first,second)}
+}
+func initResult(t *testing.T,h *Handler)*executor.InitializeResult{t.Helper();r,e:=h.initialize(context.Background(),ProtocolV1,map[string]string{"host":"xiron"});if e!=nil{t.Fatal(e)};return r}
+
+func TestCancellationContextReachesBridge(t *testing.T) {
+ started:=make(chan struct{});b:=&fakeBridge{started:started}
+ h:=newHandler(t,b,Capabilities{Cancellation:true});initHandler(t,h)
+ ctx,cancel:=context.WithCancel(context.Background());done:=make(chan error,1)
+ go func(){_,err:=h.execute(ctx,validRequest());done<-err}()
+ <-started;cancel()
+ if err:=<-done;!errors.Is(err,context.Canceled){t.Fatalf("execute error=%v",err)}
+}
+func TestNestedRequestValuesAreCopied(t *testing.T) {
+ b:=&fakeBridge{response:ExecutionResponse{Result:map[string]any{"ok":true}}};h:=newHandler(t,b,Capabilities{});initHandler(t,h)
+ r:=validRequest();nested:=map[string]any{"items":[]any{map[string]any{"value":"original"}}};r.Params["nested"]=nested
+ if _,err:=h.execute(context.Background(),r);err!=nil{t.Fatal(err)}
+ copied:=b.execute.Params["nested"].(map[string]any)
+ copied["items"].([]any)[0].(map[string]any)["value"]="changed"
+ if nested["items"].([]any)[0].(map[string]any)["value"]!="original"{t.Fatal("nested request values were aliased across bridge boundary")}
+}

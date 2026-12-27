@@ -22,3 +22,6 @@ Both Xiron Go submodules are pinned to the same immutable upstream commit. The s
 
     go test -race ./...
     go vet ./...
+
+
+The bridge clones nested map/slice request values before dispatch so a backend cannot mutate SDK-owned request maps through shared references. Repeated identical initialization returns the original negotiated features and metadata.

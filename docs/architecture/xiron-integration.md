@@ -126,3 +126,10 @@ The adapter's execute_request entry point combines native request-context conver
 The adapter now defaults to advertising no optional transport features. A host must explicitly configure cancellation and suspend support through `XironHostCapabilities`; this prevents the Initialize handshake from claiming behavior the embedding host has not implemented. The native Xiron SDK supplies the complete execution context and request-scoped cancellation context through its outcome-aware handler. The host maps those values into the adapter DTOs and bridges cancellation to Bro's token.
 
 `XironExecutorSession` provides process-lifetime protocol state without owning a transport: idempotent initialization, admission control, optional concurrency limits, readiness/active-count health projection, graceful admission shutdown, and deadline-bounded drain waiting. The actual Go SDK continues to own gRPC socket serving, readiness signaling, and process lifecycle. Bro's adapter remains transport-neutral and has no Xiron SDK dependency.
+
+
+### Native Go SDK host bridge
+
+A separate Go module now implements the Xiron SDK's outcome-aware Handler boundary at `integrations/xiron-go-host`. It maps the complete SDK execution context, including stable logical-operation identity, per-attempt identity, timeout, and resume delivery payload, into a transport-neutral Bro Bridge interface. The original request-scoped Go context is passed directly to the bridge for cancellation propagation. The host intersects adapter features with explicitly enabled host capabilities, validates suspend outcomes, and maps them back to the SDK response type.
+
+The Go module pins both Xiron submodules to one immutable upstream commit. Its Bridge interface deliberately leaves cgo/IPC transport selection replaceable; this implementation does not claim that a concrete Rust FFI or IPC transport has been completed. The Xiron SDK retains ownership of gRPC, socket readiness, and worker lifecycle.

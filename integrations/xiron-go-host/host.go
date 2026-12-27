@@ -54,6 +54,7 @@ type Handler struct {
  capabilities Capabilities
  mu sync.Mutex
  initialized, draining bool
+ initializedResult *executor.InitializeResult
  active int
  drained chan struct{}
  features map[string]struct{}
@@ -75,7 +76,7 @@ func (h *Handler) initialize(ctx context.Context, protocol string, metadata map[
  if protocol != ProtocolV1 { return nil, fmt.Errorf("xiron host: unsupported protocol %q", protocol) }
  h.mu.Lock()
  if h.draining { h.mu.Unlock(); return nil, errors.New("xiron host: handler is shutting down") }
- if h.initialized { result:=&executor.InitializeResult{ProtocolVersion:ProtocolV1, Features:h.featureListLocked()}; h.mu.Unlock(); return result,nil }
+ if h.initialized { result:=cloneInitializeResult(h.initializedResult); h.mu.Unlock(); return result,nil }
  h.mu.Unlock()
  response,err:=h.bridge.Initialize(ctx,InitializeRequest{ProtocolVersion:protocol,Metadata:cloneStrings(metadata)})
  if err!=nil { return nil,fmt.Errorf("xiron host: initialize bridge: %w",err) }
@@ -91,7 +92,9 @@ func (h *Handler) initialize(ctx context.Context, protocol string, metadata map[
  if h.draining { return nil,errors.New("xiron host: shutdown began during initialization") }
  if h.initialized { return nil,errors.New("xiron host: concurrent initialization detected") }
  h.features=features; h.initialized=true
- return &executor.InitializeResult{ProtocolVersion:ProtocolV1,Features:h.featureListLocked(),Metadata:cloneStrings(response.Metadata)},nil
+ result:=&executor.InitializeResult{ProtocolVersion:ProtocolV1,Features:h.featureListLocked(),Metadata:cloneStrings(response.Metadata)}
+ h.initializedResult=cloneInitializeResult(result)
+ return result,nil
 }
 
 func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest) (*executor.ExecutionResult,error) {
@@ -172,4 +175,16 @@ func validateSuspend(s *Suspend) error {
  return nil
 }
 func cloneStrings(in map[string]string) map[string]string { if in==nil{return nil};out:=make(map[string]string,len(in));for k,v:=range in{out[k]=v};return out }
-func cloneMap(in map[string]any) map[string]any { if in==nil{return nil};out:=make(map[string]any,len(in));for k,v:=range in{out[k]=v};return out }
+func cloneMap(in map[string]any) map[string]any { if in==nil{return nil};out:=make(map[string]any,len(in));for k,v:=range in{out[k]=cloneValue(v)};return out }
+func cloneValue(value any) any {
+ switch v:=value.(type) {
+ case map[string]any: return cloneMap(v)
+ case []any: out:=make([]any,len(v));for i,item:=range v{out[i]=cloneValue(item)};return out
+ case []byte: return append([]byte(nil),v...)
+ default: return value
+ }
+}
+func cloneInitializeResult(in *executor.InitializeResult) *executor.InitializeResult {
+ if in==nil{return nil}
+ return &executor.InitializeResult{ProtocolVersion:in.ProtocolVersion,Features:append([]string(nil),in.Features...),Metadata:cloneStrings(in.Metadata)}
+}

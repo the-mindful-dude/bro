@@ -158,3 +158,10 @@ See [Xiron integration boundary](../docs/architecture/xiron-integration.md).
 ## Release gates
 
 Bro v1 is not ready to call complete until the workspace has no circular/private cross-crate dependencies; every package has documented ownership and public contracts; CLI and editor share one authoritative grammar; composition and semantic IR are separate real implementations; IR verification and lowering are implemented rather than described only; compiler and engine contracts remain separate and versioned; unsupported semantics fail explicitly; real end-to-end integrations exist; and formatting, compilation, Clippy, unit, integration, and documentation tests pass in CI.
+
+
+## Xiron native Go host bridge
+- [x] Add a standalone Go module pinned to the same immutable Xiron upstream commit for the Go Executor SDK and shared contracts.
+- [x] Implement the SDK Handler adapter: Initialize negotiation, full ExecuteWithRequest context/resume mapping, request-scoped cancellation forwarding, suspend response conversion, Health, and graceful in-flight drain on Shutdown.
+- [x] Add host-capability feature intersection, request/suspend validation, nested request-value isolation, and race-enabled Go CI.
+- [ ] Implement a concrete Bridge transport between this Go host and the Rust XironExecutorSession (cgo or versioned IPC). Keep the Bridge interface stable and transport replaceable.
