@@ -19,6 +19,9 @@ pub(crate) struct FindArgs {
     search_from: Option<PathBuf>,
     #[arg(long, help = "Match without regard to uppercase or lowercase letters")]
     auto: bool,
+    /// Restrict search to a provider-defined resource kind.
+    #[arg(long, value_name = "KIND")]
+    kind: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
