@@ -355,7 +355,8 @@ mod tests {
         });
         let result = engine.execute_with_control(&plan, &control);
         thread.join().unwrap();
-        assert!(result.unwrap_err().to_string().contains("cancelled"));
+        let error = result.unwrap_err();
+        assert!(format!("{error:#}").contains("cancelled"));
         assert!(observed.load(Ordering::SeqCst));
         assert!(matches!(events.0.lock().unwrap().last(), Some(ExecutionEvent::ExecutionStopped {
             completed_steps: 0, total_steps: 1, reason: ExecutionStopReason::Cancelled
@@ -388,7 +389,7 @@ mod tests {
         plan.push(PlannedOperation { provider: "deadline-aware".into(), request: OperationRequest::new(OperationKind::Discover) });
         let control = ExecutionControl::new().with_deadline(Instant::now() + Duration::from_millis(10));
         let error = engine.execute_with_control(&plan, &control).unwrap_err();
-        assert!(error.to_string().contains("deadline exceeded"));
+        assert!(format!("{error:#}").contains("deadline exceeded"));
         Ok(())
     }
 
