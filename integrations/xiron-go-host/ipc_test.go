@@ -11,9 +11,19 @@ import (
 )
 
 func serveIPCOnce(t *testing.T,path string,handler func(ipcRequest,*json.Encoder,*bufio.Reader)){
+ serveIPCMultiple(t,path,1,handler)
+}
+func serveIPCMultiple(t *testing.T,path string,count int,handler func(ipcRequest,*json.Encoder,*bufio.Reader)){
  t.Helper();listener,err:=net.Listen("unix",path);if err!=nil{t.Fatal(err)}
  t.Cleanup(func(){listener.Close()})
- go func(){conn,e:=listener.Accept();if e!=nil{return};defer conn.Close();reader:=bufio.NewReader(conn);decoder:=json.NewDecoder(reader);encoder:=json.NewEncoder(conn);var req ipcRequest;if decoder.Decode(&req)!=nil{return};handler(req,encoder,reader)}()
+ go func(){
+  for i:=0;i<count;i++ {
+   conn,e:=listener.Accept();if e!=nil{return}
+   reader:=bufio.NewReader(conn);decoder:=json.NewDecoder(reader);encoder:=json.NewEncoder(conn);var req ipcRequest
+   if decoder.Decode(&req)==nil { handler(req,encoder,reader) }
+   conn.Close()
+  }
+ }()
 }
 func TestSocketBridgeInitializeNegotiatesFeatures(t *testing.T){
  path:=filepath.Join(t.TempDir(),"bro.sock")
@@ -47,7 +57,7 @@ func TestSocketBridgeExecuteMapsResumeAndCancellationFrame(t *testing.T){
 }
 func TestSocketBridgeHealthAndShutdown(t *testing.T){
  path:=filepath.Join(t.TempDir(),"bro.sock")
- serveIPCOnce(t,path,func(req ipcRequest,out *json.Encoder,_ *bufio.Reader){
+ serveIPCMultiple(t,path,2,func(req ipcRequest,out *json.Encoder,_ *bufio.Reader){
   switch req.Operation{
   case "health": _=out.Encode(map[string]any{"kind":"health","protocol_version":ipcProtocolVersion,"request_id":req.RequestID,"response":ipcHealth{Ready:true}})
   case "shutdown": _=out.Encode(map[string]any{"kind":"shutdown","protocol_version":ipcProtocolVersion,"request_id":req.RequestID,"response":ipcShutdown{Draining:false}})

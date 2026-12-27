@@ -431,6 +431,49 @@ mod tests {
     }
 
     #[test]
+    fn execute_envelope_preserves_native_context_and_returns_controlled_response() {
+        let session = session();
+        let _ = round_trip(IpcRequest::Initialize {
+            protocol_version: XIRON_IPC_PROTOCOL_VERSION, request_id: "init-exec".into(),
+            request: XironInitializeRequest {
+                protocol_version: XIRON_EXECUTOR_PROTOCOL_VERSION.into(), metadata: BTreeMap::new(),
+            },
+        }, session.clone());
+        let response = round_trip(IpcRequest::Execute {
+            protocol_version: XIRON_IPC_PROTOCOL_VERSION,
+            request_id: "execute-1".into(),
+            context: XironExecutorRequestContext {
+                execution_id: "exec-1".into(), correlation_id: "corr-1".into(),
+                attempt_id: "attempt-2".into(), logical_operation_id: "logical-1".into(),
+                timeout_ms: 1000,
+                resume: Some(crate::XironResumeRequest {
+                    cause: "signal".into(), signal_name: "approval".into(),
+                    delivery_id: "delivery-1".into(), payload: BTreeMap::new(),
+                }),
+            },
+            params: serde_json::json!({"bro": {}}),
+        }, session);
+        match response {
+            IpcResponse::Execute { response, .. } => {
+                assert!(response.error.unwrap().contains("missing params.bro"));
+            }
+            other => panic!("unexpected IPC response: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn refuses_to_replace_regular_files_with_socket_paths() {
+        let directory = std::env::temp_dir().join(format!("bro-xiron-ipc-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("not-a-socket");
+        fs::write(&path, "preserve").unwrap();
+        let server = XironIpcServer::new(session());
+        assert!(server.serve_unix(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "preserve");
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn rejects_wrong_protocol_and_oversized_request_identity() {
         let wrong = round_trip(IpcRequest::Health {
             protocol_version: 99, request_id: "bad".into(),

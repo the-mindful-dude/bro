@@ -133,3 +133,10 @@ The adapter now defaults to advertising no optional transport features. A host m
 A separate Go module now implements the Xiron SDK's outcome-aware Handler boundary at `integrations/xiron-go-host`. It maps the complete SDK execution context, including stable logical-operation identity, per-attempt identity, timeout, and resume delivery payload, into a transport-neutral Bro Bridge interface. The original request-scoped Go context is passed directly to the bridge for cancellation propagation. The host intersects adapter features with explicitly enabled host capabilities, validates suspend outcomes, and maps them back to the SDK response type.
 
 The Go module pins both Xiron submodules to one immutable upstream commit. Its Bridge interface deliberately leaves cgo/IPC transport selection replaceable; this implementation does not claim that a concrete Rust FFI or IPC transport has been completed. The Xiron SDK retains ownership of gRPC, socket readiness, and worker lifecycle.
+
+
+### Versioned Go/Rust IPC transport
+
+The native Go host now has a concrete Unix-domain-socket Bridge paired with `XironIpcServer` in the optional Rust Xiron adapter. Both sides use protocol version 1 JSON-lines envelopes with request IDs and explicit initialize, execute, cancel, health, shutdown, and error message kinds. Execute connections remain bidirectional: the Go client sends a matching cancel control frame on request-context cancellation, and the Rust server maps it to Bro's CancellationToken when cancellation was negotiated. The server polls for completion while reading control frames, bounds frame size and drain timeout, and refuses to replace a non-socket path.
+
+This closes the previously abstract Bridge seam for local native hosts. It remains optional, Unix-only, and isolated from Bro core. The Go SDK continues to own the external Xiron gRPC service; the local socket is only the adapter transport from its callbacks to the Rust session.

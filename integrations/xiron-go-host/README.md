@@ -26,3 +26,8 @@ Both Xiron Go submodules are pinned to the same immutable upstream commit. The s
 
 
 The bridge clones nested map/slice request values before dispatch so a backend cannot mutate SDK-owned request maps through shared references. Repeated identical initialization returns the original negotiated features and metadata.
+
+
+## Concrete Rust transport
+
+SocketBridge is the concrete Unix-domain-socket implementation of Bridge. Configure it with the socket path exported by XironIpcServer. Enable cancellation on the SocketBridge only when the Rust session was configured to advertise cancellation, and set the matching Handler capability. The transport uses one connection per request and a matching cancel control frame on active execute connections.

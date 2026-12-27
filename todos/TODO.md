@@ -165,3 +165,10 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Implement the SDK Handler adapter: Initialize negotiation, full ExecuteWithRequest context/resume mapping, request-scoped cancellation forwarding, suspend response conversion, Health, and graceful in-flight drain on Shutdown.
 - [x] Add host-capability feature intersection, request/suspend validation, nested request-value isolation, and race-enabled Go CI.
 - [ ] Implement a concrete Bridge transport between this Go host and the Rust XironExecutorSession (cgo or versioned IPC). Keep the Bridge interface stable and transport replaceable.
+
+
+## Xiron Go/Rust local host transport
+- [x] Add a versioned JSON-lines IPC envelope for initialize, execute, cancel, health, shutdown, and error responses.
+- [x] Implement the Unix-only Rust XironIpcServer with session admission, request validation, per-request connections, cooperative cancellation control frames, and bounded graceful shutdown.
+- [x] Implement Go SocketBridge for the native SDK host, including protocol/request correlation, context cancellation frames, health, shutdown, and suspend/result mapping.
+- [x] Add Rust and Go transport contract tests; run Go race tests and Rust workspace checks in CI.
