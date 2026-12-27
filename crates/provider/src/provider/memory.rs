@@ -406,7 +406,7 @@ mod tests {
                 .with_inputs([owned_first.clone()]))
                 .expect_resources(expected("records/1").unwrap()),
             ProviderConformanceCase::new("copy", super::super::OperationRequest::new(OperationKind::Copy)
-                .with_inputs([copied.clone()]).with_parameter("new_id", "records/2"))
+                .with_inputs([owned_first.clone()]).with_parameter("new_id", "records/2"))
                 .expect_resources(expected("records/2").unwrap()),
             ProviderConformanceCase::new("move", super::super::OperationRequest::new(OperationKind::Move)
                 .with_inputs([copied]).with_parameter("new_id", "records/3"))
