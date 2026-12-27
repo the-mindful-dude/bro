@@ -61,7 +61,7 @@ Mutating keys are derived by an injected `OperationIdentityStrategy`. The defaul
 
 ## Embedding
 
-A host creates `XironExecutorAdapter` with an `Arc<dyn ExecutionEngine>`, optionally injects an `Arc<dyn OperationIdentityStrategy>`, maps the Xiron SDK request into `XironExecutionContext`, and calls `execute` with the decoded params map. Xiron SDK field names and transport-specific conversion remain outside Bro's core crates. The response serializes to the Executor result/error/metadata envelope. Bro's typed execution failure is encoded under `metadata["bro.execution_failure.v1"]`, because Xiron's protocol metadata is a string map and does not define a top-level failure field. A host can supply CancellationToken when its transport exposes cancellation.
+A host creates `XironExecutorAdapter` with an `Arc<dyn ExecutionEngine>`, optionally injects an `Arc<dyn OperationIdentityStrategy>`, maps the Xiron SDK request into `XironExecutionContext`, and calls `execute` with the decoded params map. Xiron SDK field names and transport-specific conversion remain outside Bro's core crates. The response serializes to the Executor result/error/metadata envelope. Bro's typed execution failure is encoded under `metadata["bro.execution_failure.v1"]`, because Xiron's protocol metadata is a string map and does not define a top-level failure field. A host can supply CancellationToken when its transport exposes cancellation. `XironExecutorResponse::suspended` also validates and serializes the protocol's additive suspend outcome (`signal` or `timer`) for hosts that deliberately expose Xiron wait semantics; Bro does not schedule or persist those waits.
 
 ## Verification
 

@@ -45,6 +45,8 @@ pub struct XironExecutionContext {
 pub struct XironResumeContext {
     pub cause: String,
     pub signal_name: String,
+    /// Signal payload, preserved as protocol-native JSON values.
+    pub payload: BTreeMap<String, Value>,
 }
 
 /// Transport-neutral projection of Xiron Executor's native ExecuteRequest.
@@ -65,6 +67,8 @@ pub struct XironResumeRequest {
     pub cause: String,
     pub signal_name: String,
     pub delivery_id: String,
+    /// Resume payload from Xiron's ResumeInput.payload.
+    pub payload: BTreeMap<String, Value>,
 }
 
 impl TryFrom<XironExecutorRequestContext> for XironExecutionContext {
@@ -80,6 +84,7 @@ impl TryFrom<XironExecutorRequestContext> for XironExecutionContext {
                     "unsupported Xiron resume cause '{}'", resume.cause);
                 (Some(resume.delivery_id), Some(XironResumeContext {
                     cause: resume.cause, signal_name: resume.signal_name,
+                    payload: resume.payload,
                 }))
             }
             None => (None, None),
@@ -340,6 +345,34 @@ struct BroRequest {
     step_index: Option<usize>,
 }
 
+/// Transport-neutral representation of Xiron's ExecuteResponse.suspend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XironSuspendOutcome {
+    pub correlation_key: String,
+    pub wait_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expected_signal: String,
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub deadline_unix_ms: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub payload_schema: String,
+}
+
+fn is_zero_i64(value: &i64) -> bool { *value == 0 }
+
+impl XironSuspendOutcome {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        match self.wait_type.as_str() {
+            "signal" => anyhow::ensure!(!self.expected_signal.trim().is_empty(),
+                "Xiron signal suspend requires expected_signal"),
+            "timer" => anyhow::ensure!(self.deadline_unix_ms > 0,
+                "Xiron timer suspend requires deadline_unix_ms > 0"),
+            other => anyhow::bail!("unsupported Xiron suspend wait_type '{other}'"),
+        }
+        Ok(())
+    }
+}
+
 /// Wire-compatible projection of Xiron Executor's ExecuteResponse. Typed Bro
 /// failures are retained in memory and encoded into Xiron's string metadata map.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -349,12 +382,14 @@ pub struct XironExecutorResponse {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub metadata: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspend: Option<XironSuspendOutcome>,
     #[serde(skip)]
     pub failure: Option<ExecutionFailure>,
 }
 impl XironExecutorResponse {
     fn success(result: Map<String, Value>) -> Self {
-        Self { result, error: None, metadata: BTreeMap::new(), failure: None }
+        Self { result, error: None, metadata: BTreeMap::new(), suspend: None, failure: None }
     }
     fn failure(message: String, failure: Option<ExecutionFailure>) -> Self {
         let mut metadata = BTreeMap::new();
@@ -363,9 +398,19 @@ impl XironExecutorResponse {
                 metadata.insert("bro.execution_failure.v1".into(), encoded);
             }
         }
-        Self { result: Map::new(), error: Some(message), metadata, failure }
+        Self { result: Map::new(), error: Some(message), metadata, suspend: None, failure }
     }
     pub fn is_success(&self) -> bool { self.error.is_none() }
+
+    /// Construct a protocol-valid suspend response. Xiron requires suspend
+    /// responses to have empty result and error fields.
+    pub fn suspended(outcome: XironSuspendOutcome) -> anyhow::Result<Self> {
+        outcome.validate()?;
+        Ok(Self {
+            result: Map::new(), error: None, metadata: BTreeMap::new(),
+            suspend: Some(outcome), failure: None,
+        })
+    }
 
     /// Convert the typed failure metadata supplied by Bro back from the
     /// protocol's string-only metadata map.
@@ -462,11 +507,14 @@ mod tests {
             resume: Some(XironResumeRequest {
                 cause: "signal".into(), signal_name: "approval".into(),
                 delivery_id: "delivery-17".into(),
+                payload: BTreeMap::from([("approved".into(), json!(true)), ("reviewer".into(), json!("ops"))]),
             }),
         }).unwrap();
         assert_eq!(resumed.timeout_ms, Some(2500));
         assert_eq!(resumed.delivery_id.as_deref(), Some("delivery-17"));
         assert_eq!(resumed.resume.as_ref().unwrap().signal_name, "approval");
+        assert_eq!(resumed.resume.as_ref().unwrap().payload["approved"], json!(true));
+        assert_eq!(resumed.resume.as_ref().unwrap().payload["reviewer"], json!("ops"));
         assert_eq!(resumed.logical_operation_id, initial.logical_operation_id);
     }
 
@@ -481,12 +529,72 @@ mod tests {
         request.timeout_ms = 100;
         request.resume = Some(XironResumeRequest {
             cause: "unknown".into(), signal_name: String::new(), delivery_id: "delivery".into(),
+            payload: BTreeMap::new(),
         });
         assert!(XironExecutionContext::try_from(request.clone()).is_err());
         request.resume = Some(XironResumeRequest {
             cause: "signal".into(), signal_name: "approval".into(), delivery_id: String::new(),
+            payload: BTreeMap::new(),
         });
         assert!(XironExecutionContext::try_from(request).is_err());
+    }
+
+    #[test]
+    fn resume_payload_is_preserved_as_protocol_values() {
+        let context = XironExecutionContext::try_from(XironExecutorRequestContext {
+            execution_id: "exec".into(), correlation_id: "corr".into(),
+            attempt_id: "attempt".into(), logical_operation_id: "logical".into(),
+            timeout_ms: 0,
+            resume: Some(XironResumeRequest {
+                cause: "signal".into(), signal_name: "approval".into(),
+                delivery_id: "delivery-1".into(),
+                payload: BTreeMap::from([
+                    ("approved".into(), json!(true)),
+                    ("comment".into(), json!("ready")),
+                    ("score".into(), json!(0.95)),
+                    ("tags".into(), json!(["security", "release"])),
+                ]),
+            }),
+        }).unwrap();
+        let resume = context.resume.unwrap();
+        assert_eq!(resume.payload["approved"], json!(true));
+        assert_eq!(resume.payload["score"], json!(0.95));
+        assert_eq!(resume.payload["tags"], json!(["security", "release"]));
+    }
+
+    #[test]
+    fn suspend_response_matches_xiron_execute_response_shape() {
+        let response = XironExecutorResponse::suspended(XironSuspendOutcome {
+            correlation_key: "approval-1".into(), wait_type: "signal".into(),
+            expected_signal: "approval".into(), deadline_unix_ms: 0,
+            payload_schema: "approval.v1".into(),
+        }).unwrap();
+        let wire = serde_json::to_value(&response).unwrap();
+        assert!(wire["result"].as_object().unwrap().is_empty());
+        assert!(wire.get("error").is_none());
+        assert_eq!(wire["suspend"]["wait_type"], "signal");
+        assert_eq!(wire["suspend"]["expected_signal"], "approval");
+        assert_eq!(wire["suspend"]["payload_schema"], "approval.v1");
+    }
+
+    #[test]
+    fn invalid_suspend_outcomes_are_rejected() {
+        for outcome in [
+            XironSuspendOutcome {
+                correlation_key: String::new(), wait_type: "signal".into(),
+                expected_signal: String::new(), deadline_unix_ms: 0, payload_schema: String::new(),
+            },
+            XironSuspendOutcome {
+                correlation_key: String::new(), wait_type: "timer".into(),
+                expected_signal: String::new(), deadline_unix_ms: 0, payload_schema: String::new(),
+            },
+            XironSuspendOutcome {
+                correlation_key: String::new(), wait_type: "other".into(),
+                expected_signal: String::new(), deadline_unix_ms: 10, payload_schema: String::new(),
+            },
+        ] {
+            assert!(XironExecutorResponse::suspended(outcome).is_err());
+        }
     }
 
     #[test]
