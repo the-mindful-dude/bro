@@ -220,6 +220,7 @@ pub fn validate_command_stage(
 
     let mut positional_values = Vec::new();
     let mut option_values: BTreeMap<String, Vec<ValidatedOption>> = BTreeMap::new();
+    let mut validated_options = Vec::new();
     let mut diagnostics = Vec::new();
     let mut options_enabled = true;
     let mut index = 0usize;
@@ -294,11 +295,13 @@ pub fn validate_command_stage(
                         ));
                     }
                 }
-                occurrences.push(ValidatedOption {
+                let validated = ValidatedOption {
                     name: option.name.clone(),
                     value: value.map(|value| value.value.clone()),
                     range: *range,
-                });
+                };
+                occurrences.push(validated.clone());
+                validated_options.push(validated);
                 index += 1;
             }
             crate::AstArgument::Option { .. } => {
@@ -388,7 +391,7 @@ pub fn validate_command_stage(
             command: stage.command.clone(),
             canonical_command: schema.name.clone(),
             arguments,
-            options: option_values.into_values().flatten().collect(),
+            options: validated_options,
             range: stage.range,
         })
     } else {
@@ -649,6 +652,29 @@ mod tests {
             &catalog,
         ).unwrap_err();
         assert!(duplicate.iter().any(|diagnostic| diagnostic.code == "SEM_DUPLICATE_OPTION"));
+    }
+
+    #[test]
+    fn option_schema_registration_rejects_ambiguous_contracts() {
+        let mut catalog = CommandCatalog::default();
+        let duplicate_short = CommandSchema::new("build")
+            .option(OptionSchema::new("force").short('f'))
+            .option(OptionSchema::new("fast").short('f'));
+        assert!(catalog.register(duplicate_short).is_err());
+
+        let unknown_conflict = CommandSchema::new("build")
+            .option(OptionSchema::new("dry-run").conflicts_with("missing"));
+        assert!(catalog.register(unknown_conflict).is_err());
+
+        let aliases = CommandSchema::new("build")
+            .option(OptionSchema::new("output").alias("out").takes_value(Any));
+        catalog.register(aliases).unwrap();
+        let parsed = parse_command_tokens(
+            &["build".into(), "--out=result.bin".into()],
+            &catalog,
+        ).unwrap();
+        assert_eq!(parsed.options[0].name, "output");
+        assert_eq!(parsed.options[0].value.as_deref(), Some("result.bin"));
     }
 
     #[test]
