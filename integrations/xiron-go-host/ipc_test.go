@@ -5,6 +5,7 @@ import (
  "context"
  "encoding/json"
  "net"
+ "strings"
  "path/filepath"
  "testing"
  "time"
@@ -67,4 +68,24 @@ func TestSocketBridgeHealthAndShutdown(t *testing.T){
  if err:=bridge.Health(context.Background());err!=nil{t.Fatal(err)}
  ctx,cancel:=context.WithTimeout(context.Background(),time.Second);defer cancel()
  if err:=bridge.Shutdown(ctx);err!=nil{t.Fatal(err)}
+}
+
+ 
+func TestSocketBridgeRejectsOversizedRequestBeforeDial(t *testing.T) {
+ bridge,_:=NewSocketBridge(filepath.Join(t.TempDir(),"missing.sock"))
+ _,err:=bridge.Execute(context.Background(),ExecutionRequest{ExecutionID:"large",Params:map[string]any{"payload":strings.Repeat("x",maxIPCFrameBytes)}})
+ if err==nil||!strings.Contains(err.Error(),"exceeds") { t.Fatalf("error=%v",err) }
+}
+func TestSocketBridgeReturnsOnContextCancellationWithoutNegotiatedCancellation(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"bro.sock")
+ received:=make(chan struct{},1)
+ listener,err:=net.Listen("unix",path);if err!=nil{t.Fatal(err)}
+ defer listener.Close()
+ go func(){conn,e:=listener.Accept();if e!=nil{return};defer conn.Close();var req ipcRequest;if json.NewDecoder(conn).Decode(&req)==nil{received<-struct{}{}};select{} }()
+ bridge,_:=NewSocketBridge(path)
+ ctx,cancel:=context.WithCancel(context.Background())
+ done:=make(chan error,1)
+ go func(){_,e:=bridge.Execute(ctx,ExecutionRequest{ExecutionID:"e",Params:map[string]any{}});done<-e}()
+ <-received;cancel()
+ select{case err:=<-done:if err==nil{t.Fatal("expected cancellation error")};case <-time.After(time.Second):t.Fatal("bridge did not return after context cancellation")}
 }

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::{
         fs::FileTypeExt,
         net::{UnixListener, UnixStream},
@@ -354,7 +354,7 @@ fn validate_envelope(protocol_version: u32, request_id: &str) -> anyhow::Result<
 
 fn read_frame(reader: &mut BufReader<UnixStream>) -> std::io::Result<Option<String>> {
     let mut frame = String::new();
-    let bytes = reader.read_line(&mut frame)?;
+    let bytes = reader.take((MAX_FRAME_BYTES + 1) as u64).read_line(&mut frame)?;
     if bytes == 0 { return Ok(None); }
     if bytes > MAX_FRAME_BYTES {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "IPC frame exceeds 8 MiB"));
@@ -477,6 +477,55 @@ mod tests {
             }
             other => panic!("unexpected IPC response: {other:?}"),
         }
+    }
+
+    #[test]
+    fn host_runtime_bootstraps_real_socket_and_owns_shutdown() {
+        use crate::{host::XironHostRuntime, XironHostCapabilities};
+        use std::time::Duration;
+
+        let directory = std::env::temp_dir().join(format!("bro-xiron-runtime-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("host.sock");
+        let runtime = XironHostRuntime::start(
+            &path,
+            Arc::new(TestEngine { calls: AtomicUsize::new(0) }),
+            XironHostCapabilities { cancellation: true, suspend: true, max_concurrent_executions: 2 },
+            Duration::from_secs(2),
+        ).unwrap();
+        assert_eq!(runtime.socket_path(), path);
+
+        let mut client = UnixStream::connect(&path).unwrap();
+        serde_json::to_writer(&mut client, &serde_json::json!({
+            "operation":"initialize","protocol_version":XIRON_IPC_PROTOCOL_VERSION,
+            "request_id":"runtime-init","request":{
+                "protocol_version":XIRON_EXECUTOR_PROTOCOL_VERSION,"metadata":{}
+            }
+        })).unwrap();
+        client.write_all(b"\n").unwrap();
+        let mut response = String::new();
+        BufReader::new(client).read_line(&mut response).unwrap();
+        let response: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(response["kind"], "initialize");
+        assert_eq!(response["response"]["features"], serde_json::json!(["cancellation","suspend"]));
+
+        let stopped = runtime.shutdown(Duration::from_secs(2)).unwrap();
+        assert!(!stopped.draining);
+        assert!(!path.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn refuses_to_take_over_an_active_socket_path() {
+        let directory = std::env::temp_dir().join(format!("bro-xiron-active-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("active.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = XironIpcServer::new(session());
+        assert!(server.serve_unix(&path).is_err());
+        assert!(UnixStream::connect(&path).is_ok());
+        drop(listener);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

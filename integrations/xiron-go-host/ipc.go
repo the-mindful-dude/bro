@@ -5,6 +5,7 @@ import (
  "encoding/json"
  "errors"
  "fmt"
+ "io"
  "net"
  "strings"
  "sync"
@@ -13,6 +14,7 @@ import (
 )
 
 const ipcProtocolVersion uint32 = 1
+const maxIPCFrameBytes = 8 * 1024 * 1024
 
 type ipcRequest struct {
  ProtocolVersion uint32 `json:"protocol_version"`
@@ -106,26 +108,36 @@ func (b *SocketBridge) roundTrip(ctx context.Context,request ipcRequest,requestI
  conn,err:=dialer.DialContext(ctx,"unix",b.SocketPath)
  if err!=nil{return ipcResponse{},fmt.Errorf("xiron IPC: connect %q: %w",b.SocketPath,err)}
  defer conn.Close()
- encoder:=json.NewEncoder(conn)
- if err=encoder.Encode(request);err!=nil{return ipcResponse{},fmt.Errorf("xiron IPC: send %s: %w",request.Operation,err)}
+ encoded,marshalErr:=json.Marshal(request)
+ if marshalErr!=nil{return ipcResponse{},fmt.Errorf("xiron IPC: encode %s: %w",request.Operation,marshalErr)}
+ if len(encoded)>maxIPCFrameBytes{return ipcResponse{},fmt.Errorf("xiron IPC: request frame exceeds %d bytes",maxIPCFrameBytes)}
+ encoded=append(encoded,'\n')
+ if _,err=conn.Write(encoded);err!=nil{return ipcResponse{},fmt.Errorf("xiron IPC: send %s: %w",request.Operation,err)}
+ if deadline,ok:=ctx.Deadline();ok {
+  if cancellable { _=conn.SetDeadline(deadline.Add(5*time.Second)) } else { _=conn.SetDeadline(deadline) }
+ }
  finished:=make(chan struct{})
  var finishOnce sync.Once
  finish:=func(){finishOnce.Do(func(){close(finished)})}
  defer finish()
- if cancellable && ctx.Done()!=nil {
+ if ctx.Done()!=nil {
   go func(){
    select{
    case <-ctx.Done():
-    cancel:=ipcRequest{ProtocolVersion:ipcProtocolVersion,RequestID:requestID,Operation:"cancel",TargetRequestID:requestID}
-    _=encoder.Encode(cancel)
-    timer:=time.NewTimer(5*time.Second);defer timer.Stop()
-    select{case <-finished:case <-timer.C:_=conn.Close()}
+    if cancellable {
+     cancel:=ipcRequest{ProtocolVersion:ipcProtocolVersion,RequestID:requestID,Operation:"cancel",TargetRequestID:requestID}
+     frame,encodeErr:=json.Marshal(cancel)
+     if encodeErr==nil && len(frame)<=maxIPCFrameBytes { frame=append(frame,'\n');_,_=conn.Write(frame) }
+     timer:=time.NewTimer(5*time.Second);defer timer.Stop()
+     select{case <-finished:case <-timer.C:_=conn.Close()}
+    } else { _=conn.Close() }
    case <-finished:
    }
   }()
  }
  var response ipcResponse
- if err=json.NewDecoder(conn).Decode(&response);err!=nil {
+ limited:=io.LimitReader(conn,maxIPCFrameBytes+1)
+ if err=json.NewDecoder(limited).Decode(&response);err!=nil {
   if ctx.Err()!=nil{return response,ctx.Err()}
   return response,fmt.Errorf("xiron IPC: receive %s: %w",request.Operation,err)
  }
