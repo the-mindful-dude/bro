@@ -290,7 +290,9 @@ mod tests {
         let temp = tempdir()?;
         fs::create_dir(temp.path().join("nested"))?;
         fs::write(temp.path().join("nested/item.txt"), "needle")?;
-        let app = Application::new(context(temp.path().to_path_buf(), false, false));
+        let mut ctx = context(temp.path().to_path_buf(), false, false);
+        ctx.recursive = true;
+        let app = Application::new(ctx);
         let parse = |tokens: &[&str]| -> anyhow::Result<CommandInvocation> {
             let values = tokens.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
             parse_command_tokens(&values, &builtin_command_catalog())
