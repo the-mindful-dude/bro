@@ -443,6 +443,7 @@ mod tests {
                 steps.push(ExecutionPlanStepPreview {
                     step_index: index, provider: step.provider.clone(), operation: step.request.kind,
                     inputs: step.request.inputs.clone(), parameters: Map::new(),
+                    idempotency_key: step.request.idempotency_key.clone(),
                 });
             }
             Ok(ExecutionPlanPreview { version: plan.version, steps })
