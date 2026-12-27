@@ -72,18 +72,17 @@ impl Application {
                         .find(|argument| argument.name == "destination")
                         .map(|argument| argument.value.as_str())
                 }).context("copy/move requires a destination path or --to/-t")?;
-                let sources = if option("to").is_some() {
-                    raw_sources
+                let sources: Vec<&str> = if option("to").is_some() {
+                    raw_sources.to_vec()
                 } else {
-                    let source = invocation.arguments.iter()
+                    vec![invocation.arguments.iter()
                         .find(|argument| argument.name == "source")
                         .map(|argument| argument.value.as_str())
-                        .context("copy/move requires a source path")?;
-                    std::slice::from_ref(&source)
+                        .context("copy/move requires a source path")?]
                 };
                 anyhow::ensure!(!sources.is_empty(), "provide at least one source path");
                 let inputs = sources.iter().map(|source| {
-                    let path = self.context.resolve_path(source);
+                    let path = self.context.resolve_path(*source);
                     let metadata = fs::symlink_metadata(&path)
                         .map_err(|error| anyhow::anyhow!("could not inspect source '{}': {error}", path.display()))?;
                     let resource_kind = if metadata.file_type().is_dir() { "directory" } else { "file" };
