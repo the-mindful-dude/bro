@@ -43,6 +43,7 @@ impl Application {
             context,
             engine: Some(engine),
             invocation_adapters: HashMap::new(),
+            builtin_adapters: builtin_command_adapters(),
         }
     }
     /// Register or replace a command implementation for this application host.
@@ -74,9 +75,6 @@ impl Application {
         )
     }
 
-    /// Execute a language-validated invocation. Command meaning comes from
-    /// canonical argument roles and option names; Clap's enum is used only for
-    /// legacy nested commands that have not yet migrated to the invocation model.
     /// Execute a language-validated invocation through a registered adapter.
     /// Host adapters override built-ins; the legacy Clap path is only a final
     /// compatibility fallback for commands without a semantic adapter.
@@ -315,6 +313,35 @@ impl Application {
         report.data = results[0].metadata.clone();
         Ok(report)
     }
+}
+
+fn builtin_command_adapters() -> HashMap<String, BuiltinCommandHandler> {
+    [
+        ("create", Application::execute_create as BuiltinCommandHandler),
+        ("copy", Application::execute_copy_move as BuiltinCommandHandler),
+        ("move", Application::execute_copy_move as BuiltinCommandHandler),
+        ("delete", Application::execute_delete as BuiltinCommandHandler),
+        ("write", Application::execute_write as BuiltinCommandHandler),
+        ("find", Application::execute_find as BuiltinCommandHandler),
+        ("list", Application::execute_list as BuiltinCommandHandler),
+        ("recover", Application::execute_recover as BuiltinCommandHandler),
+        ("restore", Application::execute_restore as BuiltinCommandHandler),
+    ]
+    .into_iter()
+    .map(|(command, handler)| (command.to_owned(), handler))
+    .collect()
+}
+
+fn invocation_arguments(invocation: &CommandInvocation) -> Vec<&str> {
+    invocation.arguments.iter()
+        .map(|argument| argument.value.as_str())
+        .collect()
+}
+
+fn invocation_option<'a>(invocation: &'a CommandInvocation, name: &str) -> Option<&'a str> {
+    invocation.options.iter()
+        .find(|option| option.name == name)
+        .and_then(|option| option.value.as_deref())
 }
 
 fn clone_context(context: &AppContext) -> AppContext {
