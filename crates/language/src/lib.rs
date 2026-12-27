@@ -10,5 +10,8 @@ extern crate resource as resource;
 mod service;
 pub use service::*;
 
+mod ast;
+pub use ast::*;
+
 mod frontend;
 pub use frontend::*;
