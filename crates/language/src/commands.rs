@@ -319,6 +319,11 @@ pub fn validate_command_stage(
         }
     }
 
+    let mut effective_option_names = option_values.iter()
+        .filter(|(_, values)| !values.is_empty())
+        .map(|(name, _)| name.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+
     for option in &schema.options {
         let occurrences = option_values.get(&option.name);
         if option.required && option.default_value.is_none() && occurrences.is_none_or(Vec::is_empty) {
@@ -331,6 +336,7 @@ pub fn validate_command_stage(
         }
         if occurrences.is_none_or(Vec::is_empty) {
             if let Some(default) = &option.default_value {
+                effective_option_names.insert(option.name.clone());
                 validated_options.push(ValidatedOption {
                     name: option.name.clone(),
                     value: Some(default.clone()),
@@ -340,7 +346,7 @@ pub fn validate_command_stage(
         }
         if let Some(occurrences) = occurrences.filter(|values| !values.is_empty()) {
             for conflict in &option.conflicts_with {
-                if option_values.get(conflict).is_some_and(|values| !values.is_empty()) {
+                if effective_option_names.contains(conflict) {
                     diagnostics.push(Diagnostic::error(
                         "SEM_CONFLICTING_OPTIONS",
                         format!("'--{}' conflicts with '--{}'", option.name, conflict),
@@ -811,6 +817,21 @@ mod tests {
         ).unwrap();
         assert_eq!(explicit.options.len(), 1);
         assert_eq!(explicit.options[0].value.as_deref(), Some("wasm"));
+    }
+
+    #[test]
+    fn defaulted_options_participate_in_conflict_validation() {
+        let mut catalog = CommandCatalog::default();
+        catalog.register(
+            CommandSchema::new("deploy")
+                .option(OptionSchema::new("environment").takes_value(NonEmpty).default_value("production"))
+                .option(OptionSchema::new("local").conflicts_with("environment"))
+        ).unwrap();
+
+        let diagnostics = parse_command_tokens(
+            &["deploy".into(), "--local".into()], &catalog,
+        ).unwrap_err();
+        assert!(diagnostics.iter().any(|diagnostic| diagnostic.code == "SEM_CONFLICTING_OPTIONS"));
     }
 
     #[test]
