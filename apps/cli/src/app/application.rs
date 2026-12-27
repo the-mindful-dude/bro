@@ -152,7 +152,18 @@ impl Application {
                 let listing = crate::cli::list::ListArgs::from_invocation(invocation)?;
                 crate::cli::list::ListManager::from_provider_report(&self.context, listing, report)
             }
-            "restore" => self.execute(legacy),
+            "restore" => {
+                let recovery_path = invocation.arguments.iter()
+                    .find(|argument| argument.name == "recovery-path")
+                    .map(|argument| std::path::PathBuf::from(&argument.value))
+                    .context("restore requires a recovery path")?;
+                let destination = invocation.arguments.iter()
+                    .find(|argument| argument.name == "destination")
+                    .map(|argument| std::path::PathBuf::from(&argument.value));
+                RestoreManager.execute(&self.context, crate::cli::restore::RestoreArgs {
+                    recovery_path, destination,
+                })
+            },
             _ => self.execute(legacy),
         }
     }
@@ -387,6 +398,29 @@ mod tests {
             "bro", "copy", "dir", "source-dir", "--to", "directory-copy",
         ])?.command)?;
         assert_eq!(fs::read_to_string(temp.path().join("directory-copy/child.txt"))?, "child");
+        Ok(())
+    }
+
+    #[test]
+    fn restore_executes_from_language_invocation_without_clap_argument_reinterpretation() -> anyhow::Result<()> {
+        use platform::language::{builtin_command_catalog, parse_command_tokens};
+
+        let temp = tempdir()?;
+        let original = temp.path().join("recover-me.txt");
+        fs::write(&original, "restore through invocation")?;
+        let recovery = crate::filesystem::delete::quarantine(&original)?;
+        let app = Application::new(context(temp.path().to_path_buf(), false, false));
+        let tokens = ["restore", recovery.file_name().unwrap().to_str().unwrap()]
+            .map(str::to_owned);
+        let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
+            .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
+        let legacy = Cli::try_parse_from([
+            "bro", "restore", recovery.file_name().unwrap().to_str().unwrap(),
+        ])?.command;
+        let report = app.execute_invocation(&invocation, legacy)?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(fs::read_to_string(&original)?, "restore through invocation");
+        assert!(!recovery.exists());
         Ok(())
     }
 
