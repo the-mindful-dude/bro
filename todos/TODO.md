@@ -186,3 +186,9 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Bound Go response decoding and honor request deadlines/cancellation even when cancellation is not negotiated.
 - [x] Refuse to unlink an active Unix socket; only remove stale socket nodes and preserve non-socket paths.
 - [x] Add real Unix-socket runtime bootstrap, readiness, shutdown, active-socket protection, and frame-limit tests.
+
+
+## Xiron cross-language process integration
+- [x] Add a standalone Rust IPC host fixture using an injected test ExecutionEngine.
+- [x] Exercise the Go SDK host factory against the Rust fixture as a separate process over a real Unix socket.
+- [x] Verify initialize/feature negotiation, health, mutating execution/idempotency-key propagation, graceful shutdown, and process exit.

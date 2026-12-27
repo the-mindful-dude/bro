@@ -44,8 +44,15 @@ jobs:
       - name: Resolve pinned Xiron modules
         working-directory: integrations/xiron-go-host
         run: go mod tidy
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Build native Rust IPC host fixture
+        run: cargo build -p xiron-executor --example xiron-ipc-test-host
       - name: Test host bridge
         working-directory: integrations/xiron-go-host
+        env:
+          BRO_XIRON_TEST_HOST_BIN: ${{ github.workspace }}/target/debug/examples/xiron-ipc-test-host
         run: go test -race ./...
       - name: Vet host bridge
         working-directory: integrations/xiron-go-host

@@ -31,3 +31,8 @@ The bridge clones nested map/slice request values before dispatch so a backend c
 ## Concrete Rust transport
 
 SocketBridge is the concrete Unix-domain-socket implementation of Bridge. Configure it with the socket path exported by XironIpcServer. Enable cancellation on the SocketBridge only when the Rust session was configured to advertise cancellation, and set the matching Handler capability. The transport uses one connection per request and a matching cancel control frame on active execute connections.
+
+
+## Cross-language process verification
+
+CI builds the Rust `xiron-ipc-test-host` example and starts it as a separate process from the Go test suite. The Go integration test uses `NewUnixHandler` against its real Unix socket, negotiates both features, checks health, submits a mutating Bro plan, verifies the Rust result and delivery-aware idempotency key, then exercises the SDK shutdown callback and waits for the Rust process to exit. The example engine is test-only; production hosts inject their own engine/provider registry.

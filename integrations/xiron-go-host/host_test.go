@@ -3,6 +3,8 @@ package xironhost
 import (
  "context"
  "errors"
+ "os"
+ "os/exec"
  "sync"
  "testing"
  "time"
@@ -115,4 +117,84 @@ func TestNewUnixHandlerBuildsSocketBridgeWithMatchingCancellationPolicy(t *testi
 }
 func TestNewUnixHandlerRejectsEmptySocketPath(t *testing.T) {
  if _,err:=NewUnixHandler("  ",Capabilities{});err==nil { t.Fatal("expected empty socket path rejection") }
+}
+
+
+func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
+ binary:=os.Getenv("BRO_XIRON_TEST_HOST_BIN")
+ if binary=="" { t.Skip("BRO_XIRON_TEST_HOST_BIN is set by the cross-language CI job") }
+ socketPath:=filepath.Join(t.TempDir(),"native-host.sock")
+ command:=exec.Command(binary,socketPath)
+ if output,err:=command.CombinedOutput();err!=nil { t.Fatalf("start Rust host: %v: %s",err,output) }
+ wait:=make(chan error,1)
+ // Command.Start is used separately so the process can serve multiple IPC calls.
+ command=exec.Command(binary,socketPath)
+ if err:=command.Start();err!=nil { t.Fatalf("start Rust host process: %v",err) }
+ go func(){wait<-command.Wait()}()
+ defer func(){
+  select{case <-wait:default:_=command.Process.Kill();<-wait}
+ }()
+ deadline:=time.Now().Add(5*time.Second)
+ var handler *Handler
+ var err error
+ for time.Now().Before(deadline) {
+  handler,err=NewUnixHandler(socketPath,Capabilities{Cancellation:true,Suspend:true})
+  if err==nil {
+   ctx,cancel:=context.WithTimeout(context.Background(),time.Second)
+   _,err=handler.bridge.Initialize(ctx,InitializeRequest{ProtocolVersion:ProtocolV1})
+   cancel()
+   if err==nil { break }
+  }
+  time.Sleep(10*time.Millisecond)
+ }
+ if err!=nil { t.Fatalf("initialize Rust host: %v",err) }
+ initialized,err:=handler.initialize(context.Background(),ProtocolV1,map[string]string{"host":"go-integration-test"})
+ if err!=nil { t.Fatal(err) }
+ if len(initialized.Features)!=2 { t.Fatalf("negotiated features=%v",initialized.Features) }
+ if err:=handler.health(context.Background());err!=nil { t.Fatalf("health: %v",err) }
+
+ request:=validRequest()
+ request.Params=map[string]any{"bro":map[string]any{
+  "schema_version":1,
+  "action":"execute",
+  "plan":map[string]any{
+   "version":1,
+   "steps":[]any{map[string]any{
+    "provider":"test",
+    "request":map[string]any{
+     "kind":"write",
+     "inputs":[]any{map[string]any{
+      "id":"resource-1","kind":"file","provider":"test",
+      "location":"test://resource-1","attributes":map[string]any{},
+     }},
+     "parameters":map[string]any{},
+     "payloads":[]any{},
+     "idempotency_key":nil,
+    },
+   }},
+  },
+ }}
+ output,err:=handler.execute(context.Background(),request)
+ if err!=nil { t.Fatalf("execute over native IPC: %v",err) }
+ if output.Error!="" { t.Fatalf("Rust adapter returned error: %s",output.Error) }
+ if output.Result["engine"]!="xiron.ipc.integration-test"||output.Result["action"]!="execute" {
+  t.Fatalf("unexpected result envelope: %#v",output.Result)
+ }
+ steps,ok:=output.Result["steps"].([]any)
+ if !ok||len(steps)!=1 { t.Fatalf("steps=%#v",output.Result["steps"]) }
+ step,ok:=steps[0].(map[string]any)
+ if !ok { t.Fatalf("step=%#v",steps[0]) }
+ requestWire,ok:=step["request"].(map[string]any)
+ if !ok { t.Fatalf("step request=%#v",step) }
+ if key,ok:=requestWire["idempotency_key"].(string);!ok||key=="" {
+  t.Fatalf("delivery-aware idempotency key missing: %#v",requestWire)
+ }
+
+ ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second)
+ defer cancel()
+ if err:=handler.shutdown(ctx);err!=nil { t.Fatalf("graceful SDK shutdown: %v",err) }
+ select {
+ case err:=<-wait: if err!=nil { t.Fatalf("Rust host process exit: %v",err) }
+ case <-time.After(3*time.Second): t.Fatal("Rust host process did not exit after shutdown")
+ }
 }

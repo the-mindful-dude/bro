@@ -91,6 +91,14 @@ impl XironHostRuntime {
 
     pub fn socket_path(&self) -> &Path { &self.socket_path }
 
+
+    /// Wait for a remote IPC shutdown request and join the serving thread.
+    /// This is intended for process entry points that delegate shutdown to
+    /// the Go SDK host's Shutdown callback.
+    pub fn wait(mut self) -> anyhow::Result<()> {
+        self.join_server()
+    }
+
     /// Gracefully stop accepting work and join the server thread.
     /// If the drain deadline expires, the returned error reports outstanding
     /// work; accepted operations are not force-killed.
