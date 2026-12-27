@@ -131,12 +131,14 @@ mod tests {
         id: &'static str,
         resources: Mutex<BTreeMap<String, ResourceDescriptor>>,
         content: Mutex<BTreeMap<String, ResourcePayload>>,
+        operations: Vec<OperationKind>,
         payload_write: bool,
+        read_calls: std::sync::atomic::AtomicUsize,
     }
 
     impl BlobProvider {
-        fn new(id: &'static str, payload_write: bool) -> Self {
-            Self { id, resources: Mutex::new(BTreeMap::new()), content: Mutex::new(BTreeMap::new()), payload_write }
+        fn new(id: &'static str, operations: Vec<OperationKind>, payload_write: bool) -> Self {
+            Self { id, resources: Mutex::new(BTreeMap::new()), content: Mutex::new(BTreeMap::new()), operations, payload_write, read_calls: std::sync::atomic::AtomicUsize::new(0) }
         }
         fn seed(&self, resource: ResourceDescriptor, bytes: Vec<u8>, media_type: &str) -> anyhow::Result<()> {
             self.resources.lock().unwrap().insert(resource.id.clone(), resource.clone());
@@ -151,16 +153,18 @@ mod tests {
     impl ResourceProvider for BlobProvider {
         fn id(&self) -> &str { self.id }
         fn capabilities(&self) -> ProviderCapabilities {
-            let operations = if self.payload_write { vec![OperationKind::Write] } else { vec![OperationKind::Read] };
-            let capabilities = ProviderCapabilities::new(operations);
+            let capabilities = ProviderCapabilities::new(self.operations.iter().copied());
             if self.payload_write { capabilities.with_payload_write() } else { capabilities }
         }
         fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
             match operation.request.kind {
-                OperationKind::Read => operation.request.inputs.iter().map(|resource| {
+                OperationKind::Read => {
+                    self.read_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    operation.request.inputs.iter().map(|resource| {
                     self.resources.lock().unwrap().get(&resource.id).cloned()
                         .with_context(|| format!("missing source resource '{}'", resource.id))
-                }).collect(),
+                    }).collect()
+                },
                 OperationKind::Write => {
                     anyhow::ensure!(self.payload_write, "provider does not accept content writes");
                     let resources = self.resources.lock().unwrap();
@@ -194,8 +198,8 @@ mod tests {
 
     #[test]
     fn content_transfer_preflights_both_providers_and_copies_opaque_bytes() -> anyhow::Result<()> {
-        let source = Arc::new(BlobProvider::new("source-store", false));
-        let destination = Arc::new(BlobProvider::new("archive-store", true));
+        let source = Arc::new(BlobProvider::new("source-store", vec![OperationKind::Read], false));
+        let destination = Arc::new(BlobProvider::new("archive-store", vec![OperationKind::Write], true));
         let source_resource = ResourceDescriptor::new("docs/report.bin", "file", Some("source://docs/report.bin"))?
             .with_provider("source-store");
         let destination_resource = ResourceDescriptor::new("archive/report.bin", "file", Some("archive://report.bin"))?
@@ -221,8 +225,8 @@ mod tests {
 
     #[test]
     fn transfer_rejects_destination_without_payload_write_support_before_reading_source() -> anyhow::Result<()> {
-        let source = Arc::new(BlobProvider::new("source-store", false));
-        let destination = Arc::new(BlobProvider::new("archive-store", false));
+        let source = Arc::new(BlobProvider::new("source-store", vec![OperationKind::Read], false));
+        let destination = Arc::new(BlobProvider::new("archive-store", vec![OperationKind::Write], false));
         let source_resource = ResourceDescriptor::new("source", "file", Some("source://source"))?.with_provider("source-store");
         let destination_resource = ResourceDescriptor::new("destination", "file", Some("archive://destination"))?.with_provider("archive-store");
         source.seed(source_resource.clone(), vec![1, 2, 3], "application/octet-stream")?;
@@ -233,6 +237,7 @@ mod tests {
         let engine = Engine { registry };
         let error = transfer_resource_content(&engine, ResourceContentTransfer::new(source_resource, destination_resource)).unwrap_err();
         assert!(format!("{error:#}").contains("does not support opaque content writes"));
+        assert_eq!(source.read_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!(source.content("source"), Some(vec![1, 2, 3]));
         Ok(())
     }
