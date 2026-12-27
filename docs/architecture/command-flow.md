@@ -52,7 +52,7 @@ The examples below show the primary terminal forms. Global options can be suppli
 - `bro env set NAME VALUE`, `get NAME`, `list`, and `unset NAME` manage environment configuration exposed by the CLI.
 - `bro completions SHELL` generates shell completion scripts.
 
-The primary `create`, `copy`, `move`, `delete`, `find`, `list`, `write`, and `restore` operations execute from validated invocations. Recover, config, env, and completion handling are still on the legacy nested-command adapter path. That migration is intentionally visible rather than pretending all command families are already unified.
+The primary `create`, `copy`, `move`, `delete`, `find`, `list`, `write`, `restore`, and `recover` operations execute from validated invocations. `config` and `env` actions also execute from their language-assigned `action`, `key`/`name`, and `value` roles. Clap still decodes the terminal command enum for compatibility and global options, but these migrated command families no longer use that enum to determine their operation. Completion handling remains a CLI-specific service.
 
 ## Nested command action contracts
 
@@ -65,7 +65,7 @@ Current validated forms include:
 - `config list`, `config get KEY`, `config set KEY VALUE`, and `config unset KEY`
 - `env list`, `env get NAME`, `env set NAME VALUE`, and `env unset NAME`
 
-The schema rejects unknown actions, missing values, and extra positionals. The same validator is used by source-text analysis and shell-token parsing, so editor analysis and terminal decoding share the action-specific contracts. Execution migration is separate: these command families still use their legacy CLI managers until their adapters consume the validated invocation directly.
+The schema rejects unknown actions, missing values, and extra positionals. The same validator is used by source-text analysis and shell-token parsing, so editor analysis and terminal decoding share the action-specific contracts. Execution consumes the validated invocation directly: recover dispatches by the semantic `action` role and normalized options; config/env dispatch by action and named key/name/value roles. The CLI manager implementations remain host adapters for filesystem recovery and global configuration persistence, not syntax interpreters.
 
 ## Pipelines
 
@@ -86,5 +86,5 @@ Pipeline stages currently include `copy`, `move`, `delete`, `create`, `write`, `
 - The CLI remains responsible for terminal decoding, global process configuration, path resolution, presentation, and compatibility with native OS paths.
 - Application adapters construct provider-neutral requests. A filesystem provider is only the default implementation, not a language requirement.
 - Execution engines are replaceable. A custom engine can receive an operation plan without the default filesystem provider performing the operation.
-- Some command families still use the legacy Clap command structs. The next migration work is to give their nested actions first-class language schemas and invocation adapters, then remove the fallback.
+- Clap command structs remain as a terminal decoding/compatibility surface. Migrated resource, restore, recover, config, and env execution paths consume language invocations; completion remains CLI-owned. The remaining fallback is now limited to command families without semantic invocation adapters.
 - The current provider operation model is distinct from a future Bro Program IR execution engine. These resource operations should not be mistaken for execution of arbitrary Bro programs.
