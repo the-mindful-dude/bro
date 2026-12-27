@@ -5,7 +5,8 @@
 //! an existing profile or its frontend instances.
 
 use crate::{
-    CompletionContext, CompletionItem, Document, HoverInfo, LanguageService,
+    AstDocument, CompletionContext, CompletionItem, Document, HoverInfo, LanguageService,
+    LexResult,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,6 +123,17 @@ impl LanguageDescriptor {
 /// isolation, compiler choice, execution, and runtime lifecycle.
 pub trait LanguageFrontend: Send + Sync {
     fn descriptor(&self) -> &LanguageDescriptor;
+
+    /// Tokenize source while retaining exact UTF-8 byte ranges.
+    fn lex(&self, source: &str) -> LexResult;
+
+    /// Parse source into the frontend's language-specific syntax document.
+    fn parse(&self, source: &str) -> Document;
+
+    /// Build a serializable AST without imposing host or provider semantics.
+    fn ast(&self, source: &str) -> AstDocument;
+
+    /// Run semantic analysis over the parsed source document.
     fn analyze(&self, source: &str) -> Document;
     fn complete(
         &self,
@@ -164,6 +176,18 @@ impl BuiltinLanguageFrontend {
 
 impl LanguageFrontend for BuiltinLanguageFrontend {
     fn descriptor(&self) -> &LanguageDescriptor { &self.descriptor }
+
+    fn lex(&self, source: &str) -> LexResult {
+        crate::lex(source)
+    }
+
+    fn parse(&self, source: &str) -> Document {
+        crate::parse(source)
+    }
+
+    fn ast(&self, source: &str) -> AstDocument {
+        crate::parse_ast(source)
+    }
 
     fn analyze(&self, source: &str) -> Document {
         self.service.analyze(source)
@@ -372,6 +396,9 @@ mod tests {
 
     impl LanguageFrontend for TestFrontend {
         fn descriptor(&self) -> &LanguageDescriptor { &self.descriptor }
+        fn lex(&self, source: &str) -> LexResult { crate::lex(source) }
+        fn parse(&self, source: &str) -> Document { crate::parse(source) }
+        fn ast(&self, source: &str) -> AstDocument { crate::parse_ast(source) }
         fn analyze(&self, source: &str) -> Document { LanguageService.analyze(source) }
         fn complete(&self, source: &str, offset: usize, context: &CompletionContext) -> Vec<CompletionItem> {
             LanguageService.complete_with_context(source, offset, context)
