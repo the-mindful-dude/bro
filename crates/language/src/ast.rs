@@ -5,7 +5,7 @@
 //! command schemas, not to the CLI argument parser.
 
 use crate::{
-    parse, Diagnostic, Document, LexResult, TextRange, Token, TokenKind, WhereExpression,
+    parse, Diagnostic, Document, TextRange, Token, TokenKind, WhereExpression,
 };
 use serde::{Deserialize, Serialize};
 
@@ -158,7 +158,7 @@ pub fn parse_ast(source: &str) -> AstDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lex;
+    use crate::{lex, LexResult};
 
     #[test]
     fn ast_preserves_original_source_and_utf8_ranges() {
