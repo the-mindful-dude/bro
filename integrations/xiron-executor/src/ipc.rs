@@ -362,7 +362,8 @@ mod tests {
         XironExecutorAdapter, XironHostCapabilities,
         XIRON_EXECUTOR_PROTOCOL_VERSION,
     };
-    use execution::{ExecutionEngine, ExecutionStepResult};
+    use execution::ExecutionEngine;
+    use provider::ExecutionStepResult;
     use provider::{ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, PlannedOperation, ProviderOperationStatus};
     use std::{collections::BTreeMap, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
 

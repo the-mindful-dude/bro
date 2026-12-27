@@ -270,17 +270,6 @@ impl XironExecutorAdapter {
     /// Convert a native Xiron request context and execute it in one
     /// validated boundary operation. Transport hosts should prefer this over
     /// manually constructing XironExecutionContext.
-    /// Whether cancellation was negotiated with the embedding host.
-    pub fn supports_cancellation(&self) -> bool {
-        let state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.initialize_response.as_ref().is_some_and(|r| r.features.iter().any(|f| f == XIRON_FEATURE_CANCELLATION))
-    }
-
-    pub fn is_initialized(&self) -> bool {
-        let state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.initialize_response.is_some()
-    }
-
     pub fn execute_request(
         &self,
         request: XironExecutorRequestContext,
@@ -420,6 +409,17 @@ impl XironExecutorSession {
                 drained: Condvar::new(),
             }),
         }
+    }
+
+    /// Whether cancellation was negotiated with the embedding host.
+    pub fn supports_cancellation(&self) -> bool {
+        let state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.initialize_response.as_ref().is_some_and(|r| r.features.iter().any(|f| f == XIRON_FEATURE_CANCELLATION))
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        let state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.initialize_response.is_some()
     }
 
     pub fn initialize(&self, request: &XironInitializeRequest) -> anyhow::Result<XironInitializeResponse> {
