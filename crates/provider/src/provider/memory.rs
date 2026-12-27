@@ -424,4 +424,92 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn keyed_create_replays_the_original_result_without_repeating_mutation() -> anyhow::Result<()> {
+        let provider = MemoryProvider::new();
+        let resource = resource("records/idempotent")?;
+        let planned = PlannedOperation {
+            provider: MEMORY_PROVIDER_ID.into(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(&resource)?)
+                .with_idempotency_key("create-001"),
+        };
+        let first = provider.execute_with_data(&planned)?;
+        let replay = provider.execute_with_data(&planned)?;
+        assert_eq!(first, replay);
+        assert_eq!(provider.len()?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn keyed_create_rejects_reuse_with_different_request_without_mutation() -> anyhow::Result<()> {
+        let provider = MemoryProvider::new();
+        let create = |id: &str| -> anyhow::Result<PlannedOperation> {
+            Ok(PlannedOperation {
+                provider: MEMORY_PROVIDER_ID.into(),
+                request: OperationRequest::new(OperationKind::Create)
+                    .with_parameter("resource", serde_json::to_value(resource(id)?)?)
+                    .with_idempotency_key("collision-001"),
+            })
+        };
+        provider.execute_with_data(&create("records/first")?)?;
+        let error = provider.execute_with_data(&create("records/second")?).unwrap_err();
+        assert!(error.to_string().contains("different logical request"));
+        assert_eq!(provider.len()?, 1);
+        assert!(provider.snapshot()?.iter().any(|item| item.id == "records/first"));
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_duplicate_keys_commit_one_mutation_and_replay_one_result() -> anyhow::Result<()> {
+        use std::sync::{Arc, Barrier};
+        let provider = Arc::new(MemoryProvider::new());
+        let resource = resource("records/concurrent")?;
+        let planned = PlannedOperation {
+            provider: MEMORY_PROVIDER_ID.into(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(&resource)?)
+                .with_idempotency_key("concurrent-create-001"),
+        };
+        let barrier = Arc::new(Barrier::new(8));
+        let workers = (0..8).map(|_| {
+            let provider = provider.clone();
+            let planned = planned.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                provider.execute_with_data(&planned)
+            })
+        }).collect::<Vec<_>>();
+        let mut results = Vec::new();
+        for worker in workers {
+            results.push(worker.join().expect("worker thread must not panic")?);
+        }
+        assert!(results.iter().all(|result| result == &results[0]));
+        assert_eq!(provider.len()?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_keyed_operation_is_not_cached_and_can_be_retried() -> anyhow::Result<()> {
+        let provider = MemoryProvider::new();
+        let invalid = PlannedOperation {
+            provider: MEMORY_PROVIDER_ID.into(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::json!({"id":"broken"}))
+                .with_idempotency_key("retry-after-failure"),
+        };
+        assert!(provider.execute_with_data(&invalid).is_err());
+        let valid = PlannedOperation {
+            provider: MEMORY_PROVIDER_ID.into(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(resource("records/recovered")?)?)
+                .with_idempotency_key("retry-after-failure"),
+        };
+        assert_eq!(provider.execute_with_data(&valid)?.resources[0].id, "records/recovered");
+        assert_eq!(provider.len()?, 1);
+        Ok(())
+    }
+
 }
