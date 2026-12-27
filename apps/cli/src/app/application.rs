@@ -305,6 +305,31 @@ mod tests {
     }
 
     #[test]
+    fn host_command_adapter_overrides_builtin_execution_from_validated_invocation() -> anyhow::Result<()> {
+        use platform::language::{builtin_command_catalog, parse_command_tokens};
+
+        let temp = tempdir()?;
+        let app = Application::new(context(temp.path().to_path_buf(), false, false))
+            .with_command_adapter("create", |_context, invocation| {
+                anyhow::ensure!(invocation.canonical_command == "create");
+                let mut report = CommandReport::empty();
+                report.success("handled by host adapter");
+                report.data = Some(serde_json::json!({"adapter": "host"}));
+                Ok(report)
+            });
+        let tokens = ["create", "file", "must-not-exist.txt"].map(str::to_owned);
+        let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
+            .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
+        let legacy = Cli::try_parse_from(["bro", "create", "file", "must-not-exist.txt"])?.command;
+
+        let report = app.execute_invocation(&invocation, legacy)?;
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.data.unwrap()["adapter"], "host");
+        assert!(!temp.path().join("must-not-exist.txt").exists());
+        Ok(())
+    }
+
+    #[test]
     fn invocation_adapter_remains_execution_engine_replaceable() -> anyhow::Result<()> {
         use platform::provider::{ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult, OperationRequest};
         use platform::language::{builtin_command_catalog, parse_command_tokens};
