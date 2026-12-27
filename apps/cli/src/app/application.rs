@@ -10,13 +10,19 @@ use super::context::AppContext;
 use crate::language::PipelineStage;
 use platform::language::CommandInvocation;
 use std::fs;
+use std::collections::HashMap;
+
+/// Host-provided semantic command adapter. Adapters receive validated language
+/// invocations; they never need to parse terminal tokens or depend on Clap.
+pub type CommandInvocationHandler = dyn Fn(&AppContext, &CommandInvocation) -> anyhow::Result<CommandReport> + Send + Sync;
 
 pub struct Application {
     context: AppContext,
     engine: Option<Arc<dyn ExecutionEngine>>,
+    invocation_adapters: HashMap<String, Arc<CommandInvocationHandler>>,
 }
 impl Application {
-    pub fn new(context: AppContext) -> Self { Self { context, engine: None } }
+    pub fn new(context: AppContext) -> Self { Self { context, engine: None, invocation_adapters: HashMap::new() } }
 
     /// Construct the CLI application with a host-supplied execution engine.
     /// The default constructor selects Bro's provider-backed filesystem engine.
@@ -24,8 +30,23 @@ impl Application {
         context: AppContext,
         engine: Arc<dyn ExecutionEngine>,
     ) -> Self {
-        Self { context, engine: Some(engine) }
+        Self { context, engine: Some(engine), invocation_adapters: HashMap::new() }
     }
+    /// Register or replace a command implementation for this application host.
+    ///
+    /// The handler receives only a validated invocation and application context.
+    /// This is the CLI-level extension seam for replacing command behavior
+    /// without changing Bro's language grammar or provider execution contracts.
+    pub fn with_command_adapter(
+        mut self,
+        command: impl Into<String>,
+        handler: impl Fn(&AppContext, &CommandInvocation) -> anyhow::Result<CommandReport>
+            + Send + Sync + 'static,
+    ) -> Self {
+        self.invocation_adapters.insert(command.into(), Arc::new(handler));
+        self
+    }
+
     pub(crate) fn execute_pipeline(
         &self,
         first: Commands,
@@ -47,6 +68,9 @@ impl Application {
         invocation: &CommandInvocation,
         legacy: Commands,
     ) -> anyhow::Result<CommandReport> {
+        if let Some(adapter) = self.invocation_adapters.get(&invocation.canonical_command) {
+            return adapter(&self.context, invocation);
+        }
         let arguments = invocation.arguments.iter().map(|argument| argument.value.as_str())
             .collect::<Vec<_>>();
         let option = |name: &str| invocation.options.iter()
