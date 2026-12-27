@@ -732,7 +732,7 @@ mod cli_parse_tests {
             "where", "(", "type", "=", "file", "or", "type", "=", "dir", ")",
             "and", "extension", "=", "rs",
         ].map(OsString::from))?;
-        assert!(matches!(grouped, WhereExpr::And(left, _) if matches!(*left, WhereExpr::Group(_))));
+        assert!(matches!(&grouped, WhereExpr::And(left, _) if matches!(left.as_ref(), WhereExpr::Group(_))));
         assert_eq!(
             grouped.known_types(),
             Some(vec!["file".to_owned(), "directory".to_owned()])
