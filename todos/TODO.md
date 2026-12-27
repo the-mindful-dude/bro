@@ -1,8 +1,8 @@
 # Bro v1 — Engineering Roadmap
 
-Bro v1 establishes Bro as a real, independently implemented language and program infrastructure platform. It is not a wrapper around LLVM, MLIR, Xiron, or another runtime. External compiler toolchains may be integrated through explicit backends, but Bro owns its language contracts, frontend APIs, IR model, verification, transformation pipeline, registries, lowering contracts, and tooling.
+Bro v1 establishes Bro as a real, independently implemented language and program infrastructure platform. It is not a wrapper around LLVM, MLIR, Xiron, or another runtime. External compiler toolchains may be integrated through explicit backends, but Bro owns its language contracts, frontend APIs, semantic IR, verification, transformation pipeline, registries, lowering contracts, and tooling.
 
-The governing design is [docs/architecture/README.md](../docs/architecture/README.md). Repository rules are in [AGENTS.md](../AGENTS.md).
+The governing design is [docs/architecture/README.md](../docs/architecture/README.md). The current and target package layouts are defined in [docs/architecture/workspace.md](../docs/architecture/workspace.md). Repository rules are in [AGENTS.md](../AGENTS.md).
 
 ## V1 foundation — Cargo workspace and boundaries
 
@@ -21,6 +21,9 @@ The governing design is [docs/architecture/README.md](../docs/architecture/READM
 - [x] Move architecture docs under docs/architecture/ and add concept-specific animated diagrams.
 - [ ] Verify the workspace using formatting, check, Clippy, unit, integration, and documentation tests.
 - [ ] Verify CI against the first workspace commit and fix any integration failures.
+- [ ] Define the Bro v1 public API, semantic-versioning, serialized-contract, and deprecation policy.
+- [ ] Enforce crate ownership with dependency-graph checks and architecture tests; reject cycles and private cross-crate access.
+- [ ] Keep the current workspace honest about transitional ownership; do not create empty placeholder crates.
 
 ## Phase 1 — One authoritative language pipeline
 
@@ -46,14 +49,17 @@ Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
 - [ ] Define extension points for lexical rules, grammar productions, AST builders, type rules, semantic passes, editor services, and lowering.
 - [ ] Define deterministic extension ordering and diagnostics for ambiguous grammar contributions.
 - [ ] Keep native Rust language implementations as the first extension mechanism; do not promise an unstable dynamic-library ABI.
+- [ ] Place the built-in Bro language implementation in its own language package when the frontend contract is stable.
 - [ ] Add a second independently implemented language to prove the platform is not hard-coded to the built-in CLI grammar.
 
-## Phase 3 — A real common IR and dialect/lowering system
+## Phase 3 — Real common IR, composition, dialects, and lowering
 
 Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 
-- [ ] Distinguish composition metadata from semantic program IR.
-- [ ] Define the stable IR core: modules, symbols, values, typed operations, regions/blocks where needed, control flow, effects, and source provenance.
+- [ ] Extract the existing composition-level CompilationUnit into a dedicated bro-composition crate without conflating it with semantic ProgramIR.
+- [ ] Create bro-ir with a real, serializable, typed semantic ProgramIR owned by Bro.
+- [ ] Define the initial supported semantic subset before expanding the IR; every operation must have specified meaning and verifier invariants.
+- [ ] Define modules, symbols, values, typed operations, control/data flow, effects, and source provenance.
 - [ ] Define a namespaced dialect registry and explicit dialect dependencies.
 - [ ] Define dialect-owned operations, types, attributes, verifiers, and interfaces without allowing them to mutate core semantics.
 - [ ] Implement deterministic verification and diagnostics for IR modules.
@@ -62,15 +68,17 @@ Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 - [ ] Define module/package imports, symbol visibility, dependency constraints, and stable identity.
 - [ ] Define explicit interface schemas and versioned component contracts.
 - [ ] Add canonical serialization and round-trip tests for supported IR versions.
-- [ ] Add source-to-IR and IR-to-source provenance where possible.
+- [ ] Preserve source provenance through parsing, IR, lowering, and generated artifacts.
 - [ ] Do not claim the current composition IR is a complete universal semantic IR until implemented.
 
-## Phase 4 — Compiler backends and reproducible artifacts
+## Phase 4 — Independent compiler infrastructure and reproducible artifacts
 
 Related issues: [#8](https://github.com/the-mindful-dude/bro/issues/8), [#10](https://github.com/the-mindful-dude/bro/issues/10)
 
-- [x] Define a compiler-backend contract that returns opaque artifacts and diagnostics without executing them.
-- [x] Add language-specific backend registration, replacement, target checks, and cross-language boundary preflight.
+- [x] Define the initial compiler-backend contract that returns opaque artifacts and diagnostics without executing them.
+- [ ] Extract compiler-backend contracts and registry from bro-language into bro-compiler without coupling it to a specific toolchain.
+- [ ] Define a verified-IR input contract between bro-ir and bro-compiler.
+- [ ] Implement a deterministic lowering pass manager and backend capability negotiation.
 - [ ] Allow multiple implementations of one language and resolve them by explicit policy rather than a single backend-per-language map.
 - [ ] Require backend descriptors to declare semantic versions, features, dialects, targets, ABIs, and artifact formats.
 - [ ] Implement real optional toolchain adapters; never present a fake backend as a production compiler.
@@ -81,12 +89,13 @@ Related issues: [#8](https://github.com/the-mindful-dude/bro/issues/8), [#10](ht
 - [ ] Add compiler conformance suites and differential tests.
 - [ ] Define host-controlled canary, fallback, and rollback policies for backend replacement.
 
-## Phase 5 — Engine and host contracts
+## Phase 5 — Distinct engine and host contracts
 
 Related issues: [#7](https://github.com/the-mindful-dude/bro/issues/7), [#5](https://github.com/the-mindful-dude/bro/issues/5)
 
 - [x] Define a replaceable engine for provider-operation plans, separate from providers.
 - [ ] Keep the provider-plan engine distinct from any future ProgramEngine that interprets common IR or executes compiled artifacts.
+- [ ] Create bro-program-engine only when a complete public contract and a real implementation are ready.
 - [ ] Define engine descriptors and supported plan, IR, and artifact versions.
 - [ ] Define host capability and permission contracts for filesystem, network, process, secrets, and environment access.
 - [ ] Define typed execution failures, cancellation, deadlines, progress, and structured events.
@@ -120,4 +129,4 @@ See [Xiron integration boundary](../docs/architecture/xiron-integration.md).
 
 ## Release gates
 
-Bro v1 is not ready to call complete until the workspace has no circular/private cross-crate dependencies; every package has documented ownership and public contracts; CLI and editor share one authoritative grammar; the common IR has implemented verification and lowering rather than composition metadata alone; compiler and engine contracts remain separate and versioned; unsupported semantics fail explicitly; real end-to-end integrations exist; and formatting, compilation, Clippy, unit, integration, and documentation tests pass in CI.
+Bro v1 is not ready to call complete until the workspace has no circular/private cross-crate dependencies; every package has documented ownership and public contracts; CLI and editor share one authoritative grammar; composition and semantic IR are separate real implementations; IR verification and lowering are implemented rather than described only; compiler and engine contracts remain separate and versioned; unsupported semantics fail explicitly; real end-to-end integrations exist; and formatting, compilation, Clippy, unit, integration, and documentation tests pass in CI.

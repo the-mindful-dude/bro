@@ -4,9 +4,9 @@
   <img src="assets/workspace.svg" alt="Bro workspace and crate dependency graph" width="100%">
 </p>
 
-The root is a Cargo workspace manifest only. Application source belongs under apps/; reusable logic belongs under crates/. Do not restore a root-level src/.
+The root is a Cargo workspace manifest only. Application source belongs under `apps/`; reusable logic belongs under `crates/`; independently maintained language frontends and downstream adapters belong in their own package areas. Do not restore a root-level `src/`.
 
-## Repository structure
+## Current repository structure
 
 ~~~text
 bro/
@@ -19,12 +19,6 @@ bro/
 │       ├── Cargo.toml
 │       ├── README.md
 │       └── src/
-│           ├── main.rs
-│           ├── app/
-│           ├── cli/
-│           ├── language/
-│           ├── output/
-│           └── utils/
 ├── crates/
 │   ├── bro-config/
 │   ├── bro-core/
@@ -34,67 +28,120 @@ bro/
 │   ├── bro-language/
 │   ├── bro-provider/
 │   └── bro-resource/
-├── docs/architecture/
+├── docs/
+│   └── architecture/
+│       ├── assets/
+│       └── *.md
 ├── scripts/
-└── todos/TODO.md
+└── todos/
+    └── TODO.md
 ~~~
 
-Each crate directory contains its own manifest, README, and private source tree. The bro-core directory is the package source for the public crate named bro; it is a deliberately small facade that re-exports the documented APIs from the other crates.
+This is the current implemented workspace, not the final decomposition of every planned v1 subsystem. In particular, `bro-language` currently contains the source-language service and the initial composition/compiler contracts. Those concerns must be extracted behind stable contracts as the dedicated IR and compiler crates become real implementations.
+
+## Target architectural package layout
+
+~~~text
+bro/
+├── apps/
+│   └── bro-cli/                 # terminal host and CLI adapter
+├── crates/
+│   ├── bro-core/                # public facade only
+│   ├── bro-language/            # language descriptors, frontend API and registry
+│   ├── bro-ir/                  # common semantic IR, types, dialects, verifier
+│   ├── bro-composition/         # composition graph and component contracts
+│   ├── bro-compiler/            # passes, lowering, backend contracts and registry
+│   ├── bro-resource/            # provider-neutral resource contracts
+│   ├── bro-provider/            # resource provider capabilities and plans
+│   ├── bro-execution/           # resource-plan engine only
+│   ├── bro-program-engine/      # future IR/artifact engine, only when implemented
+│   ├── bro-diagnostics/
+│   ├── bro-filesystem/
+│   └── bro-config/
+├── languages/
+│   └── bro/                     # built-in Bro language frontend package
+├── integrations/
+│   └── xiron-assembly/          # optional, versioned Xiron adapter
+├── docs/
+│   └── architecture/
+├── scripts/
+└── todos/
+~~~
+
+The target is an architectural destination, not a demand to create empty crates. Create or extract a crate only when it has a real implementation, an independently owned contract, tests at its boundary, and a README. Do not add placeholder packages merely to make the tree look complete. The exact package split may be refined when implementation reveals a genuinely independent responsibility, but the dependency direction and ownership rules below are binding.
 
 ## Crate responsibilities
 
 ### bro-language
 
-Owns the source-text lexer, parser, AST and language-service API, source-aware diagnostics, completion and hover, and the initial composition IR and compiler-backend contracts.
+Owns language identity and version descriptors, frontend contracts, deterministic language registration and selection, language-service orchestration, and the stable interfaces consumed by editors and hosts.
 
-It does not own filesystem behavior, providers, CLI parsing, execution engines, compiler toolchains, artifact loading, or runtime lifecycle. Its current domain dependency is the public resource descriptor contract used by resource predicates.
+It does not own a specific downstream compiler toolchain, common IR internals, resource providers, execution engines, CLI presentation, or runtime lifecycle. Individual language implementations should be independently packaged under `languages/` when the frontend extension contract is implemented.
 
-### bro-resource
+### bro-ir
 
-Owns resource identity, extensible resource kinds, opaque provider-owned locations, attributes, and the versioned typed output contract.
+Target owner of the semantic common IR: core types, symbols, values, operations, regions/blocks, effects, dialect interfaces, verification contracts, canonical representation, and source provenance.
 
-It does not resolve locations, perform provider operations, parse source languages, or execute plans.
+It must be a real Bro-owned representation, not a type alias or wrapper around LLVM IR, MLIR, Xiron types, or a downstream runtime model. It must not parse source text, invoke compilers, execute programs, or own application policy.
 
-### bro-provider
+### bro-composition
 
-Owns operation kinds, requests, provider capabilities, plan structures, result structures, provider validation, registry preflight, and the reference in-memory provider.
+Target owner of composition-level structures: components, source units, public ports, bindings, dependency graphs, boundary declarations, and graph validation. Composition metadata is not the semantic body of a program and must not be conflated with `ProgramIR`.
 
-It depends on bro-resource public types. It does not own the CLI, filesystem manager implementation, compiler backend selection, or host execution policy.
+It does not own frontend grammar, general semantic operations, compiler toolchains, or execution lifecycle.
+
+### bro-compiler
+
+Target owner of compiler-facing contracts and infrastructure: verified-IR input, lowering pass contracts and manager, backend descriptors and registry, target/feature negotiation, diagnostics, artifact metadata, and reproducible build provenance.
+
+It does not own source-language syntax, IR definitions, artifact execution, provider operations, or scheduling. Backends produce artifacts; they do not launch them.
 
 ### bro-execution
 
-Owns the host-replaceable engine interface and its optional provider-backed implementation for resource-operation plans.
+Owns the host-replaceable engine for provider-operation plans. It remains separate from compilation and from any future compiled-program engine.
 
-It depends on bro-provider contracts. It does not execute compiler artifacts, define language semantics, implement a scheduler, or supervise worker processes.
+### bro-program-engine
 
-### bro-filesystem
+A future package for interpreting supported semantic IR or executing compiled artifacts. Do not create it until the engine contract and at least one real implementation are ready. It must not be merged into `bro-execution`.
 
-Owns low-level filesystem operations, copy/create/delete behavior, path handling, and safety properties.
+### Existing resource and host packages
 
-It does not define generic resource identities, parse Bro syntax, register providers, read global configuration, or render CLI output.
+- `bro-resource` owns provider-neutral resource identity, opaque locations, attributes, and versioned output.
+- `bro-provider` owns resource operation requests, capabilities, plans, provider validation, and provider registration.
+- `bro-filesystem` owns filesystem primitives and safety.
+- `bro-config` owns configuration representation and persistence.
+- `bro-diagnostics` owns reusable diagnostic formatting.
+- `bro-core` is the public facade and must remain thin.
+- `apps/bro-cli` owns CLI parsing adapters, orchestration, filesystem-provider wiring, terminal presentation, and process exit behavior.
 
-### bro-config
+## Dependency direction
 
-Owns the global configuration model, serialization, path resolution, typed values, and configuration validation.
+~~~text
+languages/* ───────► bro-language ───────► bro-ir
+                         │                   ▲
+                         └───────────────────┘
+bro-composition ──────────────────────────► bro-ir
+bro-compiler ────────────────────────────► bro-ir
+bro-execution ───────────────────────────► bro-provider ───► bro-resource
+bro-core ─────► documented public APIs from selected crates
+apps/bro-cli ─► reusable crates and host adapters
 
-It does not own command policy, language semantics, provider behavior, or terminal presentation.
+integrations/xiron-assembly ─► public Bro language/IR APIs
+integrations/xiron-assembly ─► versioned Xiron manifest contract
+~~~
 
-### bro-diagnostics
-
-Owns reusable actionable error formatting.
-
-It does not parse source, render terminal UI, decide process exit codes, or execute operations.
-
-### bro-core (public package name bro)
-
-Owns the compatibility facade and public top-level documentation. It re-exports intentionally public modules. It contains no duplicate implementation and must not become a dumping ground for unrelated code.
-
-### apps/bro-cli
-
-Owns Clap types, shell argument compatibility, CLI orchestration, command managers, filesystem provider adapter, human-readable reports, JSON response presentation, terminal UI, and process exit behavior.
-
-It consumes the public workspace APIs. No reusable crate may depend on this application.
+The graph is illustrative of intended public-contract dependencies; implementation PRs must keep the Cargo graph acyclic and document every edge. The CLI may depend on reusable crates, but reusable crates must never depend on the CLI. An integration adapter may depend on both sides' public contracts; neither core project may import the other's private implementation.
 
 ## Package README contract
 
-Every package README must explain purpose, owned responsibilities, explicit non-goals, public API, allowed dependency direction, and verification commands. Update it whenever package ownership or public API changes.
+Every crate, language package, integration package, and application package has a README documenting:
+
+- purpose and authoritative ownership;
+- what it explicitly does not contain;
+- public API and serialized contracts;
+- allowed dependency direction;
+- extension points and compatibility policy;
+- build, test, lint, and documentation verification commands;
+- implementation status, distinguishing implemented behavior from planned work.
+
+A README is not a substitute for API docs or architecture docs. Update it whenever ownership, public API, dependencies, or behavior changes. Use the repository's visual documentation approach: a concept-specific animated SVG where a diagram materially clarifies the package boundary. Do not use Markdown tables.
