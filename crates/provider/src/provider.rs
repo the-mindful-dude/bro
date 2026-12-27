@@ -55,7 +55,7 @@ pub struct ProviderCapabilities {
 
 impl ProviderCapabilities {
     pub fn new(operations: impl IntoIterator<Item = OperationKind>) -> Self {
-        Self { operations: operations.into_iter().collect() }
+        Self { operations: operations.into_iter().collect(), payload_write: false }
     }
 
     pub fn supports(&self, operation: OperationKind) -> bool {
