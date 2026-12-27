@@ -19,25 +19,30 @@ const (
 )
 
 type Capabilities struct { Cancellation bool; Suspend bool }
-type InitializeRequest struct { ProtocolVersion string; Metadata map[string]string }
-type InitializeResponse struct { ProtocolVersion string; Features []string; Metadata map[string]string }
-type Resume struct { Cause, SignalName, DeliveryID string; Payload map[string]any }
+type InitializeRequest struct { ProtocolVersion string `json:"protocol_version"`; Metadata map[string]string `json:"metadata"` }
+type InitializeResponse struct { ProtocolVersion string `json:"protocol_version"`; Features []string `json:"features"`; Metadata map[string]string `json:"metadata"` }
+type Resume struct { Cause string `json:"cause"`; SignalName string `json:"signal_name"`; DeliveryID string `json:"delivery_id"`; Payload map[string]any `json:"payload"` }
 type ExecutionRequest struct {
- ExecutionID, CorrelationID, AttemptID, LogicalOperationID string
- TimeoutMS int64
- Resume *Resume
- Params map[string]any
+ ExecutionID string `json:"execution_id"`
+ CorrelationID string `json:"correlation_id"`
+ AttemptID string `json:"attempt_id"`
+ LogicalOperationID string `json:"logical_operation_id"`
+ TimeoutMS int64 `json:"timeout_ms"`
+ Resume *Resume `json:"resume,omitempty"`
+ Params map[string]any `json:"params"`
 }
 type Suspend struct {
- CorrelationKey, WaitType, ExpectedSignal string
- DeadlineUnixMS int64
- PayloadSchema string
+ CorrelationKey string `json:"correlation_key"`
+ WaitType string `json:"wait_type"`
+ ExpectedSignal string `json:"expected_signal,omitempty"`
+ DeadlineUnixMS int64 `json:"deadline_unix_ms,omitempty"`
+ PayloadSchema string `json:"payload_schema,omitempty"`
 }
 type ExecutionResponse struct {
- Result map[string]any
- Error string
- Metadata map[string]string
- Suspend *Suspend
+ Result map[string]any `json:"result"`
+ Error string `json:"error,omitempty"`
+ Metadata map[string]string `json:"metadata,omitempty"`
+ Suspend *Suspend `json:"suspend,omitempty"`
 }
 
 // Bridge is the stable seam to Bro's replaceable Rust adapter. Implementations
