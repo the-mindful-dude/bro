@@ -183,17 +183,18 @@ pub fn validate_command_stage(
     let required = schema.positionals.iter().filter(|argument| argument.required).count();
     let maximum = if schema.variadic { usize::MAX } else { schema.positionals.len() };
     if values.len() < required || values.len() > maximum {
+        let expected = if schema.variadic {
+            format!("{required} or more")
+        } else if required == schema.positionals.len() {
+            required.to_string()
+        } else {
+            format!("{required} to {}", schema.positionals.len())
+        };
         return Err(vec![Diagnostic::error(
             "SEM_COMMAND_ARITY",
             format!(
-                "command '{}' expects {}{} positional arguments but received {}",
+                "command '{}' expects {expected} positional arguments but received {}",
                 schema.name,
-                required,
-                if schema.variadic { " or more" } else if required == schema.positionals.len() {
-                    String::new()
-                } else {
-                    format!(" to {}", schema.positionals.len())
-                },
                 values.len()
             ),
             stage.range,
