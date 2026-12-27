@@ -53,7 +53,7 @@ bro/
 │   ├── filesystem/
 │   └── config/
 ├── languages/
-│   └── bro/                     # built in Bro language frontend package
+│   └── native/                  # built in language frontend package
 ├── integrations/
 │   └── xiron-assembly/          # optional versioned Xiron adapter
 ├── docs/
