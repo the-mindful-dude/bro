@@ -303,6 +303,58 @@ impl PipelineStage {
     }
 }
 
+fn parse_match_operator(operator: &str) -> anyhow::Result<MatchOperator> {
+    match operator {
+        "=" | "==" => Ok(MatchOperator::Equals),
+        other => MatchOperator::parse(other)
+            .with_context(|| format!("unsupported text comparison operator '{other}'")),
+    }
+}
+
+fn normalize_kind(value: &str) -> String {
+    match value {
+        "dir" => "directory".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+pub(crate) fn parse_age(raw: &str) -> anyhow::Result<std::time::Duration> {
+    let value = raw.trim();
+    let split = value.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(value.len());
+    let amount = value[..split].parse::<u64>()
+        .context("age must start with a non-negative integer")?;
+    let multiplier = match value[split..].to_ascii_lowercase().as_str() {
+        "s" | "sec" | "secs" => 1,
+        "m" | "min" | "mins" => 60,
+        "h" | "hr" | "hrs" => 3_600,
+        "d" | "day" | "days" => 86_400,
+        "w" | "week" | "weeks" => 604_800,
+        _ => bail!("unknown age unit; use s, m, h, d, or w"),
+    };
+    Ok(std::time::Duration::from_secs(
+        amount.checked_mul(multiplier).context("age value is too large")?
+    ))
+}
+
+pub(crate) fn parse_size(raw: &str) -> anyhow::Result<u64> {
+    let value = raw.trim();
+    let split = value.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(value.len());
+    let amount = value[..split].parse::<u64>()
+        .context("size must start with a non-negative integer")?;
+    let unit = value[split..].trim().to_ascii_lowercase();
+    let multiplier = match unit.as_str() {
+        "" | "b" => 1,
+        "k" | "kb" => 1_000,
+        "m" | "mb" => 1_000_000,
+        "g" | "gb" => 1_000_000_000,
+        "kib" => 1_024,
+        "mib" => 1_048_576,
+        "gib" => 1_073_741_824,
+        _ => bail!("unknown size unit '{unit}'"),
+    };
+    amount.checked_mul(multiplier).context("size value is too large")
+}
+
 pub(crate) fn split_pipeline(raw: &[OsString]) -> anyhow::Result<Vec<Vec<OsString>>> {
     let mut segments = vec![Vec::new()];
     for (index, token) in raw.iter().enumerate().skip(1) {
