@@ -89,7 +89,7 @@ central dispatcher, or coupling the language frontend to a provider. Handlers
 receive the application context and a validated `CommandInvocation`; they do
 not receive raw shell tokens or Clap argument structs.
 
-Built-in resource and recovery handlers are independently registered by canonical command identity rather than sharing a monolithic execution match. A registered host adapter takes precedence over the built-in handler, allowing hosts and integrations to replace behavior incrementally. The remaining Clap fallback is limited to command families without an invocation adapter; config/env are currently dispatched by the CLI configuration layer and shell completion remains CLI-owned. This seam is separate from the replaceable
+Built-in resource and recovery handlers are independently registered by canonical command identity rather than sharing a monolithic execution match. A registered host adapter takes precedence over the built-in handler, allowing hosts and integrations to replace behavior incrementally. Config and environment commands are registered as built-in invocation adapters over a shared synchronized configuration store; shell completion remains CLI-owned. The legacy Clap fallback is limited to command families without a semantic invocation adapter. This seam is separate from the replaceable
 provider execution engine: command adapters own command-level orchestration,
 while execution engines own execution of provider operation plans.
 
@@ -101,5 +101,5 @@ while execution engines own execution of provider operation plans.
 - An operation with input resources is routed to their declared provider. Mixed-provider inputs are rejected explicitly until cross-provider semantics are specified; Bro does not silently choose a provider or pretend that cross-provider copy/move is atomic.
 - Execution engines are replaceable. A custom engine can receive an operation plan without the default filesystem provider performing the operation.
 - Canonical command implementations are replaceable through the host adapter registry; built-in create/copy/move/delete/write/find/list/recover/restore handlers are separate registered functions and consume validated invocations rather than parsing CLI syntax.
-- Clap command structs remain as a terminal decoding/compatibility surface. Migrated resource, restore, recover, config, and env execution paths consume language invocations; completion remains CLI-owned. The remaining fallback is now limited to command families without semantic invocation adapters.
+- Clap command structs remain as a terminal decoding/compatibility surface. Resource, restore, recover, config, and env execution all consume language invocations through the application adapter registry; completion remains CLI-owned. The remaining fallback is limited to command families without semantic invocation adapters.
 - The current provider operation model is distinct from a future Bro Program IR execution engine. These resource operations should not be mistaken for execution of arbitrary Bro programs.

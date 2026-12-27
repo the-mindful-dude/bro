@@ -2,7 +2,6 @@ use super::{Cli, Commands};
 use super::super::completion;
 use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
 use platform::language::{BuiltinLanguageFrontend, CommandInvocation, LanguageRegistry, parse_command_tokens};
-use crate::cli::execution::{execute_config_invocation, execute_env_invocation};
 use clap::Parser;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -67,49 +66,33 @@ pub(crate) fn run_cli() -> ExitCode {
         Err(error) => CommandReport::failure(format!("Could not determine the current working directory: {error}")),
         Ok(_) => match ConfigFile::load(&config_path) {
             Err(error) => CommandReport::failure(format_error(&error)),
-            Ok(mut configuration) => match cli.command {
-                Commands::Config(_) => {
-                    let invocation = primary_invocation.as_ref().expect("config command must pass language validation");
-                    let action = invocation.arguments.iter().find(|argument| argument.name == "action").map(|argument| argument.value.as_str()).unwrap_or_default();
-                    let key = invocation.arguments.iter().find(|argument| argument.name == "key").map(|argument| argument.value.as_str());
-                    let value = invocation.arguments.iter().find(|argument| argument.name == "value").map(|argument| argument.value.as_str());
-                    execute_config_invocation(action, key, value, &mut configuration, &config_path)
-                }
-                Commands::Env(_) => {
-                    let invocation = primary_invocation.as_ref().expect("env command must pass language validation");
-                    let action = invocation.arguments.iter().find(|argument| argument.name == "action").map(|argument| argument.value.as_str()).unwrap_or_default();
-                    let name = invocation.arguments.iter().find(|argument| argument.name == "name").map(|argument| argument.value.as_str());
-                    let value = invocation.arguments.iter().find(|argument| argument.name == "value").map(|argument| argument.value.as_str());
-                    execute_env_invocation(action, name, value, &mut configuration, &config_path)
-                },
-                command => {
-                    let verbose = cli.verbose || (!cli.quiet && configuration.bool_setting("verbose") && !configuration.bool_setting("quiet"));
-                    let quiet = cli.quiet || (!cli.verbose && configuration.bool_setting("quiet"));
-                    let mut excludes = configuration.string_array_setting("excludes");
-                    excludes.extend(cli.excludes.clone());
-                    ui = Ui::new(quiet || cli.json, verbose);
-                    let context = AppContext {
-                        cwd: cwd.clone(), config_path: Some(config_path.clone()), config: configuration.clone(), env: configuration.env.clone(),
-                        verbose, quiet, force: cli.force || configuration.bool_setting("force"),
-                        recursive: cli.recursive || configuration.bool_setting("recursive"),
-                        yes: cli.yes || configuration.bool_setting("yes"), json: cli.json, dry_run: cli.dry_run,
-                        excludes, exclude_defaults: cli.exclude_defaults || configuration.bool_setting("exclude_defaults"), ui: ui.clone(),
-                    };
-                    if is_pipeline {
-                        let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
-                        match stages {
-                            Ok(stages) => Application::new(context).execute_pipeline(command, primary_invocation.as_ref(), stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
-                            Err(error) => CommandReport::failure(format_error(&error)),
-                        }
-                    } else {
-                        let application = Application::new(context);
-                        match primary_invocation.as_ref() {
-                            Some(invocation) => application.execute_invocation(invocation, command),
-                            None => application.execute(command),
-                        }.unwrap_or_else(|error| CommandReport::failure(format_error(&error)))
+            Ok(configuration) => {
+                let verbose = cli.verbose || (!cli.quiet && configuration.bool_setting("verbose") && !configuration.bool_setting("quiet"));
+                let quiet = cli.quiet || (!cli.verbose && configuration.bool_setting("quiet"));
+                let mut excludes = configuration.string_array_setting("excludes");
+                excludes.extend(cli.excludes.clone());
+                ui = Ui::new(quiet || cli.json, verbose);
+                let context = AppContext {
+                    cwd: cwd.clone(), config_path: Some(config_path.clone()), config: configuration.clone(), env: configuration.env.clone(),
+                    verbose, quiet, force: cli.force || configuration.bool_setting("force"),
+                    recursive: cli.recursive || configuration.bool_setting("recursive"),
+                    yes: cli.yes || configuration.bool_setting("yes"), json: cli.json, dry_run: cli.dry_run,
+                    excludes, exclude_defaults: cli.exclude_defaults || configuration.bool_setting("exclude_defaults"), ui: ui.clone(),
+                };
+                if is_pipeline {
+                    let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
+                    match stages {
+                        Ok(stages) => Application::new(context).execute_pipeline(cli.command, primary_invocation.as_ref(), stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
+                        Err(error) => CommandReport::failure(format_error(&error)),
                     }
+                } else {
+                    let application = Application::new(context);
+                    match primary_invocation.as_ref() {
+                        Some(invocation) => application.execute_invocation(invocation, cli.command),
+                        None => application.execute(cli.command),
+                    }.unwrap_or_else(|error| CommandReport::failure(format_error(&error)))
                 }
-            },
+            },,
         },
         }
     };

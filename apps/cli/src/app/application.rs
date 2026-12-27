@@ -10,6 +10,8 @@ use super::context::AppContext;
 use crate::language::PipelineStage;
 use platform::language::CommandInvocation;
 use std::collections::HashMap;
+use std::sync::Mutex;
+use crate::config::ConfigFile;
 
 /// Host-provided semantic command adapter. Adapters receive validated language
 /// invocations; they never need to parse terminal tokens or depend on Clap.
@@ -51,15 +53,22 @@ pub struct Application {
     context: AppContext,
     engine: Option<Arc<dyn ExecutionEngine>>,
     invocation_adapters: HashMap<String, Arc<CommandInvocationHandler>>,
+    builtin_invocation_adapters: HashMap<String, Arc<CommandInvocationHandler>>,
     builtin_adapters: HashMap<String, BuiltinCommandHandler>,
     resource_binding: Arc<dyn ResourceBinding>,
 }
 impl Application {
     pub fn new(context: AppContext) -> Self {
+        Self::build(context, None)
+    }
+
+    fn build(context: AppContext, engine: Option<Arc<dyn ExecutionEngine>>) -> Self {
+        let config_store = Arc::new(Mutex::new(context.config.clone()));
         Self {
             context,
-            engine: None,
+            engine,
             invocation_adapters: HashMap::new(),
+            builtin_invocation_adapters: builtin_invocation_adapters(config_store),
             builtin_adapters: builtin_command_adapters(),
             resource_binding: Arc::new(FilesystemResourceBinding),
         }
@@ -71,13 +80,7 @@ impl Application {
         context: AppContext,
         engine: Arc<dyn ExecutionEngine>,
     ) -> Self {
-        Self {
-            context,
-            engine: Some(engine),
-            invocation_adapters: HashMap::new(),
-            builtin_adapters: builtin_command_adapters(),
-            resource_binding: Arc::new(FilesystemResourceBinding),
-        }
+        Self::build(context, Some(engine))
     }
     /// Replace the CLI's default filesystem locator policy with a host-owned
     /// resource binding. The binding selects the provider and resolves opaque
@@ -130,6 +133,9 @@ impl Application {
         legacy: Commands,
     ) -> anyhow::Result<CommandReport> {
         if let Some(adapter) = self.invocation_adapters.get(&invocation.canonical_command) {
+            return adapter(&self.context, invocation);
+        }
+        if let Some(adapter) = self.builtin_invocation_adapters.get(&invocation.canonical_command) {
             return adapter(&self.context, invocation);
         }
         if let Some(adapter) = self.builtin_adapters.get(&invocation.canonical_command) {
@@ -353,6 +359,52 @@ impl Application {
         report.data = results[0].metadata.clone();
         Ok(report)
     }
+}
+
+
+fn invocation_role<'a>(invocation: &'a CommandInvocation, role: &str) -> Option<&'a str> {
+    invocation.arguments.iter().find(|argument| argument.name == role)
+        .map(|argument| argument.value.as_str())
+}
+
+fn builtin_invocation_adapters(
+    config: Arc<Mutex<ConfigFile>>,
+) -> HashMap<String, Arc<CommandInvocationHandler>> {
+    let config_handler = {
+        let config = config.clone();
+        Arc::new(move |context: &AppContext, invocation: &CommandInvocation| {
+            let Some(path) = context.config_path.as_deref() else {
+                return Ok(CommandReport::failure("configuration persistence path is unavailable"));
+            };
+            let mut state = config.lock()
+                .map_err(|_| anyhow::anyhow!("configuration state lock is poisoned"))?;
+            Ok(crate::cli::execution::execute_config_invocation(
+                invocation_role(invocation, "action").unwrap_or_default(),
+                invocation_role(invocation, "key"),
+                invocation_role(invocation, "value"),
+                &mut state,
+                path,
+            ))
+        }) as Arc<CommandInvocationHandler>
+    };
+    let env_handler = Arc::new(move |context: &AppContext, invocation: &CommandInvocation| {
+        let Some(path) = context.config_path.as_deref() else {
+            return Ok(CommandReport::failure("configuration persistence path is unavailable"));
+        };
+        let mut state = config.lock()
+            .map_err(|_| anyhow::anyhow!("configuration state lock is poisoned"))?;
+        Ok(crate::cli::execution::execute_env_invocation(
+            invocation_role(invocation, "action").unwrap_or_default(),
+            invocation_role(invocation, "name"),
+            invocation_role(invocation, "value"),
+            &mut state,
+            path,
+        ))
+    }) as Arc<CommandInvocationHandler>;
+    [
+        ("config".to_owned(), config_handler),
+        ("env".to_owned(), env_handler),
+    ].into_iter().collect()
 }
 
 fn builtin_command_adapters() -> HashMap<String, BuiltinCommandHandler> {
@@ -1081,5 +1133,72 @@ mod tests {
         assert_ne!(report.exit_code, 0);
         assert_eq!(std::fs::read_to_string(root.join("existing.txt"))?, "preserve");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod configuration_adapter_registry_tests {
+    use super::*;
+    use crate::utils::ui::Ui;
+    use platform::language::{BuiltinLanguageFrontend, LanguageRegistry, parse_command_tokens};
+    use tempfile::tempdir;
+
+    fn validated(tokens: &[&str]) -> CommandInvocation {
+        let mut registry = LanguageRegistry::new();
+        registry.register(Arc::new(BuiltinLanguageFrontend::bro())).unwrap();
+        let profile = registry.resolve(["bro.native"]).unwrap();
+        let catalog = profile.command_catalog().unwrap();
+        parse_command_tokens(&tokens.iter().map(|token| (*token).to_owned()).collect::<Vec<_>>(), &catalog).unwrap()
+    }
+
+    fn app(path: std::path::PathBuf) -> Application {
+        Application::new(AppContext {
+            cwd: path.parent().unwrap().to_path_buf(),
+            config_path: Some(path),
+            config: ConfigFile::default(),
+            env: Default::default(),
+            verbose: false, quiet: true, force: false, recursive: false,
+            yes: true, json: true, dry_run: false, excludes: vec![],
+            exclude_defaults: false, ui: Ui::new(true, false),
+        })
+    }
+
+    fn legacy(tokens: &[&str]) -> Commands {
+        use clap::Parser;
+        let mut argv = vec!["bro"];
+        argv.extend_from_slice(tokens);
+        crate::cli::command::Cli::try_parse_from(argv).unwrap().command
+    }
+
+    #[test]
+    fn config_and_env_execute_through_application_registry_and_persist() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("bro.json");
+        let application = app(path.clone());
+
+        assert_eq!(application.execute_invocation(&validated(&["config","set","recovery.retention_days","30"]), legacy(&["config","set","recovery.retention_days","30"])).unwrap().exit_code, 0);
+        let got = application.execute_invocation(&validated(&["config","get","recovery.retention_days"]), legacy(&["config","get","recovery.retention_days"])).unwrap();
+        assert_eq!(got.data.as_ref().unwrap()["value"], 30);
+        assert_eq!(application.execute_invocation(&validated(&["env","set","APP_MODE","production"]), legacy(&["env","set","APP_MODE","production"])).unwrap().exit_code, 0);
+        let env = application.execute_invocation(&validated(&["env","get","APP_MODE"]), legacy(&["env","get","APP_MODE"])).unwrap();
+        assert_eq!(env.data.as_ref().unwrap()["value"], "production");
+
+        let persisted = ConfigFile::load(&path).unwrap();
+        assert_eq!(persisted.get_setting("recovery.retention_days").and_then(serde_json::Value::as_u64), Some(30));
+        assert_eq!(persisted.get_env("APP_MODE").and_then(serde_json::Value::as_str), Some("production"));
+    }
+
+    #[test]
+    fn host_config_adapter_overrides_builtin_invocation_adapter() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("bro.json");
+        let application = app(path.clone()).with_command_adapter("config", |_context, _invocation| {
+            let mut report = CommandReport::empty();
+            report.success("host config adapter");
+            Ok(report)
+        });
+        let report = application.execute_invocation(&validated(&["config","list"]), legacy(&["config","list"])).unwrap();
+        assert_eq!(report.messages[0].text, "host config adapter");
+        assert!(!path.exists());
     }
 }
