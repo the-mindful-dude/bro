@@ -121,7 +121,8 @@ Related issues: [#7](https://github.com/the-mindful-dude/bro/issues/7), [#5](htt
 - [ ] Define engine descriptors and supported plan, IR, and artifact versions.
 - [ ] Define host capability and permission contracts for filesystem, network, process, secrets, and environment access.
 - [ ] Define typed execution failures, cancellation, deadlines, progress, and structured events.
-- [x] Define a host-owned move-journal persistence contract, managed move orchestration, startup recovery enumeration, and safe journal cleanup after verified source deletion; the in-memory implementation is explicitly non-durable and production storage remains host-owned.
+- [x] Define a host-owned move-journal persistence contract, managed move orchestration, startup recovery enumeration, and safe journal cleanup after verified source deletion.
+- [x] Add an optional filesystem-journal host adapter with atomic JSON publication, cross-process locking, restart recovery, collision detection, corruption reporting, and durable removal. Database, object-store, encryption, replication, and retention policies remain host-owned.
 - [ ] Define isolation and resource-limit requirements before claiming untrusted language or plugin execution.
 - [ ] Keep scheduling, durable workflow lifecycle, deployment, and worker supervision host-owned unless separately justified.
 - [ ] Complete provider semantics for mixed-provider selections and operations with single-provider constraints.
