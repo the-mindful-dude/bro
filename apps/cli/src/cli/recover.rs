@@ -244,6 +244,30 @@ mod tests {
     }
 
     #[test]
+    fn recover_invocation_adapter_lists_and_purges_without_clap_action_types() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let original = temp.path().join("invocation.txt");
+        fs::write(&original, "semantic invocation")?;
+        let recovery = crate::filesystem::delete::quarantine(&original)?;
+        let mut ctx = context(temp.path().to_path_buf());
+
+        let listed = RecoverManager.execute_invocation(&ctx, "list", Some("."), &[])?;
+        assert_eq!(listed.data.as_ref().unwrap()["total"], 1);
+        assert_eq!(listed.data.as_ref().unwrap()["items"][0]["recovery_path"], recovery.display().to_string());
+
+        ctx.dry_run = true;
+        let planned = RecoverManager.execute_invocation(&ctx, "purge", Some("."), &[("all".into(), None)])?;
+        assert_eq!(planned.data.as_ref().unwrap()["planned"], 1);
+        assert!(recovery.exists());
+
+        ctx.dry_run = false;
+        let purged = RecoverManager.execute_invocation(&ctx, "purge", Some("."), &[("all".into(), None)])?;
+        assert_eq!(purged.data.as_ref().unwrap()["removed"], 1);
+        assert!(!recovery.exists());
+        Ok(())
+    }
+
+    #[test]
     fn purge_requires_an_explicit_scope_and_yes_confirmation() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let original = temp.path().join("keep.txt");
