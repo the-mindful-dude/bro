@@ -284,6 +284,38 @@ mod tests {
     }
 
     #[test]
+    fn language_invocation_preserves_batch_sources_and_resource_kind_intent() -> anyhow::Result<()> {
+        use platform::language::{builtin_command_catalog, parse_command_tokens};
+
+        let temp = tempdir()?;
+        fs::write(temp.path().join("one.txt"), "one")?;
+        fs::write(temp.path().join("two.txt"), "two")?;
+        fs::create_dir(temp.path().join("destination"))?;
+        fs::create_dir(temp.path().join("source-dir"))?;
+        fs::write(temp.path().join("source-dir/child.txt"), "child")?;
+        let app = Application::new(context(temp.path().to_path_buf(), true, false));
+        let parse = |tokens: &[&str]| -> anyhow::Result<CommandInvocation> {
+            let values = tokens.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
+            parse_command_tokens(&values, &builtin_command_catalog())
+                .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))
+        };
+
+        let batch = parse(&["copy", "one.txt", "two.txt", "--to", "destination"])?;
+        app.execute_invocation(&batch, Cli::try_parse_from([
+            "bro", "copy", "one.txt", "two.txt", "--to", "destination",
+        ])?.command)?;
+        assert_eq!(fs::read_to_string(temp.path().join("destination/one.txt"))?, "one");
+        assert_eq!(fs::read_to_string(temp.path().join("destination/two.txt"))?, "two");
+
+        let directory = parse(&["copy", "dir", "source-dir", "--to", "directory-copy"])?;
+        app.execute_invocation(&directory, Cli::try_parse_from([
+            "bro", "copy", "dir", "source-dir", "--to", "directory-copy",
+        ])?.command)?;
+        assert_eq!(fs::read_to_string(temp.path().join("directory-copy/child.txt"))?, "child");
+        Ok(())
+    }
+
+    #[test]
     fn language_invocations_drive_find_and_list_without_clap_argument_reinterpretation() -> anyhow::Result<()> {
         use platform::language::{builtin_command_catalog, parse_command_tokens};
 
