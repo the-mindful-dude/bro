@@ -4,6 +4,7 @@ import (
  "bufio"
  "context"
  "encoding/json"
+ "io"
  "net"
  "strings"
  "path/filepath"
@@ -81,7 +82,7 @@ func TestSocketBridgeReturnsOnContextCancellationWithoutNegotiatedCancellation(t
  received:=make(chan struct{},1)
  listener,err:=net.Listen("unix",path);if err!=nil{t.Fatal(err)}
  defer listener.Close()
- go func(){conn,e:=listener.Accept();if e!=nil{return};defer conn.Close();var req ipcRequest;if json.NewDecoder(conn).Decode(&req)==nil{received<-struct{}{}};select{} }()
+ go func(){conn,e:=listener.Accept();if e!=nil{return};defer conn.Close();var req ipcRequest;if json.NewDecoder(conn).Decode(&req)==nil{received<-struct{}{}};_,_=io.Copy(io.Discard,conn) }()
  bridge,_:=NewSocketBridge(path)
  ctx,cancel:=context.WithCancel(context.Background())
  done:=make(chan error,1)
