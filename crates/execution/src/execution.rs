@@ -140,6 +140,11 @@ impl ExecutionEngine for ProviderExecutionEngine {
                         operation: step.request.kind, elapsed: step_started.elapsed(),
                         error: format!("{error:#}"),
                     });
+                    if let Some(reason) = control.stop_reason() {
+                        control.emit(ExecutionEvent::ExecutionStopped {
+                            completed_steps: results.len(), total_steps, reason,
+                        });
+                    }
                     return Err(error.context(format!("execution plan stopped at step {}", index + 1)));
                 }
             }
@@ -305,4 +310,87 @@ mod tests {
         }) if provider == "failing" && error.contains("injected provider failure")));
         Ok(())
     }
+    #[test]
+    fn provider_can_observe_cancellation_during_a_long_running_operation() -> anyhow::Result<()> {
+        use crate::{CancellationToken, ExecutionEvent, ExecutionEventSink, ExecutionStopReason};
+        use std::{sync::{Mutex, atomic::{AtomicBool, Ordering}}, thread, time::Duration};
+
+        struct CooperativeProvider { observed: Arc<AtomicBool> }
+        impl ResourceProvider for CooperativeProvider {
+            fn id(&self) -> &str { "cooperative" }
+            fn capabilities(&self) -> ProviderCapabilities { ProviderCapabilities::new([OperationKind::Discover]) }
+            fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> { Ok(Vec::new()) }
+            fn execute_with_control(
+                &self,
+                _: &PlannedOperation,
+                control: &provider::ProviderOperationControl,
+            ) -> anyhow::Result<ProviderExecutionOutput> {
+                loop {
+                    if control.check().is_err() {
+                        self.observed.store(true, Ordering::SeqCst);
+                        control.check()?;
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        #[derive(Default)]
+        struct Events(Mutex<Vec<ExecutionEvent>>);
+        impl ExecutionEventSink for Events {
+            fn on_event(&self, event: &ExecutionEvent) { self.0.lock().unwrap().push(event.clone()); }
+        }
+
+        let token = CancellationToken::new();
+        let canceller = token.clone();
+        let observed = Arc::new(AtomicBool::new(false));
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(Arc::new(CooperativeProvider { observed: observed.clone() }))?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation { provider: "cooperative".into(), request: OperationRequest::new(OperationKind::Discover) });
+        let events = Arc::new(Events::default());
+        let control = ExecutionControl::new().with_cancellation(token).with_event_sink(events.clone());
+        let thread = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(15));
+            canceller.cancel();
+        });
+        let result = engine.execute_with_control(&plan, &control);
+        thread.join().unwrap();
+        assert!(result.unwrap_err().to_string().contains("cancelled"));
+        assert!(observed.load(Ordering::SeqCst));
+        assert!(matches!(events.0.lock().unwrap().last(), Some(ExecutionEvent::ExecutionStopped {
+            completed_steps: 0, total_steps: 1, reason: ExecutionStopReason::Cancelled
+        })));
+        Ok(())
+    }
+
+    #[test]
+    fn provider_can_observe_deadline_during_a_long_running_operation() -> anyhow::Result<()> {
+        use crate::ExecutionEvent;
+        use std::time::{Duration, Instant};
+        struct DeadlineProvider;
+        impl ResourceProvider for DeadlineProvider {
+            fn id(&self) -> &str { "deadline-aware" }
+            fn capabilities(&self) -> ProviderCapabilities { ProviderCapabilities::new([OperationKind::Discover]) }
+            fn execute(&self, _: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> { Ok(Vec::new()) }
+            fn execute_with_control(
+                &self,
+                _: &PlannedOperation,
+                control: &provider::ProviderOperationControl,
+            ) -> anyhow::Result<ProviderExecutionOutput> {
+                loop {
+                    control.check()?;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(Arc::new(DeadlineProvider))?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation { provider: "deadline-aware".into(), request: OperationRequest::new(OperationKind::Discover) });
+        let control = ExecutionControl::new().with_deadline(Instant::now() + Duration::from_millis(10));
+        let error = engine.execute_with_control(&plan, &control).unwrap_err();
+        assert!(error.to_string().contains("deadline exceeded"));
+        Ok(())
+    }
+
 }
