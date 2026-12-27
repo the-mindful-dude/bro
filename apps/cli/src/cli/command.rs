@@ -100,7 +100,7 @@ mod tests {
     use crate::output::filesystem::{ResourceRef, ResourceType};
     use serde_json::{Value, json};
     use crate::language::{MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, parse_age, parse_size, split_pipeline};
-    use crate::cli::execution::{execute_config_command, execute_env_command, resources_from_report, selection_report, execute_pipeline};
+    use crate::cli::execution::{execute_config_invocation, execute_env_invocation, resources_from_report, selection_report, execute_pipeline};
 
     #[test]
     fn where_filters_provider_defined_attributes_and_opaque_locations() -> anyhow::Result<()> {
@@ -353,15 +353,15 @@ mod tests {
         let temp = tempdir()?;
         let path = temp.path().join("bro/config.json");
         let mut config = ConfigFile::default();
-        let set = execute_config_command(ConfigCommand::Set { key: "recursive".into(), value: "true".into() }, &mut config, &path);
+        let set = execute_config_invocation("set", Some("recursive"), Some("true"), &mut config, &path);
         assert_eq!(set.exit_code, 0);
-        let env = execute_env_command(EnvCommand::Set { name: "RETRY_LIMIT".into(), value: "5".into() }, &mut config, &path);
+        let env = execute_env_invocation("set", Some("RETRY_LIMIT"), Some("5"), &mut config, &path);
         assert_eq!(env.exit_code, 0);
         let loaded = ConfigFile::load(&path)?;
         assert!(loaded.bool_setting("recursive"));
         assert_eq!(loaded.get_env("RETRY_LIMIT"), Some(&Value::from(5)));
-        assert_eq!(execute_env_command(EnvCommand::Get { name: "RETRY_LIMIT".into() }, &mut config, &path).exit_code, 0);
-        assert_eq!(execute_config_command(ConfigCommand::Unset { key: "recursive".into() }, &mut config, &path).exit_code, 0);
+        assert_eq!(execute_env_invocation("get", Some("RETRY_LIMIT"), None, &mut config, &path).exit_code, 0);
+        assert_eq!(execute_config_invocation("unset", Some("recursive"), None, &mut config, &path).exit_code, 0);
         assert!(!ConfigFile::load(&path)?.bool_setting("recursive"));
         Ok(())
     }
