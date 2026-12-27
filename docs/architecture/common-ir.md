@@ -65,7 +65,7 @@ Every operation must have defined semantics, verifier invariants, and transforma
 
 ## Dialects
 
-A dialect is a namespaced extension to the common representation. Candidate built in dialects include `bro.core`, `bro.types`, `bro.flow`, and `bro.resource`. A separately maintained `xiron.assembly` dialect may describe Assembly concepts without importing Xiron runtime types into Bro core.
+A dialect is a namespaced extension to the common representation. Candidate built in dialects include `platform.core`, `platform.types`, `platform.flow`, and `platform.resource`. A separately maintained `xiron.assembly` dialect may describe Assembly concepts without importing Xiron runtime types into Bro core.
 
 A dialect contributes explicit operations, types, attributes, verifiers, and interfaces through a registry. It cannot silently redefine core semantics or mutate another language profile. Dialect dependencies and versions must be declared and resolved deterministically.
 
