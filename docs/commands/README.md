@@ -1,23 +1,21 @@
-# Command reference
+# Command Reference
 
-This directory contains dedicated documentation for every top-level command, nested command and pipeline stage.
+This directory contains dedicated documentation for every top-level command, nested command, and pipeline stage.
 
 ## Top-level commands
 
-| Command | Purpose | Reference |
-|---|---|---|
-| `create` | Create files and directories | [create.md](create.md) |
-| `copy` | Copy files and directories | [copy.md](copy.md) |
-| `move` | Move files and directories | [move.md](move.md) |
-| `delete` | Delete files and directories with recovery | [delete.md](delete.md) |
-| `restore` | Restore a quarantined deletion | [restore.md](restore.md) |
-| `recover` | Inspect and purge quarantined deletions | [recover.md](recover.md) |
-| `find` | Search names and file content | [find.md](find.md) |
-| `list` | List directory contents | [list.md](list.md) |
-| `write` | Write UTF-8 content | [write.md](write.md) |
-| `config` | Manage global settings | [config.md](config.md) |
-| `env` | Manage bro-managed named values | [env.md](env.md) |
-| `completions` | Generate shell Tab-completion integration | [completions.md](completions.md) |
+- [create](create.md): create files and directories.
+- [copy](copy.md): copy files and directories.
+- [move](move.md): move files and directories.
+- [delete](delete.md): delete files and directories with recovery.
+- [restore](restore.md): restore a quarantined deletion.
+- [recover](recover.md): inspect and purge quarantined deletions.
+- [find](find.md): search names and file content.
+- [list](list.md): list directory contents.
+- [write](write.md): write UTF-8 content.
+- [config](config.md): manage global settings.
+- [env](env.md): manage Bro-managed named values.
+- [completions](completions.md): generate shell Tab-completion integration.
 
 ## Nested commands
 
@@ -37,21 +35,24 @@ This directory contains dedicated documentation for every top-level command, nes
 - [delete](delete-stage.md), [create](create-stage.md), [write file](write-stage.md): mutate selected resources.
 - [take](take.md), [skip](skip.md), [reverse](reverse.md), [sort](sort.md): transform the ordered result sequence.
 
-## Diagnostics\n\n- [Error messages and recovery](errors.md): common causes, safe recovery steps, and examples.\n\n## Shared syntax
+## Diagnostics
 
-The [CLI overview](../CLI.md) documents global flags, output contracts, pipeline execution, errors and all supported predicates.
+- [Error messages and recovery](errors.md): common causes, safe recovery steps, and examples.
 
-A `where` clause filters resources from the immediately preceding resource-producing command or stage. It does not search the filesystem independently. Inside `where`, `and` and `or` are SQL-like boolean operators; `and` binds more tightly than `or`. Parentheses group and may nest. Quote parentheses as separate arguments so the shell passes them literally:
+## Shared syntax
 
-```bash
+The [CLI overview](../CLI.md) documents global flags, output contracts, pipeline execution, errors, and supported predicates.
+
+A where clause filters resources from the immediately preceding resource-producing command or stage. It does not search the filesystem independently. Inside where, and/or are SQL-like boolean operators; and binds more tightly than or. Parentheses group and may nest. Quote parentheses as separate arguments so the shell passes them literally:
+
+~~~bash
 bro list . where type = file and extension = rs or name contains README
 bro list . where '(' type = file or name contains README ')' and extension = rs
 bro list . where type = file and extension = rs and copy to backup/
-```
+~~~
 
-In the final example, the first `and` combines predicates; `and copy` starts the next pipeline action stage.
-
+In the final example, the first and combines predicates; and copy starts the next pipeline action stage.
 
 ## Shell completion
 
-- [completions](completions.md): generate and install contextual Tab completion for Bash, Zsh, Fish, and PowerShell, including fuzzy command suggestions. This is also a top-level bro command.
+See [completions](completions.md) for Bash, Zsh, Fish, and PowerShell completion, including fuzzy command suggestions.

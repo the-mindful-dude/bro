@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 #
-# Run the same local quality gates used by GitHub Actions.
+# Run the same quality gates used by GitHub Actions for every workspace member.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-echo "==> Checking all targets"
-cargo check --all-targets
+echo "==> Formatting"
+cargo fmt --all -- --check
+
+echo "==> Checking workspace targets"
+cargo check --workspace --all-targets
 
 echo "==> Clippy"
-cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 echo "==> Tests"
-cargo test --all-targets
+cargo test --workspace --all-targets
 
-echo "All bro checks passed."
+echo "==> Documentation tests"
+cargo test --workspace --doc
+
+echo "All Bro workspace checks passed."

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   rust:
-    name: Rust checks
+    name: Rust workspace checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,12 +23,16 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Check
-        run: cargo check --all-targets
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Check workspace
+        run: cargo check --workspace --all-targets
       - name: Clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
-      - name: Test
-        run: cargo test --all-targets
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Test workspace
+        run: cargo test --workspace --all-targets
+      - name: Documentation tests
+        run: cargo test --workspace --doc
 
   scripts:
     name: Shell script checks

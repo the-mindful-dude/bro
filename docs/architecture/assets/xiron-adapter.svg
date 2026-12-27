@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 410" role="img" aria-labelledby="title desc">
+<title id="title">Bro and Xiron integration boundary</title><desc id="desc">Bro's independent Assembly language frontend emits a versioned JSON manifest consumed by Xiron's existing compiler and engine.</desc>
+<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#9ab6ce"/></marker><style>text{font-family:Inter,system-ui,sans-serif;fill:#eff6ff}.s{font-size:13px;fill:#aec0d3}.bro{fill:#142d45;stroke:#528cc0;stroke-width:2}.xiron{fill:#173936;stroke:#48aa98;stroke-width:2}.manifest{fill:#3b2e1c;stroke:#d1a25d;stroke-width:2}.path{fill:none;stroke:#9ab6ce;stroke-width:2;stroke-dasharray:8 8;marker-end:url(#arr);animation:d 3s linear infinite}@keyframes d{to{stroke-dashoffset:-32}}</style></defs>
+<rect width="1120" height="410" rx="22" fill="#0b1726"/>
+<text x="42" y="48" font-size="24" font-weight="800">Independent projects, one explicit artifact contract</text>
+<rect class="bro" x="45" y="120" width="250" height="170" rx="16"/><text x="78" y="164" font-size="22" font-weight="800">Bro</text><text class="s" x="78" y="194">Assembly language frontend</text><text class="s" x="78" y="220">AST · validation · lowering</text><text class="s" x="78" y="246">compiler executable</text>
+<path class="path" d="M295 205H430"/>
+<rect class="manifest" x="430" y="145" width="250" height="120" rx="14"/><text x="465" y="190" font-size="20" font-weight="800">Versioned JSON</text><text class="s" x="465" y="218">Xiron manifest contract</text><text class="s" x="465" y="240">validated artifact boundary</text>
+<path class="path" d="M680 205H815"/>
+<rect class="xiron" x="815" y="120" width="260" height="170" rx="16"/><text x="850" y="164" font-size="22" font-weight="800">Xiron</text><text class="s" x="850" y="194">manifest validation</text><text class="s" x="850" y="220">runtime compiler · planner</text><text class="s" x="850" y="246">engine · executors</text>
+<text class="s" x="45" y="345">Bro does not import Xiron. Xiron does not import Bro internals. The adapter translates through the public manifest.</text>
+<rect x="45" y="370" width="1030" height="3" rx="2" fill="#42ad9d"><animate attributeName="width" values="120;1030;120" dur="6s" repeatCount="indefinite"/></rect>
+</svg>

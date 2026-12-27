@@ -1,0 +1,13 @@
+[package]
+name = "bro-diagnostics"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Reusable actionable diagnostic formatting for Bro consumers."
+readme = "README.md"
+repository = "https://github.com/the-mindful-dude/bro"
+keywords = ["diagnostics", "errors"]
+categories = ["development-tools"]
+
+[dependencies]
+anyhow = "1.0.105"

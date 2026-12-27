@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 460" role="img" aria-labelledby="title desc">
+<title id="title">Bro architecture boundaries</title><desc id="desc">Frontends, IR, compiler backend, execution engine, providers, and host capabilities have distinct responsibilities and contracts.</desc>
+<defs><marker id="ar" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#9cb6cc"/></marker><style>text{font-family:Inter,system-ui,sans-serif;fill:#eef5ff}.small{font-size:13px;fill:#a9bed1}.bx{fill:#152b40;stroke:#5682a7;stroke-width:1.5}.green{fill:#153b3c;stroke:#4bb29d;stroke-width:2}.edge{fill:none;stroke:#9cb6cc;stroke-width:2;marker-end:url(#ar);stroke-dasharray:7 8;animation:move 3s linear infinite}@keyframes move{to{stroke-dashoffset:-30}}</style></defs>
+<rect width="1120" height="460" rx="22" fill="#0b1726"/>
+<text x="42" y="48" font-size="24" font-weight="800">Contracts connect systems; implementations stay private</text>
+<rect class="bx" x="40" y="110" width="195" height="82" rx="12"/><text x="65" y="145" font-size="18" font-weight="700">Frontend</text><text class="small" x="65" y="170">syntax and semantics</text>
+<rect class="green" x="300" y="100" width="205" height="102" rx="12"/><text x="330" y="143" font-size="20" font-weight="800">Common IR</text><text class="small" x="330" y="170">verified program model</text>
+<rect class="bx" x="585" y="110" width="205" height="82" rx="12"/><text x="610" y="145" font-size="18" font-weight="700">Compiler</text><text class="small" x="610" y="170">artifact production only</text>
+<rect class="bx" x="870" y="110" width="205" height="82" rx="12"/><text x="895" y="145" font-size="18" font-weight="700">Artifact</text><text class="small" x="895" y="170">opaque · versioned</text>
+<path class="edge" d="M235 151H300"/><path class="edge" d="M505 151H585"/><path class="edge" d="M790 151H870"/>
+<rect class="bx" x="300" y="285" width="205" height="82" rx="12"/><text x="328" y="320" font-size="18" font-weight="700">Program engine</text><text class="small" x="328" y="345">future separate contract</text>
+<rect class="bx" x="585" y="285" width="205" height="82" rx="12"/><text x="610" y="320" font-size="18" font-weight="700">Resource provider</text><text class="small" x="610" y="345">capability implementation</text>
+<rect class="green" x="870" y="285" width="205" height="82" rx="12"/><text x="900" y="320" font-size="18" font-weight="700">Host</text><text class="small" x="900" y="345">permissions · lifecycle</text>
+<path class="edge" d="M972 192V285"/><path class="edge" d="M505 326H585"/><path class="edge" d="M790 326H870"/>
+<text class="small" x="42" y="415">Dashed arrows are contract dependencies, not shared implementation or ownership.</text>
+<rect x="42" y="436" width="1020" height="3" rx="2" fill="#39a997"><animate attributeName="width" values="80;1020;80" dur="6s" repeatCount="indefinite"/></rect>
+</svg>

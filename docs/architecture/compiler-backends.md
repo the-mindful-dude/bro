@@ -1,0 +1,33 @@
+# Compiler Backends and Artifacts
+
+<p align="center">
+  <img src="assets/common-ir.svg" alt="Verified IR dispatched to interchangeable compiler backends" width="100%">
+</p>
+
+A compiler backend is an implementation of a declared language/IR-to-artifact contract. Bro owns backend descriptors, selection policy, compatibility checks, artifact metadata, and conformance infrastructure. A backend may invoke an external toolchain, but Bro must not represent an absent toolchain as an implemented compiler.
+
+## Current implementation
+
+The current composition IR exposes a CompilerBackend trait and a registry that can register or replace a backend for a component language. It preflights language support, target support, and both participating backends' support for cross-language boundaries. It returns per-component backend identities and opaque artifacts.
+
+This is a real dispatch and compatibility boundary, but it is not yet a full build system. The registry currently stores one backend per language, compiles each component in isolation, and leaves linking, packaging, caching, and execution to the host. Existing composition tests use test backends; they prove the contract, not production Rust/Go/C compiler adapters.
+
+## Backend descriptor
+
+A production descriptor should declare backend identity/version, supported language semantic versions and features, supported IR core and dialect versions, target platforms, output artifact formats, ABI and serialization boundary capabilities, toolchain identity, configuration, dependencies, and platform constraints.
+
+Backend selection should support multiple implementations of one language. It must resolve deterministically using explicit target, feature, compatibility, trust, and policy inputs. Registration order must never silently select a production compiler.
+
+## Reproducible artifacts
+
+An artifact should carry a stable identifier, media type/format, digest, target, and provenance. Build identity should include normalized source, semantic and dialect versions, selected backend and version, compiler options, dependencies, target, and relevant environment inputs.
+
+Caching is valid only when the complete declared build input is represented in the key. A cache hit must not bypass validation of provenance or compatibility requirements.
+
+## Compilation is not execution
+
+Compilation returns artifacts and diagnostics. It must not launch the produced code, start workers, register runtime instances, or perform deployment. A separate artifact/link/package contract and a separate engine contract own those responsibilities.
+
+## Compatibility
+
+A backend must support the language semantic version and features required by the program. Conformance and differential tests provide evidence; they do not mathematically prove equivalence for every program. Hosts retain rollout, fallback, canary, and rollback policy.

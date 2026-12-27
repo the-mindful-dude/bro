@@ -69,10 +69,90 @@ name = "bro"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
- "fs_extra",
- "indicatif",
+ "bro-diagnostics",
+ "bro-execution",
+ "bro-language",
+ "bro-provider",
+ "bro-resource",
  "tempfile",
+]
+
+[[package]]
+name = "bro-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bro",
+ "bro-config",
+ "bro-diagnostics",
+ "bro-filesystem",
+ "clap",
+ "indicatif",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "bro-config"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "bro-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
+name = "bro-execution"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bro-provider",
+ "bro-resource",
+]
+
+[[package]]
+name = "bro-filesystem"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fs_extra",
+ "tempfile",
+]
+
+[[package]]
+name = "bro-language"
+version = "0.1.0"
+dependencies = [
+ "bro-resource",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bro-provider"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bro-resource",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bro-resource"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

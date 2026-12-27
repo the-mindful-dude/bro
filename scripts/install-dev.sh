@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 #
-# Build bro from this checkout and expose it through ~/.local/bin.
-# The installed command is a symlink to the repository-owned release binary,
-# so running this script again after changes refreshes the installed version.
+# Build bro from this workspace and expose the repository-owned release binary.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,11 +16,11 @@ for tool in cargo rustc git; do
   fi
 done
 
-echo "==> Building bro from $ROOT"
+echo "==> Building bro workspace application from $ROOT"
 mkdir -p "$DEV_DIR"
 (
   cd "$ROOT"
-  cargo build --release --bin bro
+  cargo build --release --package bro-cli --bin bro
   install -m 755 target/release/bro "$BINARY"
 )
 
@@ -43,5 +41,5 @@ echo "  $USER_BIN_DIR/bro -> $BINARY"
 case ":$PATH:" in
   *":$USER_BIN_DIR:"*) echo "Run 'bro --help' from any directory." ;;
   *) echo "Add this to your shell configuration if needed:"
-     echo "  export PATH=\"$USER_BIN_DIR:\$PATH\"" ;;
+     echo "  export PATH="$USER_BIN_DIR:\$PATH"" ;;
 esac

@@ -1,7 +1,7 @@
 mod app;
 mod cli;
-mod config;
-mod filesystem;
+use bro_config as config;
+use bro_filesystem as filesystem;
 mod language;
 mod output;
 mod utils;
