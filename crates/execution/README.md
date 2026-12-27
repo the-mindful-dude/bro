@@ -30,3 +30,8 @@ The optional `filesystem-journal` integration crate implements `MoveJournalStore
 
 
 The execution engine passes its per-attempt controls into each provider operation through the provider-owned ProviderOperationControl contract. This keeps provider cancellation independent of the engine crate. Long-running providers must override ResourceProvider::execute_with_control and poll the control during their operation; legacy providers remain compatible but cannot be interrupted once entered. The built-in engine records a provider-observed cancellation as a failed step and an execution-stopped event.
+
+
+## Typed failures and retry guidance
+
+The built-in provider execution engine wraps failures in the public, serializable ExecutionFailure type while preserving anyhow compatibility for existing callers. Failure categories distinguish cancellation, deadline expiration, plan preflight rejection, provider execution failure, and reserved output/engine failure categories. Each failure carries the failed step and provider when known, the number of completed steps, the original cause, and a RetryDisposition. Provider execution failures default to ReconcileBeforeRetry because a remote mutation may have committed even when its response was lost. Cancellation, deadline, and preflight rejection are marked Never; hosts should start a new attempt or correct the plan rather than blindly replaying the same attempt. Callers can downcast anyhow errors to ExecutionFailure or serialize the value for workflow recovery.
