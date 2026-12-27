@@ -40,7 +40,8 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Normalize omitted command options through schema-validated defaults in the shared `CommandInvocation` model.
 - [ ] Define stable diagnostic codes, related locations, severity, and machine-readable fixes.
 - [ ] Add valid, invalid, and incomplete golden fixtures for every command family.
-- [x] Route primary create, copy, move, delete, find, list, and write execution through the validated `CommandInvocation`; provider requests are constructed from canonical command identity, normalized options, and validated positional values.\n- [ ] Migrate restore/recover/config/env and all nested command variants to direct invocation adapters; remove the remaining Clap-typed execution fallback.
+- [x] Route primary create, copy, move, delete, find, list, and write execution through the validated `CommandInvocation`; provider requests are constructed from canonical command identity, normalized options, and validated positional values.
+- [ ] Migrate restore/recover/config/env and all nested command variants to direct invocation adapters; remove the remaining Clap-typed execution fallback.
 - [ ] Prove CLI and editor analysis agree for the same source programs.
 - [ ] Keep parsing and analysis side-effect-free.
 
