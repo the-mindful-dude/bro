@@ -1,6 +1,7 @@
 use super::{Cli, Commands};
 use super::super::completion;
 use crate::language::{PipelineStage, hoist_global_options, split_pipeline};
+use platform::language::{builtin_command_catalog, parse_command_tokens};
 use crate::cli::execution::{execute_config_command, execute_env_command};
 use clap::Parser;
 use std::ffi::OsString;
@@ -26,6 +27,16 @@ pub(crate) fn run_cli() -> ExitCode {
     first.extend(global_args);
     first.extend(segments.first().cloned().unwrap_or_default());
     let cli = Cli::parse_from(first);
+    // Clap remains the terminal argument decoder. Bro's language catalog is
+    // the semantic authority for command names, option contracts, and arity.
+    // Keep this validation on the original command segment so path-bearing
+    // OsStrings remain untouched for the actual CLI execution path.
+    let schema_validation_error = if is_pipeline {
+        None
+    } else {
+        segments.first().and_then(|tokens| validate_primary_command(tokens).err())
+            .map(|error| format_error(&error))
+    };
 
     let command_name = if is_pipeline { "pipeline" } else { cli.command.name() };
     let started_at = unix_timestamp_ms();
@@ -36,7 +47,10 @@ pub(crate) fn run_cli() -> ExitCode {
     let selected_config_path = cli.config.as_ref().cloned().unwrap_or_else(default_config_path);
     let config_path = if selected_config_path.is_absolute() { selected_config_path } else { cwd.join(selected_config_path) };
     let mut ui = Ui::new(cli.quiet || cli.json, cli.verbose);
-    let report = match current_dir {
+    let report = if let Some(error) = schema_validation_error {
+        CommandReport::failure(error)
+    } else {
+        match current_dir {
         Err(error) => CommandReport::failure(format!("Could not determine the current working directory: {error}")),
         Ok(_) => match ConfigFile::load(&config_path) {
             Err(error) => CommandReport::failure(format_error(&error)),
@@ -68,6 +82,7 @@ pub(crate) fn run_cli() -> ExitCode {
                 }
             },
         },
+        }
     };
     let duration_ms = timer.elapsed().as_millis().min(u64::MAX as u128) as u64;
     let response = CommandResponse::from_report(command_name, cwd.display().to_string(), started_at, duration_ms, &report);
@@ -77,8 +92,46 @@ pub(crate) fn run_cli() -> ExitCode {
     ExitCode::from(report.exit_code.clamp(0, 255) as u8)
 }
 
+fn validate_primary_command(tokens: &[OsString]) -> anyhow::Result<()> {
+    let values = tokens.iter().map(|token| token.to_string_lossy().into_owned()).collect::<Vec<_>>();
+    parse_command_tokens(&values, &builtin_command_catalog()).map(|_| ()).map_err(|diagnostics| {
+        anyhow::Error::msg(diagnostics.into_iter()
+            .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
+            .collect::<Vec<_>>().join("; "))
+    })
+}
+
 fn write_json(response: &CommandResponse) -> io::Result<()> {
     let stdout = io::stdout(); let mut output = stdout.lock();
     serde_json::to_writer_pretty(&mut output, response).map_err(io::Error::other)?;
     output.write_all(b"\n")
+}
+
+
+#[cfg(test)]
+mod language_schema_tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<OsString> {
+        values.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn primary_cli_commands_are_checked_against_language_schemas() {
+        assert!(validate_primary_command(&args(&["copy", "source", "destination"])).is_ok());
+        assert!(validate_primary_command(&args(&["copy", "source", "-t", "destination"])).is_ok());
+        assert!(validate_primary_command(&args(&["write", "file.txt", "--content", "hello"])).is_ok());
+        assert!(validate_primary_command(&args(&["find", "file", "needle", "."])).is_ok());
+        assert!(validate_primary_command(&args(&["list", "dir", "."])).is_ok());
+    }
+
+    #[test]
+    fn primary_cli_schema_rejects_unknown_options_and_missing_values() {
+        let unknown = validate_primary_command(&args(&["find", "needle", "--not-a-real-option"]));
+        assert!(unknown.unwrap_err().to_string().contains("SEM_UNKNOWN_COMMAND_OPTION"));
+        let missing = validate_primary_command(&args(&["write", "file.txt"]));
+        assert!(missing.unwrap_err().to_string().contains("SEM_REQUIRED_OPTION"));
+        let missing_value = validate_primary_command(&args(&["copy", "source", "--to"]));
+        assert!(missing_value.unwrap_err().to_string().contains("SEM_OPTION_VALUE_REQUIRED"));
+    }
 }
