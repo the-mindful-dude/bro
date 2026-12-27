@@ -13,5 +13,8 @@ pub use service::*;
 mod ast;
 pub use ast::*;
 
+mod commands;
+pub use commands::*;
+
 mod frontend;
 pub use frontend::*;
