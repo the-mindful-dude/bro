@@ -180,8 +180,6 @@ impl ExecutionEngine for ProviderExecutionEngine {
                         control.emit(ExecutionEvent::ExecutionStopped {
                             completed_steps: results.len(), total_steps, reason,
                         });
-                    }
-                    if let Some(reason) = control.stop_reason() {
                         return Err(stop_failure(
                             reason, Some(index), Some(step.provider.clone()), results.len(),
                             Some(format!("{error:#}")),
@@ -407,6 +405,10 @@ mod tests {
         thread.join().unwrap();
         let error = result.unwrap_err();
         assert!(format!("{error:#}").contains("cancelled"));
+        let failure = error.downcast_ref::<ExecutionFailure>().unwrap();
+        assert_eq!(failure.kind, ExecutionFailureKind::Cancelled);
+        assert_eq!(failure.retry, RetryDisposition::Never);
+        assert_eq!(failure.completed_steps, 0);
         assert!(observed.load(Ordering::SeqCst));
         assert!(matches!(events.0.lock().unwrap().last(), Some(ExecutionEvent::ExecutionStopped {
             completed_steps: 0, total_steps: 1, reason: ExecutionStopReason::Cancelled
@@ -440,6 +442,9 @@ mod tests {
         let control = ExecutionControl::new().with_deadline(Instant::now() + Duration::from_millis(10));
         let error = engine.execute_with_control(&plan, &control).unwrap_err();
         assert!(format!("{error:#}").contains("deadline exceeded"));
+        let failure = error.downcast_ref::<ExecutionFailure>().unwrap();
+        assert_eq!(failure.kind, ExecutionFailureKind::DeadlineExceeded);
+        assert_eq!(failure.retry, RetryDisposition::Never);
         Ok(())
     }
 
