@@ -8,13 +8,15 @@ A language frontend owns lexical and syntactic rules, AST construction, semantic
 
 The frontend does not own a compiler toolchain, artifact executor, resource provider, runtime scheduler, or terminal UI. It declares the semantic and IR contracts required by its output.
 
-## Descriptor and registry direction
+## Descriptor, frontend contract, and registry
 
-A versioned language descriptor should identify the language, syntax version, semantic version, supported features, entry conventions, required dialects, documentation, and dependencies.
+The `language` crate now defines a serializable `LanguageDescriptor` with a stable identifier, display name, syntax and semantic versions, feature set, entry conventions, required dialect versions, exact language dependencies, and optional documentation reference. Descriptor validation rejects malformed identifiers, duplicate or self dependencies, and empty contract values.
 
-A LanguageFrontend contract should provide source analysis and lowering. Registry resolution must be explicit and deterministic. Duplicate language IDs, incompatible dependencies, and ambiguous grammar contributions must produce diagnostics.
+`LanguageFrontend` is the host-facing native Rust contract for source analysis, context-aware completion, and hover. The built-in Bro service is exposed through `BuiltinLanguageFrontend`, so hosts select it through the same interface as independently authored frontends rather than depending on its concrete service type.
 
-Language profiles should be immutable after resolution. Loading one project's extensions must not mutate another project's grammar or semantic environment in the same process.
+`LanguageRegistry` rejects duplicate registrations by default and exposes replacement as a separate explicit operation. Resolving requested languages checks exact syntax and semantic dependency versions, detects missing dependencies and dependency cycles, and produces a deterministic `LanguageProfile`. A profile is an immutable snapshot of selected frontend references; resolving another project's profile does not mutate it or the registry.
+
+The current frontend contract does not yet expose independent lexer, parser, AST, or IR-lowering hooks. Those remain explicit extension work and must be added without forcing all languages to use the built-in Bro parser.
 
 ## Extension model
 
