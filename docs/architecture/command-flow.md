@@ -80,11 +80,28 @@ The language adapter separates the stages. Each non-`where` stage is validated a
 
 Pipeline stages currently include `copy`, `move`, `delete`, `create`, `write`, `where`, `take`, `skip`, `reverse`, and `sort`. Their argument rules are defined by the pipeline catalog. For example, pipeline `copy to DESTINATION` consumes the selected input resources; it is not the same syntax as the top-level `bro copy SOURCE DESTINATION`.
 
+## Host command adapters
+
+The CLI application exposes a host-level command adapter registry keyed by the
+canonical command identity produced by language validation. A host can replace
+or extend one command implementation without changing its grammar, editing the
+central dispatcher, or coupling the language frontend to a provider. Handlers
+receive the application context and a validated `CommandInvocation`; they do
+not receive raw shell tokens or Clap argument structs.
+
+The default built-in adapters remain the compatibility implementation for
+commands that have not yet been extracted. A registered host adapter takes
+precedence for its canonical command, allowing alternate hosts and integrations
+to replace behavior incrementally. This seam is separate from the replaceable
+provider execution engine: command adapters own command-level orchestration,
+while execution engines own execution of provider operation plans.
+
 ## Boundaries and current limitations
 
 - The language catalog is the authoritative place for command syntax and semantic argument roles.
 - The CLI remains responsible for terminal decoding, global process configuration, path resolution, presentation, and compatibility with native OS paths.
 - Application adapters construct provider-neutral requests. A filesystem provider is only the default implementation, not a language requirement.
 - Execution engines are replaceable. A custom engine can receive an operation plan without the default filesystem provider performing the operation.
+- Canonical command implementations are replaceable through the host adapter registry; handlers consume validated invocations and do not parse CLI syntax.
 - Clap command structs remain as a terminal decoding/compatibility surface. Migrated resource, restore, recover, config, and env execution paths consume language invocations; completion remains CLI-owned. The remaining fallback is now limited to command families without semantic invocation adapters.
 - The current provider operation model is distinct from a future Bro Program IR execution engine. These resource operations should not be mistaken for execution of arbitrary Bro programs.
