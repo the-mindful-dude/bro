@@ -40,7 +40,8 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Normalize omitted command options through schema-validated defaults in the shared `CommandInvocation` model.
 - [ ] Define stable diagnostic codes, related locations, severity, and machine-readable fixes.
 - [ ] Add valid, invalid, and incomplete golden fixtures for every command family.
-- [ ] Replace the remaining Clap-typed command adapter inputs with direct `CommandInvocation` consumption so execution adapters no longer reinterpret command semantics.\n- [ ] Prove CLI and editor analysis agree for the same source programs.
+- [ ] Replace the remaining Clap-typed command adapter inputs with direct `CommandInvocation` consumption so execution adapters no longer reinterpret command semantics.
+- [ ] Prove CLI and editor analysis agree for the same source programs.
 - [ ] Keep parsing and analysis side-effect-free.
 
 ## Phase 2 — Language packages and isolated profiles
