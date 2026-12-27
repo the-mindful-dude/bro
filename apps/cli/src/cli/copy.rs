@@ -23,6 +23,10 @@ pub(crate) struct CopyArgs {
 
     #[arg(short, long, value_name = "DESTINATION")]
     to: Option<PathBuf>,
+
+    /// Require the provider resource kind for every source.
+    #[arg(long, value_name = "KIND")]
+    kind: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
