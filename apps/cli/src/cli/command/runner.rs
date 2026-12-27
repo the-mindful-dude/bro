@@ -92,7 +92,7 @@ pub(crate) fn run_cli() -> ExitCode {
                         None => application.execute(cli.command),
                     }.unwrap_or_else(|error| CommandReport::failure(format_error(&error)))
                 }
-            },,
+            },
         },
         }
     };
