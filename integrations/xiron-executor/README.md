@@ -7,8 +7,8 @@ This crate depends on Bro's public ExecutionEngine and provider-neutral plan con
 ## Responsibilities
 
 - Validate a versioned Bro request nested under params.bro.
-- Translate Xiron's stable logical_operation_id into deterministic provider idempotency keys for Create, Copy, Move, Delete, and Write steps.
-- Keep attempt_id out of idempotency identity so Xiron retries reuse the same provider key.
+- Translate Xiron's stable logical_operation_id and optional resume delivery_id into deterministic provider idempotency keys for Create, Copy, Move, Delete, and Write steps.
+- Keep attempt_id out of idempotency identity so retries of one delivery reuse the same provider key; use delivery_id to separate later resumed deliveries.
 - Route preview, execute, and read-only operation-status reconciliation through the injected engine.
 - Propagate Xiron timeout and optional cancellation into Bro's cooperative execution controls.
 - Return Xiron's result/error response shape, with typed Bro failure metadata when available.
@@ -17,7 +17,7 @@ It deliberately does not persist workflow state, schedule retries, own worker le
 
 ## Transport requirement
 
-Use an Xiron Executor transport/SDK that supplies the full execution context. Xiron's gRPC Executor request carries execution_id, correlation_id, attempt_id, logical_operation_id, and timeout_ms. The one-shot JSON/stdio request carries only params and resume, so it cannot safely derive idempotency keys for durable mutations. The host must pass Xiron's LogicalOperationID into XironExecutionContext; it must never substitute AttemptID.
+Use an Xiron Executor transport/SDK that supplies the full execution context. Xiron's gRPC Executor request carries execution_id, correlation_id, attempt_id, logical_operation_id, and timeout_ms. The one-shot JSON/stdio request carries only params and resume, so it cannot safely derive idempotency keys for durable mutations. The host must pass Xiron's LogicalOperationID and, when resuming, Resume.DeliveryID into XironExecutionContext; it must never substitute AttemptID.
 
 This crate is transport-neutral by design. A Go Executor built with Xiron's SDK, a Rust gRPC host, or another adapter can map its native request into this API without importing Xiron internals into Bro.
 
@@ -57,7 +57,7 @@ Place this object at params.bro:
 
 Actions: preview (no side effects), execute (full-plan preflight before side effects), and operation_status (read-only reconciliation; never replays the operation).
 
-Mutating keys are derived by an injected `OperationIdentityStrategy`. The default `LogicalOperationIdentityV1` derives a versioned key from logical operation ID, zero-based step index, provider identity, and operation kind. Hosts can replace this strategy without changing Bro's engine or provider contracts. The same strategy is used for execution and status reconciliation. A supplied key must exactly match the selected strategy, preventing attempt-scoped keys and accidental cross-step reuse.
+Mutating keys are derived by an injected `OperationIdentityStrategy`. The default `LogicalOperationIdentityV2` derives a versioned key from logical operation ID, optional resume delivery ID, zero-based step index, provider identity, and operation kind. It excludes attempt ID: retries of the same delivery reuse a key, while a later signal/timer delivery receives a distinct key even though Xiron preserves the logical operation ID. Hosts can replace this strategy without changing Bro's engine or provider contracts. The same strategy is used for execution and status reconciliation. A supplied key must exactly match the selected strategy.
 
 ## Embedding
 
