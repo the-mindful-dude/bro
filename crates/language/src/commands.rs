@@ -344,13 +344,15 @@ pub fn validate_command_stage(
                 });
             }
         }
-        if let Some(occurrences) = occurrences.filter(|values| !values.is_empty()) {
+        if effective_option_names.contains(&option.name) {
+            let option_range = occurrences.and_then(|values| values.first())
+                .map_or(stage.range, |value| value.range);
             for conflict in &option.conflicts_with {
                 if effective_option_names.contains(conflict) {
                     diagnostics.push(Diagnostic::error(
                         "SEM_CONFLICTING_OPTIONS",
                         format!("'--{}' conflicts with '--{}'", option.name, conflict),
-                        occurrences[0].range,
+                        option_range,
                         None,
                     ));
                 }
