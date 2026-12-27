@@ -26,6 +26,9 @@ pub(crate) struct Cli {
     #[arg(long, global = true)] exclude_defaults: bool,
     #[arg(long, value_name = "DIR", global = true)] cwd: Option<PathBuf>,
     #[arg(long, value_name = "FILE", global = true)] config: Option<PathBuf>,
+    /// Restrict resource operations to a provider-defined resource kind.
+    #[arg(long, value_name = "KIND", global = true)]
+    kind: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
