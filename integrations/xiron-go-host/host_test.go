@@ -154,40 +154,50 @@ func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
  if err:=handler.health(context.Background());err!=nil { t.Fatalf("health: %v",err) }
 
  request:=validRequest()
+ resource:=map[string]any{"id":"records/go-rust-e2e","kind":"record","location":"memory://records/go-rust-e2e","attributes":map[string]any{}}
+ operation:=map[string]any{"provider":"memory","request":map[string]any{
+  "kind":"create","inputs":[]any{},"parameters":map[string]any{"resource":resource},
+  "payloads":[]any{},"idempotency_key":nil,
+ }}
  request.Params=map[string]any{"bro":map[string]any{
-  "schema_version":1,
-  "action":"execute",
-  "plan":map[string]any{
-   "version":1,
-   "steps":[]any{map[string]any{
-    "provider":"test",
-    "request":map[string]any{
-     "kind":"write",
-     "inputs":[]any{map[string]any{
-      "id":"resource-1","kind":"file","provider":"test",
-      "location":"test://resource-1","attributes":map[string]any{},
-     }},
-     "parameters":map[string]any{},
-     "payloads":[]any{},
-     "idempotency_key":nil,
-    },
-   }},
-  },
+  "schema_version":1,"action":"execute",
+  "plan":map[string]any{"version":1,"steps":[]any{operation}},
  }}
  output,err:=handler.execute(context.Background(),request)
  if err!=nil { t.Fatalf("execute over native IPC: %v",err) }
  if output.Error!="" { t.Fatalf("Rust adapter returned error: %s",output.Error) }
- if output.Result["engine"]!="xiron.ipc.integration-test"||output.Result["action"]!="execute" {
+ if output.Result["engine"]!="bro.provider-engine"||output.Result["action"]!="execute" {
   t.Fatalf("unexpected result envelope: %#v",output.Result)
  }
  steps,ok:=output.Result["steps"].([]any)
  if !ok||len(steps)!=1 { t.Fatalf("steps=%#v",output.Result["steps"]) }
  step,ok:=steps[0].(map[string]any)
  if !ok { t.Fatalf("step=%#v",steps[0]) }
- metadata,ok:=step["metadata"].(map[string]any)
- if !ok { t.Fatalf("step metadata=%#v",step) }
- if key,ok:=metadata["idempotency_key"].(string);!ok||key=="" {
-  t.Fatalf("delivery-aware idempotency key missing from engine result: %#v",metadata)
+ resources,ok:=step["output"].([]any)
+ if !ok||len(resources)!=1 { t.Fatalf("provider output=%#v",step["output"]) }
+ created,ok:=resources[0].(map[string]any)
+ if !ok||created["id"]!="records/go-rust-e2e"||created["provider"]!="memory" {
+  t.Fatalf("unexpected real provider result: %#v",resources[0])
+ }
+
+ // Query the exact operation using the same logical identity. This verifies
+ // the provider's committed idempotency record, not just key serialization.
+ request.Params=map[string]any{"bro":map[string]any{
+  "schema_version":1,"action":"operation_status","operation":operation,"step_index":0,
+ }}
+ statusOutput,err:=handler.execute(context.Background(),request)
+ if err!=nil { t.Fatalf("reconcile provider status over native IPC: %v",err) }
+ if statusOutput.Error!="" { t.Fatalf("provider status returned error: %s",statusOutput.Error) }
+ statusResult,ok:=statusOutput.Result["status"].(map[string]any)
+ if !ok { t.Fatalf("provider status envelope=%#v",statusOutput.Result) }
+ status,ok:=statusResult["status"].(string)
+ if !ok||status!="committed" { t.Fatalf("expected committed provider status, got %#v",statusResult) }
+ reconciledOperation,ok:=statusOutput.Result["operation"].(map[string]any)
+ if !ok { t.Fatalf("status operation=%#v",statusOutput.Result) }
+ reconciledRequest,ok:=reconciledOperation["request"].(map[string]any)
+ if !ok { t.Fatalf("status request=%#v",reconciledOperation) }
+ if key,ok:=reconciledRequest["idempotency_key"].(string);!ok||key=="" {
+  t.Fatalf("delivery-aware idempotency key missing: %#v",reconciledRequest)
  }
 
  ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second)

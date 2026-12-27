@@ -114,3 +114,26 @@ On the Go side, `NewUnixHandler(socketPath, Capabilities)` constructs the SDK ca
 
 
 The Unix host runtime refuses to replace an active socket and only removes stale socket nodes; regular files, symlinks, and live listener paths are preserved. IPC frames are bounded to 8 MiB before parsing on both sides. Context cancellation closes a non-cancellable request connection promptly; when cancellation is negotiated, the bridge sends a correlated cancel frame and allows a bounded grace period for the engine to stop.
+
+
+## Production host composition
+
+Unix hosts can use `host::XironHostBuilder`. Register one or more `Arc<dyn ResourceProvider>` values to compose Bro's provider-backed `ProviderExecutionEngine`, or inject a host-owned `Arc<dyn ExecutionEngine>` when using a custom/remote execution implementation. The two modes are mutually exclusive. Missing execution configuration and duplicate provider identities fail before the socket is started. No filesystem provider or persistence backend is installed implicitly.
+
+```rust
+use std::{sync::Arc, time::Duration};
+use xiron_executor::{host::XironHostBuilder, XironHostCapabilities};
+
+let runtime = XironHostBuilder::new("/run/bro/xiron.sock")
+    .with_provider(Arc::new(my_provider))
+    .with_capabilities(XironHostCapabilities {
+        cancellation: true,
+        suspend: true,
+        max_concurrent_executions: 32,
+    })
+    .with_startup_timeout(Duration::from_secs(10))
+    .start()?;
+runtime.wait()?;
+```
+
+The cross-language CI fixture now uses this builder with a real MemoryProvider. It creates a resource through the Go SDK -> Unix IPC -> Rust adapter -> ProviderExecutionEngine path, then queries provider operation status with the same logical operation identity and verifies the committed idempotency record. MemoryProvider is process-local and test-only; production storage and durability remain provider/host decisions.

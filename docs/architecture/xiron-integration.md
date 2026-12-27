@@ -140,3 +140,10 @@ The Go module pins both Xiron submodules to one immutable upstream commit. Its B
 The native Go host now has a concrete Unix-domain-socket Bridge paired with `XironIpcServer` in the optional Rust Xiron adapter. Both sides use protocol version 1 JSON-lines envelopes with request IDs and explicit initialize, execute, cancel, health, shutdown, and error message kinds. Execute connections remain bidirectional: the Go client sends a matching cancel control frame on request-context cancellation, and the Rust server maps it to Bro's CancellationToken when cancellation was negotiated. The server polls for completion while reading control frames, bounds frame size and drain timeout, and refuses to replace a non-socket path.
 
 This closes the previously abstract Bridge seam for local native hosts. It remains optional, Unix-only, and isolated from Bro core. The Go SDK continues to own the external Xiron gRPC service; the local socket is only the adapter transport from its callbacks to the Rust session.
+
+
+## Production host composition
+
+The optional Unix host exposes `host::XironHostBuilder`. A host can register one or more `ResourceProvider` implementations and let the adapter compose Bro's default `ProviderExecutionEngine`, or inject an arbitrary `ExecutionEngine`. These modes are mutually exclusive and provider IDs are validated before the IPC listener starts. The builder does not install a filesystem provider, select storage, or add persistence. Provider registration and deployment policy remain owned by the embedding application.
+
+CI exercises this production composition path across two processes: the Go Xiron SDK handler sends a create plan to a Rust host built with the real MemoryProvider, then reconciles the provider's committed operation status using the same logical operation identity. This verifies actual provider mutation and idempotency reconciliation across the host boundary rather than a synthetic test engine.

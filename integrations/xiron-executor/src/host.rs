@@ -9,13 +9,91 @@ use crate::{
     XironExecutorAdapter, XironExecutorSession, XironHostCapabilities,
     XironShutdownResponse,
 };
-use execution::ExecutionEngine;
+use execution::{ExecutionEngine, ProviderExecutionEngine};
+use provider::{ProviderRegistry, ResourceProvider};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+
+/// Host-owned composition builder for a production Xiron executor process.
+/// Supply either a custom ExecutionEngine or one or more ResourceProviders.
+/// No filesystem provider or persistence backend is installed implicitly.
+pub struct XironHostBuilder {
+    socket_path: PathBuf,
+    engine: Option<Arc<dyn ExecutionEngine>>,
+    providers: Vec<Arc<dyn ResourceProvider>>,
+    identity: Arc<dyn OperationIdentityStrategy>,
+    capabilities: XironHostCapabilities,
+    startup_timeout: Duration,
+}
+
+impl XironHostBuilder {
+    pub fn new(socket_path: impl AsRef<Path>) -> Self {
+        Self {
+            socket_path: socket_path.as_ref().to_path_buf(),
+            engine: None,
+            providers: Vec::new(),
+            identity: Arc::new(LogicalOperationIdentityV2),
+            capabilities: XironHostCapabilities::default(),
+            startup_timeout: Duration::from_secs(10),
+        }
+    }
+
+    pub fn with_provider(mut self, provider: Arc<dyn ResourceProvider>) -> Self {
+        self.providers.push(provider);
+        self
+    }
+
+    pub fn with_engine(mut self, engine: Arc<dyn ExecutionEngine>) -> Self {
+        self.engine = Some(engine);
+        self
+    }
+
+    pub fn with_identity_strategy(mut self, identity: Arc<dyn OperationIdentityStrategy>) -> Self {
+        self.identity = identity;
+        self
+    }
+
+    pub fn with_capabilities(mut self, capabilities: XironHostCapabilities) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    pub fn with_startup_timeout(mut self, timeout: Duration) -> Self {
+        self.startup_timeout = timeout;
+        self
+    }
+
+    pub fn start(self) -> anyhow::Result<XironHostRuntime> {
+        anyhow::ensure!(!self.socket_path.as_os_str().is_empty(), "Xiron host socket path is required");
+        anyhow::ensure!(!self.startup_timeout.is_zero(), "Xiron host startup timeout must be positive");
+        let engine = self.resolve_engine()?;
+        XironHostRuntime::start_with_identity(
+            self.socket_path, engine, self.identity, self.capabilities, self.startup_timeout,
+        )
+    }
+
+    fn resolve_engine(&self) -> anyhow::Result<Arc<dyn ExecutionEngine>> {
+        if let Some(engine) = &self.engine {
+            anyhow::ensure!(self.providers.is_empty(),
+                "Xiron host cannot combine a custom ExecutionEngine with provider registrations");
+            anyhow::ensure!(!engine.id().trim().is_empty(),
+                "Xiron host ExecutionEngine identifier cannot be empty");
+            return Ok(engine.clone());
+        }
+        anyhow::ensure!(!self.providers.is_empty(),
+            "Xiron host requires a custom ExecutionEngine or at least one ResourceProvider");
+        let mut registry = ProviderRegistry::new();
+        for provider in &self.providers {
+            registry.register(provider.clone())?;
+        }
+        Ok(Arc::new(ProviderExecutionEngine::new(registry)))
+    }
+}
 
 /// Owns the serving thread and session lifecycle for one local Xiron host.
 pub struct XironHostRuntime {
@@ -126,5 +204,64 @@ impl Drop for XironHostRuntime {
     fn drop(&mut self) {
         self.server.stop_accepting();
         let _ = self.join_server();
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use provider::{
+        memory::MemoryProvider, ExecutionPlan, OperationKind, OperationRequest,
+        PlannedOperation, ProviderOperationStatus,
+    };
+    use resource::ResourceDescriptor;
+
+    #[test]
+    fn provider_builder_executes_and_reconciles_real_mutation() -> anyhow::Result<()> {
+        let memory = Arc::new(MemoryProvider::new());
+        let engine = XironHostBuilder::new("unused.sock")
+            .with_provider(memory.clone()).resolve_engine()?;
+        assert_eq!(engine.id(), "bro.provider-engine");
+        let resource = ResourceDescriptor::new(
+            "records/production-host", "record", Some("memory://records/production-host")
+        )?;
+        let operation = PlannedOperation {
+            provider: "memory".into(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(resource)?)
+                .with_idempotency_key("host-builder-create-v1"),
+        };
+        let mut plan = ExecutionPlan::new();
+        plan.push(operation.clone());
+        assert_eq!(engine.preview(&plan)?.steps.len(), 1);
+        let results = engine.execute(&plan)?;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].output[0].provider.as_deref(), Some("memory"));
+        assert_eq!(memory.len()?, 1);
+        match engine.operation_status(&operation)? {
+            ProviderOperationStatus::Committed(output) => {
+                assert_eq!(output.resources[0].id, "records/production-host");
+            }
+            status => anyhow::bail!("expected committed provider status, got {status:?}"),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn provider_builder_rejects_duplicate_provider_identities() {
+        let builder = XironHostBuilder::new("unused.sock")
+            .with_provider(Arc::new(MemoryProvider::new()))
+            .with_provider(Arc::new(MemoryProvider::new()));
+        assert!(builder.resolve_engine().is_err());
+    }
+
+    #[test]
+    fn provider_builder_rejects_missing_or_ambiguous_engine_configuration() {
+        assert!(XironHostBuilder::new("unused.sock").resolve_engine().is_err());
+        let builder = XironHostBuilder::new("unused.sock")
+            .with_provider(Arc::new(MemoryProvider::new()))
+            .with_engine(Arc::new(ProviderExecutionEngine::empty()));
+        assert!(builder.resolve_engine().is_err());
     }
 }

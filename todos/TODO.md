@@ -192,3 +192,10 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add a standalone Rust IPC host fixture using an injected test ExecutionEngine.
 - [x] Exercise the Go SDK host factory against the Rust fixture as a separate process over a real Unix socket.
 - [x] Verify initialize/feature negotiation, health, mutating execution/idempotency-key propagation, graceful shutdown, and process exit.
+
+
+## Production Xiron host composition
+- [x] Add an injectable host builder that composes registered resource providers into ProviderExecutionEngine or accepts a custom ExecutionEngine.
+- [x] Reject missing/ambiguous engine configuration and duplicate provider identities before opening the IPC socket.
+- [x] Keep provider selection host-owned; do not install a filesystem backend or persistence by default.
+- [x] Upgrade cross-language process test to execute a real MemoryProvider mutation and reconcile its committed idempotency status.
