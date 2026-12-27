@@ -105,8 +105,9 @@ impl TryFrom<XironExecutorRequestContext> for XironExecutionContext {
                     "Xiron resume delivery_id is required for resumed executions");
                 anyhow::ensure!(matches!(resume.cause.as_str(), "signal" | "timer" | "deadline"),
                     "unsupported Xiron resume cause '{}'", resume.cause);
-                (Some(resume.delivery_id), Some(XironResumeContext {
-                    delivery_id: resume.delivery_id,
+                let delivery_id = resume.delivery_id;
+                (Some(delivery_id.clone()), Some(XironResumeContext {
+                    delivery_id,
                     cause: resume.cause, signal_name: resume.signal_name,
                     payload: resume.payload,
                 }))
