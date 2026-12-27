@@ -120,7 +120,7 @@ impl Application {
         crate::cli::execution::execute_pipeline_with_host(
             &self.context,
             first,
-            Some(invocation),
+            invocation,
             stages,
             self.engine.clone(),
             self.resource_binding.clone(),
