@@ -1,6 +1,6 @@
 # xiron-executor
 
-Optional host-embeddable adapter between Xiron Executor invocations and Bro's replaceable resource-operation engine.
+Optional host-embeddable adapter between Xiron Executor invocations and Bro's replaceable resource-operation engine. Xiron is under active development; this crate isolates its evolving request/context conventions behind a versioned integration boundary.
 
 This crate depends on Bro's public ExecutionEngine and provider-neutral plan contracts. It does not depend on the CLI, filesystem provider, Xiron runtime internals, Go, gRPC, or any particular provider. A host injects an Arc<dyn ExecutionEngine>; it may use ProviderExecutionEngine, a remote engine, or a custom implementation.
 
@@ -57,14 +57,16 @@ Place this object at params.bro:
 
 Actions: preview (no side effects), execute (full-plan preflight before side effects), and operation_status (read-only reconciliation; never replays the operation).
 
-Mutating keys are versioned and derived from logical operation ID, zero-based step index, provider identity, and operation kind. A supplied key must exactly match the derived key, preventing attempt-scoped keys and accidental cross-step reuse.
+Mutating keys are derived by an injected `OperationIdentityStrategy`. The default `LogicalOperationIdentityV1` derives a versioned key from logical operation ID, zero-based step index, provider identity, and operation kind. Hosts can replace this strategy without changing Bro's engine or provider contracts. The same strategy is used for execution and status reconciliation. A supplied key must exactly match the selected strategy, preventing attempt-scoped keys and accidental cross-step reuse.
 
 ## Embedding
 
-A host creates XironExecutorAdapter with an Arc<dyn ExecutionEngine>, maps the Xiron gRPC ExecutionContext into XironExecutionContext, and calls execute with the decoded params map. The response serializes to the Executor result/error envelope. A host can supply CancellationToken when its transport exposes cancellation.
+A host creates `XironExecutorAdapter` with an `Arc<dyn ExecutionEngine>`, optionally injects an `Arc<dyn OperationIdentityStrategy>`, maps the Xiron SDK request into `XironExecutionContext`, and calls `execute` with the decoded params map. Xiron SDK field names and transport-specific conversion remain outside Bro's core crates. The response serializes to the Executor result/error envelope. A host can supply CancellationToken when its transport exposes cancellation.
 
 ## Verification
 
 Run cargo test -p xiron-executor.
 
-Reference: [Xiron](https://github.com/xiron-runtime/xiron), [Executor protocol on dev](https://github.com/xiron-runtime/xiron/blob/dev/shared/protocol/executor/v1/executor.proto), [Go Executor SDK on dev](https://github.com/xiron-runtime/xiron/tree/dev/packages/executor-sdks/golang), [durable execution architecture on dev](https://github.com/xiron-runtime/xiron/blob/dev/docs/ARCHITECTURE.md).
+Xiron is actively developed and its public and internal contracts may change. Treat the `dev` links below as implementation references, not immutable dependencies; update only this integration crate when adapting to protocol changes. Bro core contracts must remain independent.
+
+Reference: [Xiron repository](https://github.com/xiron-runtime/xiron), [Xiron dev branch](https://github.com/xiron-runtime/xiron/tree/dev), [Executor protocol on dev](https://github.com/xiron-runtime/xiron/blob/dev/shared/protocol/executor/v1/executor.proto), [Go Executor SDK on dev](https://github.com/xiron-runtime/xiron/tree/dev/packages/executor-sdks/golang), [durable execution architecture on dev](https://github.com/xiron-runtime/xiron/blob/dev/docs/ARCHITECTURE.md).

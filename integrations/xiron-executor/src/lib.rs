@@ -47,15 +47,44 @@ impl XironExecutionContext {
     }
 }
 
-/// Uses a host-injected engine: provider-backed, remote, or custom.
+/// Host-replaceable policy for mapping Xiron's logical operation identity to
+/// a provider idempotency key. Implementations must be deterministic across
+/// retries and must not incorporate the attempt ID.
+pub trait OperationIdentityStrategy: Send + Sync {
+    fn id(&self) -> &str;
+    fn idempotency_key(&self, logical_operation_id: &str, step_index: usize, operation: &PlannedOperation) -> anyhow::Result<String>;
+}
+
+/// Default versioned mapping, isolated in this integration crate.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LogicalOperationIdentityV1;
+
+impl OperationIdentityStrategy for LogicalOperationIdentityV1 {
+    fn id(&self) -> &str { "xiron.logical-operation.v1" }
+    fn idempotency_key(&self, logical_operation_id: &str, step_index: usize, operation: &PlannedOperation) -> anyhow::Result<String> {
+        Ok(stable_idempotency_key(logical_operation_id, step_index, &operation.provider, operation.request.kind))
+    }
+}
+
+/// Uses host-injected engine and identity strategy: provider-backed, remote,
+/// custom, or a future Xiron-compatible identity implementation.
 #[derive(Clone)]
 pub struct XironExecutorAdapter {
     engine: Arc<dyn ExecutionEngine>,
+    identity: Arc<dyn OperationIdentityStrategy>,
 }
 
 impl XironExecutorAdapter {
-    pub fn new(engine: Arc<dyn ExecutionEngine>) -> Self { Self { engine } }
+    pub fn new(engine: Arc<dyn ExecutionEngine>) -> Self {
+        Self::with_identity_strategy(engine, Arc::new(LogicalOperationIdentityV1))
+    }
+
+    pub fn with_identity_strategy(engine: Arc<dyn ExecutionEngine>, identity: Arc<dyn OperationIdentityStrategy>) -> Self {
+        Self { engine, identity }
+    }
+
     pub fn engine_id(&self) -> &str { self.engine.id() }
+    pub fn identity_strategy_id(&self) -> &str { self.identity.id() }
 
     /// Handle the Xiron params map. The Bro request lives under params.bro.
     pub fn execute(&self, context: &XironExecutionContext, params: &Value) -> XironExecutorResponse {
@@ -99,7 +128,7 @@ impl XironExecutorAdapter {
                 anyhow::ensure!(envelope.operation.is_none(), "preview does not accept operation");
                 let mut plan = envelope.plan.context("preview requires plan")?;
                 anyhow::ensure!(!plan.steps.is_empty(), "preview requires at least one plan step");
-                attach_idempotency_keys(&mut plan, context)?;
+                attach_idempotency_keys(&mut plan, context, self.identity.as_ref())?;
                 let preview = self.engine.preview(&plan)?;
                 result_envelope(self.engine.id(), "preview", json!({"preview": preview}))
             }
@@ -107,7 +136,7 @@ impl XironExecutorAdapter {
                 anyhow::ensure!(envelope.operation.is_none(), "execute does not accept operation");
                 let mut plan = envelope.plan.context("execute requires plan")?;
                 anyhow::ensure!(!plan.steps.is_empty(), "execute requires at least one plan step");
-                attach_idempotency_keys(&mut plan, context)?;
+                attach_idempotency_keys(&mut plan, context, self.identity.as_ref())?;
                 let mut control = ExecutionControl::new();
                 if let Some(timeout_ms) = context.timeout_ms {
                     control = control.with_timeout(std::time::Duration::from_millis(timeout_ms));
@@ -121,7 +150,7 @@ impl XironExecutorAdapter {
                 anyhow::ensure!(envelope.plan.is_none(), "operation_status does not accept plan");
                 let mut operation = envelope.operation.context("operation_status requires operation")?;
                 let step_index = envelope.step_index.unwrap_or(0);
-                attach_operation_idempotency_key(&mut operation, context, step_index)?;
+                attach_operation_idempotency_key(&mut operation, context, step_index, self.identity.as_ref())?;
                 let status: ProviderOperationStatus = self.engine.operation_status(&operation)?;
                 result_envelope(self.engine.id(), "operation_status", json!({
                     "step_index": step_index, "operation": operation, "status": status
@@ -155,9 +184,13 @@ fn result_envelope(engine: &str, action: &str, payload: Value) -> anyhow::Result
     Ok(result)
 }
 
-fn attach_idempotency_keys(plan: &mut ExecutionPlan, context: &XironExecutionContext) -> anyhow::Result<()> {
+fn attach_idempotency_keys(
+    plan: &mut ExecutionPlan,
+    context: &XironExecutionContext,
+    identity: &dyn OperationIdentityStrategy,
+) -> anyhow::Result<()> {
     for (index, step) in plan.steps.iter_mut().enumerate() {
-        attach_operation_idempotency_key(step, context, index)?;
+        attach_operation_idempotency_key(step, context, index, identity)?;
     }
     Ok(())
 }
@@ -166,15 +199,17 @@ fn attach_operation_idempotency_key(
     operation: &mut PlannedOperation,
     context: &XironExecutionContext,
     step_index: usize,
+    identity: &dyn OperationIdentityStrategy,
 ) -> anyhow::Result<()> {
     if !MUTATING_OPERATIONS.contains(&operation.request.kind) { return Ok(()); }
-    let expected = stable_idempotency_key(
-        &context.logical_operation_id, step_index, &operation.provider, operation.request.kind,
-    );
+    let expected = identity.idempotency_key(&context.logical_operation_id, step_index, operation)
+        .with_context(|| format!("identity strategy '{}' could not derive step {} key", identity.id(), step_index))?;
+    anyhow::ensure!(!expected.trim().is_empty(), "identity strategy '{}' returned an empty idempotency key", identity.id());
+    anyhow::ensure!(expected.len() <= 512, "identity strategy '{}' returned an idempotency key longer than 512 bytes", identity.id());
     if let Some(supplied) = &operation.request.idempotency_key {
         anyhow::ensure!(supplied == &expected,
-            "step {} supplies an idempotency key that does not match the Xiron logical operation identity",
-            step_index);
+            "step {} supplies an idempotency key that does not match identity strategy '{}'",
+            step_index, identity.id());
     } else {
         operation.request.idempotency_key = Some(expected);
     }
@@ -386,6 +421,44 @@ mod tests {
         assert!(reconciled.is_success(), "{:?}", reconciled.error);
         assert_eq!(reconciled.result["status"]["status"], "committed");
         assert_eq!(memory.len().unwrap(), 1);
+    }
+
+    struct PrefixIdentity(&'static str);
+    impl OperationIdentityStrategy for PrefixIdentity {
+        fn id(&self) -> &str { self.0 }
+        fn idempotency_key(&self, logical_operation_id: &str, step_index: usize, operation: &PlannedOperation) -> anyhow::Result<String> {
+            Ok(format!("{}:{}:{}:{}", self.0, logical_operation_id, step_index, operation.provider))
+        }
+    }
+
+    #[test]
+    fn custom_identity_strategy_is_used_for_execution_and_reconciliation() {
+        let engine = Arc::new(RecordingEngine::new());
+        let adapter = XironExecutorAdapter::with_identity_strategy(engine.clone(), Arc::new(PrefixIdentity("host.identity.v2")));
+        assert_eq!(adapter.identity_strategy_id(), "host.identity.v2");
+        let executed = adapter.execute(&context("logical-42", "attempt-1"), &params("execute", Some(create_plan()), None));
+        assert!(executed.is_success(), "{:?}", executed.error);
+        let plan = engine.last_plan.lock().unwrap().clone().unwrap();
+        assert_eq!(plan.steps[0].request.idempotency_key.as_deref(), Some("host.identity.v2:logical-42:0:objects"));
+        let operation = create_plan().steps.remove(0);
+        let status = adapter.execute(&context("logical-42", "attempt-2"), &params("operation_status", None, Some(operation)));
+        assert!(status.is_success(), "{:?}", status.error);
+        assert_eq!(engine.status_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn invalid_identity_strategy_is_rejected_before_engine_execution() {
+        struct InvalidIdentity;
+        impl OperationIdentityStrategy for InvalidIdentity {
+            fn id(&self) -> &str { "invalid" }
+            fn idempotency_key(&self, _: &str, _: usize, _: &PlannedOperation) -> anyhow::Result<String> { Ok(" ".into()) }
+        }
+        let engine = Arc::new(RecordingEngine::new());
+        let adapter = XironExecutorAdapter::with_identity_strategy(engine.clone(), Arc::new(InvalidIdentity));
+        let response = adapter.execute(&context("logical-42", "attempt-1"), &params("execute", Some(create_plan()), None));
+        assert!(!response.is_success());
+        assert!(response.error.unwrap().contains("empty idempotency key"));
+        assert_eq!(engine.execute_calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]
