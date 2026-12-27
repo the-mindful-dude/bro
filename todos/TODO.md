@@ -42,8 +42,9 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [ ] Add valid, invalid, and incomplete golden fixtures for every command family.
 - [x] Route primary create, copy, move, delete, find, list, and write execution through the validated `CommandInvocation`; provider requests are constructed from canonical command identity, normalized options, and validated positional values.
 - [x] Add option-dependent positional layouts to command schemas so copy/move distinguish positional source/destination syntax from multi-source `--to` syntax; adapters consume the assigned `source` and `destination` roles.
+- [x] Add provider-defined `--kind KIND` syntax to create/copy/move/delete/find/list schemas and forward the validated value to provider operation requests; retain legacy `file`/`dir` forms as compatibility syntax.
 - [ ] Migrate restore/recover/config/env and all nested command variants to direct invocation adapters; remove the remaining Clap-typed execution fallback.
-- [ ] Replace the remaining CLI-only resource-kind and nested-subcommand interpretation with explicit language-owned syntax variants while preserving provider-defined resource kinds.
+- [ ] Replace the remaining CLI-only resource-kind and nested-subcommand interpretation with explicit language-owned syntax variants while preserving provider-defined resource kinds. The new `--kind KIND` contract is in place; legacy `file`/`dir` prefixes still need to become normalized language roles.
 - [ ] Prove CLI and editor analysis agree for the same source programs.
 - [ ] Keep parsing and analysis side-effect-free.
 
