@@ -6,7 +6,7 @@
 
 use super::{
     OperationKind, OperationRequest, PlannedOperation, ProviderCapabilities,
-    ProviderExecutionOutput, ResourceProvider,
+    ProviderExecutionOutput, ProviderOperationStatus, ResourceProvider,
 };
 use crate::resource::ResourceDescriptor;
 use anyhow::{Context, bail};
@@ -297,6 +297,24 @@ impl ResourceProvider for MemoryProvider {
     fn execute_with_data(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
         self.execute_idempotent(operation)
     }
+
+    fn operation_status(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderOperationStatus> {
+        let Some(key) = operation.request.idempotency_key.as_deref() else {
+            anyhow::bail!("memory operation status requires an idempotency key");
+        };
+        let mut logical_request = operation.request.clone();
+        logical_request.idempotency_key = None;
+        let cache = self.idempotency_results.lock()
+            .map_err(|_| anyhow::anyhow!("memory provider idempotency cache was poisoned"))?;
+        match cache.get(key) {
+            Some(completed) => {
+                anyhow::ensure!(completed.request == logical_request,
+                    "idempotency key '{}' was already used for a different logical request", key);
+                Ok(ProviderOperationStatus::Committed(completed.output.clone()))
+            }
+            None => Ok(ProviderOperationStatus::Unknown),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -570,5 +588,65 @@ mod tests {
         assert_eq!(provider.len()?, 1);
         Ok(())
     }
+
+    #[test]
+    fn operation_status_returns_original_committed_result_without_reexecution() -> anyhow::Result<()> {
+        let provider = Arc::new(MemoryProvider::new());
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone())?;
+        let initial = resource("records/status")?;
+        let request = OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(&initial)?)
+            .with_idempotency_key("status-create-1");
+        let planned = plan_operation(provider.as_ref(), request.clone())?;
+        let mut plan = super::super::ExecutionPlan::new();
+        plan.push(planned.clone());
+        let first = registry.execute(&plan)?.remove(0);
+        let status = registry.operation_status(&planned)?;
+        assert_eq!(status, ProviderOperationStatus::Committed(
+            ProviderExecutionOutput::resources(first.output.clone())
+        ));
+        assert_eq!(provider.len()?, 1);
+        let replay = registry.execute(&plan)?.remove(0);
+        assert_eq!(replay.output, first.output);
+        assert_eq!(provider.len()?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn operation_status_unknown_is_not_reported_as_failed() -> anyhow::Result<()> {
+        let provider = Arc::new(MemoryProvider::new());
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone())?;
+        let initial = resource("records/not-yet-run")?;
+        let planned = plan_operation(provider.as_ref(), OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(&initial)?)
+            .with_idempotency_key("status-unknown"))?;
+        assert_eq!(registry.operation_status(&planned)?, ProviderOperationStatus::Unknown);
+        assert_eq!(provider.len()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn operation_status_rejects_reuse_of_key_for_different_request() -> anyhow::Result<()> {
+        let provider = Arc::new(MemoryProvider::new());
+        let mut registry = ProviderRegistry::new();
+        registry.register(provider.clone())?;
+        let first = resource("records/first")?;
+        let first_step = plan_operation(provider.as_ref(), OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(&first)?)
+            .with_idempotency_key("status-collision"))?;
+        let mut plan = super::super::ExecutionPlan::new();
+        plan.push(first_step);
+        registry.execute(&plan)?;
+        let second = resource("records/second")?;
+        let second_step = plan_operation(provider.as_ref(), OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(&second)?)
+            .with_idempotency_key("status-collision"))?;
+        assert!(registry.operation_status(&second_step).is_err());
+        assert_eq!(provider.len()?, 1);
+        Ok(())
+    }
+
 
 }
