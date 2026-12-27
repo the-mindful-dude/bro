@@ -220,128 +220,76 @@ impl WhereExpr {
     }
 
     pub(crate) fn parse(tokens: &[OsString]) -> anyhow::Result<Self> {
-        if tokens.first().and_then(|token| token.to_str()) != Some("where") {
-            bail!("expected where clause");
+        use platform::language::{builtin_pipeline_catalog, parse_command_tokens};
+
+        let command = tokens.first().and_then(|token| token.to_str()).unwrap_or_default();
+        if command == "where" {
+            return Ok(Self::Where(WhereExpr::parse(tokens)?));
         }
-        let values = tokens.iter()
-            .map(|token| token.to_str()
-                .map(str::to_owned)
-                .context("where clause tokens must be valid UTF-8"))
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        let expression = parse_where_clause_tokens(&values).map_err(|diagnostics| {
-            anyhow::Error::msg(
+
+        // Validate syntax through the language-owned command catalog. Keep
+        // original OsString values for path-bearing arguments so Unix paths
+        // that are not UTF-8 remain usable by the filesystem adapter.
+        let normalized = tokens.iter()
+            .map(|token| token.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let invocation = parse_command_tokens(&normalized, &builtin_pipeline_catalog())
+            .map_err(|diagnostics| anyhow::Error::msg(
                 diagnostics.into_iter()
                     .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
                     .collect::<Vec<_>>()
                     .join("; "),
-            )
-        })?;
-        Self::from_core(expression)
-    }
-}
+            ))?;
 
-fn parse_match_operator(operator: &str) -> anyhow::Result<MatchOperator> {
-    match operator {
-        "=" | "==" => Ok(MatchOperator::Equals),
-        other => MatchOperator::parse(other)
-            .with_context(|| format!("unsupported text comparison operator '{other}'")),
-    }
-}
-
-fn normalize_kind(value: &str) -> String {
-    match value {
-        "dir" => "directory".to_owned(),
-        other => other.to_owned(),
-    }
-}
-
-pub(crate) fn parse_age(raw:&str)->anyhow::Result<std::time::Duration>{
- let value=raw.trim();
- let split=value.find(|ch:char|!ch.is_ascii_digit()).unwrap_or(value.len());
- let amount=value[..split].parse::<u64>().context("age must start with a non-negative integer")?;
- let multiplier=match value[split..].to_ascii_lowercase().as_str(){
-  "s"|"sec"|"secs"=>1,
-  "m"|"min"|"mins"=>60,
-  "h"|"hr"|"hrs"=>3_600,
-  "d"|"day"|"days"=>86_400,
-  "w"|"week"|"weeks"=>604_800,
-  _=>bail!("unknown age unit; use s, m, h, d, or w"),
- };
- Ok(std::time::Duration::from_secs(amount.checked_mul(multiplier).context("age value is too large")?))
-}
-
-pub(crate) fn parse_size(raw:&str)->anyhow::Result<u64>{
- let v=raw.trim();let i=v.find(|c:char|!c.is_ascii_digit()).unwrap_or(v.len());
- let n=v[..i].parse::<u64>().context("size must start with a non-negative integer")?;
- let u=v[i..].trim().to_ascii_lowercase();
- let m=match u.as_str(){""|"b"=>1,"k"|"kb"=>1_000,"m"|"mb"=>1_000_000,"g"|"gb"=>1_000_000_000,"kib"=>1_024,"mib"=>1_048_576,"gib"=>1_073_741_824,_=>bail!("unknown size unit '{u}'")};
- n.checked_mul(m).context("size value is too large")
-}
-
-#[derive(Debug)]
-pub(crate) enum PipelineStage {
-    CopyTo(PathBuf),
-    MoveTo(PathBuf),
-    Delete(Option<String>),
-    Create(String, PathBuf),
-    Write(String),
-    Where(WhereExpr),
-    Take(usize),
-    Skip(usize),
-    Reverse,
-    Sort(SortField, SortDirection),
-}
-
-impl PipelineStage {
-    pub(crate) fn parse(tokens: &[OsString]) -> anyhow::Result<Self> {
-        let command = tokens.first().and_then(|token| token.to_str()).unwrap_or_default();
-        match (command, tokens.len()) {
-            ("copy", 3) if tokens[1] == "to" => Ok(Self::CopyTo(PathBuf::from(tokens[2].clone()))),
-            ("move", 3) if tokens[1] == "to" => Ok(Self::MoveTo(PathBuf::from(tokens[2].clone()))),
-            ("delete", 1) => Ok(Self::Delete(None)),
-            ("delete", 2) => {
-                let kind = tokens[1].to_str().context("delete resource kind must be valid UTF-8")?;
-                if kind.trim().is_empty() { bail!("delete resource kind cannot be empty"); }
-                Ok(Self::Delete(Some(normalize_kind(kind))))
+        match invocation.canonical_command.as_str() {
+            "copy" => Ok(Self::CopyTo(PathBuf::from(tokens[2].clone()))),
+            "move" => Ok(Self::MoveTo(PathBuf::from(tokens[2].clone()))),
+            "delete" => {
+                let kind = tokens.get(1)
+                    .map(|token| token.to_str().context("delete resource kind must be valid UTF-8"))
+                    .transpose()?
+                    .map(normalize_kind);
+                Ok(Self::Delete(kind))
             }
-            ("create", 3) => {
-                let raw_kind = tokens[1].to_str().context("create resource kind must be valid UTF-8")?;
+            "create" => {
+                let raw_kind = tokens[1].to_str()
+                    .context("create resource kind must be valid UTF-8")?;
                 let kind = normalize_kind(raw_kind);
-                if kind.trim().is_empty() { bail!("create resource kind cannot be empty"); }
                 let name = PathBuf::from(tokens[2].clone());
-                if name.is_absolute() || name.components().count() != 1 || !matches!(name.components().next(), Some(Component::Normal(_))) {
+                if name.is_absolute() || name.components().count() != 1
+                    || !matches!(name.components().next(), Some(Component::Normal(_)))
+                {
                     bail!("pipeline create expects a single child name, not a path: {}", name.display());
                 }
                 Ok(Self::Create(kind, name))
             }
-            ("write", 3) if tokens[1] == "file" => {
-                let content = tokens[2].to_str().context("write pipeline content must be valid UTF-8")?;
-                Ok(Self::Write(content.to_string()))
+            "write" => {
+                let content = tokens[2].to_str()
+                    .context("write pipeline content must be valid UTF-8")?;
+                Ok(Self::Write(content.to_owned()))
             }
-            ("take", 2) => {
-                let count = tokens[1].to_str().context("take count must be a non-negative integer")?
-                    .parse::<usize>().context("take count must be a non-negative integer")?;
+            "take" => {
+                let count = invocation.arguments[0].value.parse::<usize>()
+                    .context("take count must be a non-negative integer")?;
                 Ok(Self::Take(count))
             }
-            ("skip", 2) => {
-                let count = tokens[1].to_str().context("skip count must be a non-negative integer")?
-                    .parse::<usize>().context("skip count must be a non-negative integer")?;
+            "skip" => {
+                let count = invocation.arguments[0].value.parse::<usize>()
+                    .context("skip count must be a non-negative integer")?;
                 Ok(Self::Skip(count))
             }
-            ("reverse", 1) => Ok(Self::Reverse),
-            ("sort", 2) | ("sort", 3) => {
-                let field = tokens[1].to_str().and_then(SortField::parse)
+            "reverse" => Ok(Self::Reverse),
+            "sort" => {
+                let field = SortField::parse(&invocation.arguments[0].value)
                     .context("sort field must be 'name' or 'path'")?;
-                let direction = if tokens.len() == 3 {
-                    tokens[2].to_str().and_then(SortDirection::parse)
-                        .context("sort direction must be 'asc' or 'desc'")?
-                } else {
-                    SortDirection::Ascending
-                };
+                let direction = invocation.arguments.get(1)
+                    .map(|argument| SortDirection::parse(&argument.value)
+                        .context("sort direction must be 'asc' or 'desc'"))
+                    .transpose()?
+                    .unwrap_or(SortDirection::Ascending);
                 Ok(Self::Sort(field, direction))
             }
-            ("where", _) => Ok(Self::Where(WhereExpr::parse(tokens)?)),
-            _ => bail!("invalid pipeline stage. Use 'where type = file|dir', 'where name|path contains|= VALUE', 'where extension = EXT', 'where size >|>=|=|<|<= SIZE', 'where modified >|>=|=|<|<= AGE', 'and take COUNT', 'and skip COUNT', 'and reverse', 'and sort name|path [asc|desc]', 'and copy to DEST', 'and move to DEST', 'and delete [file|dir]', 'and create file|dir NAME', or 'and write file CONTENT'"),
+            other => bail!("unsupported pipeline command schema '{other}'"),
         }
     }
 
