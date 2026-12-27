@@ -1460,6 +1460,14 @@ mod shared_where_token_tests {
     }
 
     #[test]
+    fn shell_token_adapter_rejects_empty_values() {
+        let diagnostics = parse_where_clause_tokens(&[
+            "where".into(), "name".into(), "contains".into(), String::new(),
+        ]).unwrap_err();
+        assert_eq!(diagnostics[0].code, "SEM_EMPTY_WHERE_VALUE");
+    }
+
+    #[test]
     fn shell_token_adapter_rejects_malformed_predicates() {
         let diagnostics = parse_where_clause_tokens(&[
             "where".into(), "size".into(), ">".into(), "not-a-size".into(),
