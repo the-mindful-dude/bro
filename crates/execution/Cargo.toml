@@ -13,3 +13,5 @@ categories = ["development-tools"]
 anyhow = "1.0.105"
 provider = { path = "../provider" }
 resource = { path = "../resource" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
