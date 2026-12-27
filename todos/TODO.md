@@ -34,8 +34,8 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Make shell-token `where` parsing a compatibility input adapter over the shared language grammar.
 - [x] Add language-owned command schemas and semantic validation for composable pipeline stages; route the CLI pipeline adapter through those schemas.
 - [x] Keep resource-kind constraints provider-neutral; validate presence in the language and defer supported-kind decisions to providers.
-- [ ] Converge source-text AST construction and shell-token compatibility parsing on the same typed command invocation model.
-- [ ] Route primary CLI command interpretation through the same parsed and semantically validated structures returned to editor clients; pipeline schemas and `where` grammar are already shared.
+- [x] Converge source-text AST construction and shell-token compatibility parsing on the same typed command invocation model through `analyze_commands` and `parse_command_tokens`.
+- [x] Route primary CLI command segments through shared language semantic validation after Clap decoding; preserve original OS strings for execution and keep Clap as the terminal argument decoder.
 - [ ] Define stable diagnostic codes, related locations, severity, and machine-readable fixes.
 - [ ] Add valid, invalid, and incomplete golden fixtures for every command family.
 - [ ] Prove CLI and editor analysis agree for the same source programs.
