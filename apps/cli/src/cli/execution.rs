@@ -415,3 +415,73 @@ impl PipelineContextClone for AppContext {
 }
 
 
+
+
+#[cfg(test)]
+mod invocation_adapter_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn config_invocations_set_get_list_and_unset_persist_typed_values() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let path = temp.path().join("bro.json");
+        let mut config = ConfigFile::default();
+
+        let set = execute_config_invocation("set", Some("recovery.retention_days"), Some("30"), &mut config, &path);
+        assert_eq!(set.exit_code, 0);
+        assert_eq!(config.get_setting("recovery.retention_days").and_then(Value::as_u64), Some(30));
+
+        let get = execute_config_invocation("get", Some("recovery.retention_days"), None, &mut config, &path);
+        assert_eq!(get.data.as_ref().unwrap()["value"], 30);
+
+        let list = execute_config_invocation("list", None, None, &mut config, &path);
+        assert_eq!(list.data.as_ref().unwrap()["recovery.retention_days"], 30);
+
+        let persisted = ConfigFile::load(&path)?;
+        assert_eq!(persisted.get_setting("recovery.retention_days").and_then(Value::as_u64), Some(30));
+
+        let unset = execute_config_invocation("unset", Some("recovery.retention_days"), None, &mut config, &path);
+        assert_eq!(unset.exit_code, 0);
+        assert!(config.get_setting("recovery.retention_days").is_none());
+        assert_eq!(ConfigFile::load(&path)?.get_setting("recovery.retention_days"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn env_invocations_set_get_list_and_unset_persist_typed_values() -> anyhow::Result<()> {
+        let temp = tempdir()?;
+        let path = temp.path().join("bro.json");
+        let mut config = ConfigFile::default();
+
+        let set = execute_env_invocation("set", Some("APP_MODE"), Some("production"), &mut config, &path);
+        assert_eq!(set.exit_code, 0);
+        assert_eq!(config.get_env("APP_MODE").and_then(Value::as_str), Some("production"));
+
+        let get = execute_env_invocation("get", Some("APP_MODE"), None, &mut config, &path);
+        assert_eq!(get.data.as_ref().unwrap()["value"], "production");
+
+        let list = execute_env_invocation("list", None, None, &mut config, &path);
+        assert_eq!(list.data.as_ref().unwrap()["APP_MODE"], "production");
+
+        let persisted = ConfigFile::load(&path)?;
+        assert_eq!(persisted.get_env("APP_MODE").and_then(Value::as_str), Some("production"));
+
+        let unset = execute_env_invocation("unset", Some("APP_MODE"), None, &mut config, &path);
+        assert_eq!(unset.exit_code, 0);
+        assert!(config.get_env("APP_MODE").is_none());
+        assert_eq!(ConfigFile::load(&path)?.get_env("APP_MODE"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn invocation_adapters_reject_missing_values_and_unknown_actions() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("bro.json");
+        let mut config = ConfigFile::default();
+        assert_ne!(execute_config_invocation("set", Some("key"), None, &mut config, &path).exit_code, 0);
+        assert_ne!(execute_config_invocation("unknown", None, None, &mut config, &path).exit_code, 0);
+        assert_ne!(execute_env_invocation("set", Some("NAME"), None, &mut config, &path).exit_code, 0);
+        assert_ne!(execute_env_invocation("unknown", None, None, &mut config, &path).exit_code, 0);
+    }
+}
