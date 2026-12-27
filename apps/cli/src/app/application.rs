@@ -368,7 +368,7 @@ mod tests {
 
         let report = app.execute_pipeline(
             legacy,
-            Some(&invocation),
+            &invocation,
             vec![crate::language::PipelineStage::Delete(None)],
         )?;
         assert_eq!(report.exit_code, 0);
@@ -644,7 +644,13 @@ mod tests {
             OsString::from("copy"), OsString::from("to"), OsString::from("destination.txt"),
         ])?;
 
-        let report = app.execute_pipeline(Commands::Write(first), None, vec![stage])?;
+        let invocation_tokens = ["write", "virtual.txt", "--content", "host-owned"]
+            .map(str::to_owned);
+        let invocation = platform::language::parse_command_tokens(
+            &invocation_tokens,
+            &platform::language::builtin_command_catalog(),
+        ).map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
+        let report = app.execute_pipeline(Commands::Write(first), &invocation, vec![stage])?;
         assert_eq!(report.exit_code, 0);
         assert_eq!(*calls.lock().unwrap(), vec![OperationKind::Write, OperationKind::Copy]);
         assert!(!temp.path().join("virtual.txt").exists());
