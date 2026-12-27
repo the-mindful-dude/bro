@@ -54,6 +54,19 @@ The examples below show the primary terminal forms. Global options can be suppli
 
 The primary `create`, `copy`, `move`, `delete`, `find`, `list`, `write`, and `restore` operations execute from validated invocations. Recover, config, env, and completion handling are still on the legacy nested-command adapter path. That migration is intentionally visible rather than pretending all command families are already unified.
 
+## Nested command action contracts
+
+Nested command families use literal action variants in the language command schema. The selected action determines positional roles and arity before a CLI adapter receives the invocation.
+
+Current validated forms include:
+
+- `recover list [PATH]`
+- `recover purge [PATH] --older-than AGE|--retention|--all`
+- `config list`, `config get KEY`, `config set KEY VALUE`, and `config unset KEY`
+- `env list`, `env get NAME`, `env set NAME VALUE`, and `env unset NAME`
+
+The schema rejects unknown actions, missing values, and extra positionals. The same validator is used by source-text analysis and shell-token parsing, so editor analysis and terminal decoding share the action-specific contracts. Execution migration is separate: these command families still use their legacy CLI managers until their adapters consume the validated invocation directly.
+
 ## Pipelines
 
 A pipeline starts with a resource-producing command and adds stages separated by `and`. For example:
