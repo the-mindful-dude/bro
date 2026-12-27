@@ -11,3 +11,8 @@ An engine previews and executes an operation plan defined by `provider`. Hosts m
 Dependencies are limited to the public plan and result APIs from `provider` and `resource`.
 
 Verify with `cargo test -p execution`.
+
+
+## Managed recovery journals
+
+`MoveJournalStore` is the host-owned persistence boundary for incomplete cross-provider moves. Bro supplies `InMemoryMoveJournalStore` for tests and ephemeral hosts; production hosts must provide durable storage. `move_resource_content_managed` persists a journal whenever destination content is committed but source deletion remains pending. Persistence failure is returned as `PendingUnpersisted` with the full journal still available to the caller, rather than hiding a partially completed move behind an ordinary error. `recover_pending_moves` enumerates stored journals, re-verifies destination content, retries source deletion, and removes only completed records. Hosts remain responsible for durable storage, access control, retention, scheduling, and operator alerting.
