@@ -60,7 +60,7 @@ impl Application {
                     .collect::<Vec<_>>();
                 let mut request = OperationRequest::new(OperationKind::Create)
                     .with_parameter("targets", serde_json::json!(targets));
-                if let Some(kind) = kind { request = request.with_parameter("kind", kind); }
+                if let Some(kind) = option("kind").or(kind) { request = request.with_parameter("kind", kind); }
                 self.execute_provider(request)
             }
             "copy" | "move" => {
@@ -94,7 +94,7 @@ impl Application {
                 let operation = if invocation.canonical_command == "copy" { OperationKind::Copy } else { OperationKind::Move };
                 let mut request = OperationRequest::new(operation).with_inputs(inputs)
                     .with_parameter("destination", self.context.resolve_path(destination).to_string_lossy().into_owned());
-                if let Some(kind) = kind { request = request.with_parameter("kind", kind); }
+                if let Some(kind) = option("kind").or(kind) { request = request.with_parameter("kind", kind); }
                 self.execute_provider(request)
             }
             "delete" => {
@@ -112,7 +112,7 @@ impl Application {
                 }).collect::<anyhow::Result<Vec<_>>>()?;
                 let mut request = OperationRequest::new(OperationKind::Delete).with_inputs(inputs)
                     .with_parameter("permanent", invocation.options.iter().any(|option| option.name == "permanent"));
-                if let Some(kind) = kind { request = request.with_parameter("kind", kind); }
+                if let Some(kind) = option("kind").or(kind) { request = request.with_parameter("kind", kind); }
                 self.execute_provider(request)
             }
             "write" => {
@@ -138,15 +138,16 @@ impl Application {
                     .with_parameter("root", self.context.resolve_path(search_from).to_string_lossy().into_owned())
                     .with_parameter("query", query.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null))
                     .with_parameter("case_insensitive", invocation.options.iter().any(|option| option.name == "auto"));
-                let request = if let Some(kind) = kind { request.with_parameter("kind", kind) } else { request };
+                let request = if let Some(kind) = option("kind").or(kind) { request.with_parameter("kind", kind) } else { request };
                 self.execute_provider(request)
             }
             "list" => {
                 let (_, values) = split_kind(&arguments);
                 let root = values.first().copied().unwrap_or(".");
-                let request = OperationRequest::new(OperationKind::Discover)
+                let mut request = OperationRequest::new(OperationKind::Discover)
                     .with_parameter("root", self.context.resolve_path(root).to_string_lossy().into_owned())
                     .with_parameter("recursive", self.context.recursive);
+                if let Some(kind) = option("kind") { request = request.with_parameter("kind", kind); }
                 let report = self.execute_provider(request)?;
                 let listing = crate::cli::list::ListArgs::from_invocation(invocation)?;
                 crate::cli::list::ListManager::from_provider_report(&self.context, listing, report)
