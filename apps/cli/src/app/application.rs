@@ -7,6 +7,9 @@ use platform::execution::{ExecutionEngine, ProviderExecutionEngine};
 use std::sync::Arc;
 use super::context::AppContext;
 use crate::language::PipelineStage;
+use platform::language::CommandInvocation;
+use std::fs;
+use std::path::PathBuf;
 
 pub struct Application {
     context: AppContext,
@@ -34,6 +37,118 @@ impl Application {
             stages,
             self.engine.clone(),
         )
+    }
+
+    /// Execute a language-validated invocation. Command meaning comes from
+    /// canonical argument roles and option names; Clap's enum is used only for
+    /// legacy nested commands that have not yet migrated to the invocation model.
+    pub fn execute_invocation(
+        &self,
+        invocation: &CommandInvocation,
+        legacy: Commands,
+    ) -> anyhow::Result<CommandReport> {
+        let arguments = invocation.arguments.iter().map(|argument| argument.value.as_str())
+            .collect::<Vec<_>>();
+        let option = |name: &str| invocation.options.iter()
+            .find(|option| option.name == name).and_then(|option| option.value.as_deref());
+
+        match invocation.canonical_command.as_str() {
+            "create" => {
+                let (kind, paths) = split_kind(arguments);
+                anyhow::ensure!(!paths.is_empty(), "provide at least one path to create");
+                let targets = paths.iter().map(|path| self.context.resolve_path(path).to_string_lossy().into_owned())
+                    .collect::<Vec<_>>();
+                let mut request = OperationRequest::new(OperationKind::Create)
+                    .with_parameter("targets", serde_json::json!(targets));
+                if let Some(kind) = kind { request = request.with_parameter("kind", kind); }
+                self.execute_provider(request)
+            }
+            "copy" | "move" => {
+                let (kind, raw_sources) = split_kind(arguments);
+                let destination = match option("to") {
+                    Some(value) => value,
+                    None if raw_sources.len() == 2 => raw_sources[1],
+                    None => anyhow::bail!("provide --to/-t when copying or moving multiple sources"),
+                };
+                let sources = if option("to").is_some() { raw_sources } else { &raw_sources[..1] };
+                anyhow::ensure!(!sources.is_empty(), "provide at least one source path");
+                let inputs = sources.iter().map(|source| {
+                    let path = self.context.resolve_path(source);
+                    let metadata = fs::symlink_metadata(&path)
+                        .map_err(|error| anyhow::anyhow!("could not inspect source '{}': {error}", path.display()))?;
+                    let resource_kind = if metadata.file_type().is_dir() { "directory" } else { "file" };
+                    Ok(platform::resource::ResourceDescriptor::new(
+                        path.to_string_lossy().into_owned(), resource_kind,
+                        Some(path.to_string_lossy().into_owned()),
+                    )?.with_provider("filesystem"))
+                }).collect::<anyhow::Result<Vec<_>>>()?;
+                let operation = if invocation.canonical_command == "copy" { OperationKind::Copy } else { OperationKind::Move };
+                let mut request = OperationRequest::new(operation).with_inputs(inputs)
+                    .with_parameter("destination", self.context.resolve_path(destination).to_string_lossy().into_owned());
+                if let Some(kind) = kind { request = request.with_parameter("kind", kind); }
+                self.execute_provider(request)
+            }
+            "delete" => {
+                let (kind, paths) = split_kind(arguments);
+                anyhow::ensure!(!paths.is_empty(), "provide at least one path to delete");
+                let inputs = paths.iter().map(|input| {
+                    let path = self.context.resolve_path(input);
+                    let metadata = fs::symlink_metadata(&path)
+                        .map_err(|error| anyhow::anyhow!("could not inspect '{}': {error}", path.display()))?;
+                    let resource_kind = if metadata.file_type().is_dir() { "directory" } else { "file" };
+                    Ok(platform::resource::ResourceDescriptor::new(
+                        path.to_string_lossy().into_owned(), resource_kind,
+                        Some(path.to_string_lossy().into_owned()),
+                    )?.with_provider("filesystem"))
+                }).collect::<anyhow::Result<Vec<_>>>()?;
+                let mut request = OperationRequest::new(OperationKind::Delete).with_inputs(inputs)
+                    .with_parameter("permanent", invocation.options.iter().any(|option| option.name == "permanent"));
+                if let Some(kind) = kind { request = request.with_parameter("kind", kind); }
+                self.execute_provider(request)
+            }
+            "write" => {
+                let content = option("content").context("write requires --content/-c")?;
+                let inputs = arguments.iter().map(|input| {
+                    let path = self.context.resolve_path(input);
+                    Ok(platform::resource::ResourceDescriptor::new(
+                        path.to_string_lossy().into_owned(), "file",
+                        Some(path.to_string_lossy().into_owned()),
+                    )?.with_provider("filesystem"))
+                }).collect::<anyhow::Result<Vec<_>>>()?;
+                anyhow::ensure!(!inputs.is_empty(), "provide at least one file path to write");
+                let request = OperationRequest::new(OperationKind::Write).with_inputs(inputs)
+                    .with_parameter("content", content);
+                self.execute_provider(request)
+            }
+            "find" => {
+                let (kind, values) = split_kind(arguments);
+                let query = values.first().copied();
+                let search_from = values.get(1).copied().unwrap_or(".");
+                if query == Some("") { anyhow::bail!("search query cannot be empty"); }
+                let request = OperationRequest::new(OperationKind::Search)
+                    .with_parameter("root", self.context.resolve_path(search_from).to_string_lossy().into_owned())
+                    .with_parameter("query", query.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null))
+                    .with_parameter("case_insensitive", invocation.options.iter().any(|option| option.name == "auto"));
+                let request = if let Some(kind) = kind { request.with_parameter("kind", kind) } else { request };
+                self.execute_provider(request)
+            }
+            "list" => {
+                let (kind, values) = split_kind(arguments);
+                let root = values.first().copied().unwrap_or(".");
+                let request = OperationRequest::new(OperationKind::Discover)
+                    .with_parameter("root", self.context.resolve_path(root).to_string_lossy().into_owned())
+                    .with_parameter("recursive", self.context.recursive);
+                let report = self.execute_provider(request)?;
+                let listing = match kind {
+                    Some("file") => crate::cli::list::ListArgs::from_invocation(invocation)?,
+                    Some("directory") => crate::cli::list::ListArgs::from_invocation(invocation)?,
+                    _ => crate::cli::list::ListArgs::from_invocation(invocation)?,
+                };
+                crate::cli::list::ListManager::from_provider_report(&self.context, listing, report)
+            }
+            "restore" => self.execute(legacy),
+            _ => self.execute(legacy),
+        }
     }
 
     pub fn execute(&self, command: Commands) -> anyhow::Result<CommandReport> {
@@ -87,6 +202,14 @@ impl Application {
         report.output = Some(crate::output::contract::CommandOutput::new(results[0].output.clone()));
         report.data = results[0].metadata.clone();
         Ok(report)
+    }
+}
+
+fn split_kind<'a>(arguments: &'a [&'a str]) -> (Option<&'a str>, &'a [&'a str]) {
+    match arguments.first().copied() {
+        Some("file") => (Some("file"), &arguments[1..]),
+        Some("dir") | Some("directory") => (Some("directory"), &arguments[1..]),
+        _ => (None, arguments),
     }
 }
 
