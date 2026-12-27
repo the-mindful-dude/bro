@@ -588,7 +588,7 @@ pub fn builtin_command_catalog() -> CommandCatalog {
             .positional("path", false, Any),
         CommandSchema::new("write")
             .positional("path", true, NonEmpty).variadic()
-            .option(OptionSchema::new("content").short('c').takes_value(NonEmpty).required()),
+            .option(OptionSchema::new("content").short('c').takes_value(Any).required()),
         CommandSchema::new("restore").positional("recovery-path", true, NonEmpty)
             .positional("destination", false, Any),
         CommandSchema::new("recover").positional("action", true, NonEmpty).variadic(),
