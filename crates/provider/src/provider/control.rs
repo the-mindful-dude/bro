@@ -72,3 +72,39 @@ pub enum ProviderStopReason {
     Cancelled,
     DeadlineExceeded,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{thread, time::Duration};
+
+    #[test]
+    fn cancellation_token_is_shared_across_provider_control_clones() {
+        let token = CancellationToken::new();
+        let control = ProviderOperationControl::new().with_cancellation(token.clone());
+        let worker_control = control.clone();
+        let worker = thread::spawn(move || worker_control.cancellation_token().cancel());
+        worker.join().unwrap();
+        assert_eq!(control.stop_reason(), Some(ProviderStopReason::Cancelled));
+        assert!(control.check().unwrap_err().to_string().contains("cancelled"));
+    }
+
+    #[test]
+    fn deadline_is_visible_to_provider_and_expires_monotonically() {
+        let control = ProviderOperationControl::new().with_timeout(Duration::from_millis(1));
+        assert!(control.deadline().is_some());
+        thread::sleep(Duration::from_millis(3));
+        assert_eq!(control.stop_reason(), Some(ProviderStopReason::DeadlineExceeded));
+        assert!(control.check().unwrap_err().to_string().contains("deadline exceeded"));
+    }
+
+    #[test]
+    fn cancellation_takes_precedence_when_both_controls_are_stopped() {
+        let token = CancellationToken::new();
+        token.cancel();
+        let control = ProviderOperationControl::new()
+            .with_cancellation(token)
+            .with_deadline(Instant::now() - Duration::from_secs(1));
+        assert_eq!(control.stop_reason(), Some(ProviderStopReason::Cancelled));
+    }
+}
