@@ -389,6 +389,83 @@ mod invocation_adapter_tests {
     use tempfile::tempdir;
 
     #[test]
+    fn pipeline_mutation_routes_to_the_owner_of_opaque_input_resources() -> anyhow::Result<()> {
+        use platform::provider::{ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult};
+        use std::sync::Mutex;
+
+        struct RecordingEngine(Mutex<Vec<ExecutionPlan>>);
+        impl ExecutionEngine for RecordingEngine {
+            fn id(&self) -> &str { "test.pipeline-engine" }
+            fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+                plan.validate()?;
+                Ok(ExecutionPlanPreview {
+                    version: plan.version,
+                    steps: plan.steps.iter().enumerate().map(|(step_index, step)| ExecutionPlanStepPreview {
+                        step_index,
+                        provider: step.provider.clone(),
+                        operation: step.request.kind,
+                        inputs: step.request.inputs.clone(),
+                        parameters: step.request.parameters.clone(),
+                    }).collect(),
+                })
+            }
+            fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+                self.0.lock().unwrap().push(plan.clone());
+                Ok(vec![ExecutionStepResult {
+                    step_index: 0,
+                    provider: plan.steps[0].provider.clone(),
+                    output: plan.steps[0].request.inputs.clone(),
+                    payloads: vec![],
+                    metadata: None,
+                }])
+            }
+        }
+
+        let engine = RecordingEngine(Mutex::new(Vec::new()));
+        let resource = ResourceDescriptor::new(
+            "tenant-a/records/42",
+            "record",
+            Some("db://tenant-a/records/42"),
+        )?.with_provider("document-db");
+        let resources = vec![resource.clone()];
+        let stages = [PipelineStage::Delete(None)];
+
+        // All provider-backed stages are preflighted against the owner of the
+        // actual pipeline output, not against an assumed filesystem provider.
+        preflight_pipeline_stages(&engine, &stages, &resources)?;
+        let report = execute_pipeline_stage(
+            &engine,
+            false,
+            &stages[0],
+            &resources,
+        )?;
+        assert_eq!(report.exit_code, 0);
+
+        let plans = engine.0.lock().unwrap();
+        assert_eq!(plans.len(), 2);
+        for plan in plans.iter() {
+            assert_eq!(plan.steps[0].provider, "document-db");
+            assert_eq!(plan.steps[0].request.inputs[0].id, "tenant-a/records/42");
+            assert_eq!(
+                plan.steps[0].request.inputs[0].location.as_deref(),
+                Some("db://tenant-a/records/42"),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn provider_mutation_rejects_mixed_provider_pipeline_outputs() -> anyhow::Result<()> {
+        let first = ResourceDescriptor::new("one", "record", Some("db://one"))?
+            .with_provider("document-db");
+        let second = ResourceDescriptor::new("two", "record", Some("s3://two"))?
+            .with_provider("object-store");
+        let error = provider_for_pipeline_resources(&[first, second]).unwrap_err();
+        assert!(format!("{error:#}").contains("multiple providers"));
+        Ok(())
+    }
+
+    #[test]
     fn config_invocations_set_get_list_and_unset_persist_typed_values() -> anyhow::Result<()> {
         let temp = tempdir()?;
         let path = temp.path().join("bro.json");
