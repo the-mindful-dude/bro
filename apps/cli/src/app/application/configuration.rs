@@ -6,7 +6,6 @@
 use crate::config::{ConfigFile, parse_typed_value};
 use crate::output::report::CommandReport;
 use crate::utils::diagnostics::format_error;
-use anyhow::Context;
 use serde_json::{Value, json};
 use std::path::Path;
 

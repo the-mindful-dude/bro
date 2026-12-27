@@ -10,7 +10,6 @@ use crate::app::{application::Application, context::AppContext};
 use crate::config::ConfigFile;
 #[cfg(test)]
 use crate::app::application::configuration::{execute_config_invocation, execute_env_invocation};
-use crate::utils::diagnostics::format_error;
 use crate::language::{PipelineStage, SortDirection, SortField};
 use platform::provider::{ExecutionPlan, PlannedOperation};
 use platform::execution::{ExecutionEngine, ProviderExecutionEngine};
