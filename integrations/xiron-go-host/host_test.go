@@ -133,6 +133,7 @@ func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
  }()
  deadline:=time.Now().Add(5*time.Second)
  var handler *Handler
+ var initialized *executor.InitializeResult
  var err error
  for time.Now().Before(deadline) {
   handler,err=NewUnixHandler(socketPath,Capabilities{Cancellation:true,Suspend:true})
@@ -144,7 +145,6 @@ func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
   }
   time.Sleep(10*time.Millisecond)
  }
- if err!=nil { t.Fatalf("initialize Rust host: %v",err) }
  if err!=nil { t.Fatalf("initialize Rust host: %v",err) }
  if len(initialized.Features)!=2 { t.Fatalf("negotiated features=%v",initialized.Features) }
  if err:=handler.health(context.Background());err!=nil { t.Fatalf("health: %v",err) }
