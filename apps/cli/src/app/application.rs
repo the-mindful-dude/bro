@@ -140,11 +140,8 @@ impl Application {
                     .with_parameter("root", self.context.resolve_path(root).to_string_lossy().into_owned())
                     .with_parameter("recursive", self.context.recursive);
                 let report = self.execute_provider(request)?;
-                let listing = match kind {
-                    Some("file") => crate::cli::list::ListArgs::from_invocation(invocation)?,
-                    Some("directory") => crate::cli::list::ListArgs::from_invocation(invocation)?,
-                    _ => crate::cli::list::ListArgs::from_invocation(invocation)?,
-                };
+                let listing = crate::cli::list::ListArgs::from_invocation(invocation)?;
+                let _selected_kind = kind;
                 crate::cli::list::ListManager::from_provider_report(&self.context, listing, report)
             }
             "restore" => self.execute(legacy),
