@@ -10,6 +10,7 @@ use crate::provider::{
     ExecutionPlan, ExecutionPlanPreview, ExecutionStepResult, ProviderRegistry,
 };
 use std::{sync::Arc, time::Instant};
+use anyhow::Context;
 
 /// Executes a validated, serializable plan.
 ///
