@@ -224,6 +224,32 @@ mod tests {
     }
 
     #[test]
+    fn destination_write_failure_retains_source_content() -> anyhow::Result<()> {
+        let source = Arc::new(BlobProvider::new("source-store", vec![OperationKind::Read], false));
+        let destination = Arc::new(BlobProvider::new("archive-store", vec![OperationKind::Write], true));
+        let source_resource = ResourceDescriptor::new("source", "file", Some("source://source"))?
+            .with_provider("source-store");
+        let destination_resource = ResourceDescriptor::new("destination", "file", Some("archive://destination"))?
+            .with_provider("archive-store");
+        source.seed(source_resource.clone(), vec![9, 0, 8], "application/octet-stream")?;
+        // Destination metadata is deliberately absent. Preflight can validate
+        // capability, but the provider rejects the actual write at execution.
+        let mut registry = provider::ProviderRegistry::new();
+        registry.register(source.clone())?;
+        registry.register(destination.clone())?;
+        let engine = Engine { registry };
+
+        let error = transfer_resource_content(
+            &engine,
+            ResourceContentTransfer::new(source_resource, destination_resource),
+        ).unwrap_err();
+        assert!(format!("{error:#}").contains("destination content write failed; source resource was retained"));
+        assert_eq!(source.content("source"), Some(vec![9, 0, 8]));
+        assert_eq!(destination.content("destination"), None);
+        Ok(())
+    }
+
+    #[test]
     fn transfer_rejects_destination_without_payload_write_support_before_reading_source() -> anyhow::Result<()> {
         let source = Arc::new(BlobProvider::new("source-store", vec![OperationKind::Read], false));
         let destination = Arc::new(BlobProvider::new("archive-store", vec![OperationKind::Write], false));
