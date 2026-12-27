@@ -32,7 +32,7 @@ func(f *fakeBridge)Execute(ctx context.Context,r ExecutionRequest)(ExecutionResp
 }
 func(f *fakeBridge)Health(context.Context)error{return nil}
 func(f *fakeBridge)Shutdown(context.Context)error{f.mu.Lock();defer f.mu.Unlock();f.shutdownCalls++;return nil}
-func newHandler(t *testing.T,b *fakeBridge,c Capabilities)*Handler{t.Helper();h,e:=New(b,c);if e!=nil{t.Fatal(e)};return h}
+func newHandler(t *testing.T,b Bridge,c Capabilities)*Handler{t.Helper();h,e:=New(b,c);if e!=nil{t.Fatal(e)};return h}
 func validRequest()executor.ExecutionRequest{return executor.ExecutionRequest{ExecutionID:"exec-1",CorrelationID:"corr-1",AttemptID:"attempt-2",LogicalOperationID:"logical-1",TimeoutMs:5000,Params:map[string]any{"arg":"value"}}}
 func initHandler(t *testing.T,h *Handler){t.Helper();if _,e:=h.initialize(context.Background(),ProtocolV1,map[string]string{"host":"xiron"});e!=nil{t.Fatal(e)}}
 
