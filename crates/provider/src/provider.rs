@@ -422,6 +422,24 @@ impl ProviderRegistry {
     pub fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
         execute_plan(plan, &self.providers)
     }
+
+    /// Execute exactly one preflighted step while exposing cooperative controls
+    /// to the provider implementation.
+    pub fn execute_step_with_control(
+        &self,
+        step: &PlannedOperation,
+        step_index: usize,
+        control: &ProviderOperationControl,
+    ) -> anyhow::Result<ExecutionStepResult> {
+        let mut plan = ExecutionPlan::new();
+        plan.push(step.clone());
+        preflight_plan(&plan, &self.providers)?;
+        control.check()?;
+        let provider = self.providers.get(&step.provider).expect("step preflight completed");
+        let output = provider.execute_with_control(step, control)
+            .with_context(|| format!("provider '{}' failed execution plan step {}", step.provider, step_index + 1))?;
+        validate_execution_output(step, step_index, output)
+    }
 }
 
 fn preflight_plan(
@@ -467,59 +485,66 @@ fn preflight_plan(
 
 /// Execute a plan after validating every step. No provider is called if any
 /// provider is missing or any requested capability is unsupported.
-pub fn execute_plan(
+pub fn validate_execution_output(
+    step: &PlannedOperation,
+    index: usize,
+    execution: ProviderExecutionOutput,
+) -> anyhow::Result<ExecutionStepResult> {
+    let output = execution.resources;
+    let mut identities = BTreeSet::new();
+    for resource in &output {
+        resource.validate().with_context(|| format!(
+            "provider '{}' returned an invalid resource from execution plan step {}",
+            step.provider, index + 1
+        ))?;
+        anyhow::ensure!(
+            resource.provider.as_deref() == Some(step.provider.as_str()),
+            "provider '{}' returned resource '{}' owned by provider {:?} in execution plan step {}",
+            step.provider, resource.id, resource.provider, index + 1
+        );
+        anyhow::ensure!(
+            identities.insert(resource.id.as_str()),
+            "provider '{}' returned duplicate resource identity '{}' in execution plan step {}",
+            step.provider, resource.id, index + 1
+        );
+    }
+    let mut payload_identities = BTreeSet::new();
+    for payload in &execution.payloads {
+        payload.validate().with_context(|| format!(
+            "provider '{}' returned an invalid payload from execution plan step {}",
+            step.provider, index + 1
+        ))?;
+        anyhow::ensure!(
+            identities.contains(payload.resource_id.as_str()),
+            "provider '{}' returned content for unknown resource '{}' in execution plan step {}",
+            step.provider, payload.resource_id, index + 1
+        );
+        anyhow::ensure!(
+            payload_identities.insert(payload.resource_id.as_str()),
+            "provider '{}' returned duplicate content for resource '{}' in execution plan step {}",
+            step.provider, payload.resource_id, index + 1
+        );
+    }
+    Ok(ExecutionStepResult {
+        step_index: index,
+        provider: step.provider.clone(),
+        output,
+        payloads: execution.payloads,
+        metadata: execution.metadata,
+    })
+}
+
+fn execute_plan(
     plan: &ExecutionPlan,
     providers: &HashMap<String, Arc<dyn ResourceProvider>>,
 ) -> anyhow::Result<Vec<ExecutionStepResult>> {
     preflight_plan(plan, providers)?;
-
     let mut results = Vec::with_capacity(plan.steps.len());
     for (index, step) in plan.steps.iter().enumerate() {
         let provider = providers.get(&step.provider).expect("provider preflight completed");
         let execution = provider.execute_with_data(step)
             .with_context(|| format!("provider '{}' failed execution plan step {}", step.provider, index + 1))?;
-        let output = execution.resources;
-        let mut identities = BTreeSet::new();
-        for resource in &output {
-            resource.validate().with_context(|| format!(
-                "provider '{}' returned an invalid resource from execution plan step {}",
-                step.provider, index + 1
-            ))?;
-            anyhow::ensure!(
-                resource.provider.as_deref() == Some(step.provider.as_str()),
-                "provider '{}' returned resource '{}' owned by provider {:?} in execution plan step {}",
-                step.provider, resource.id, resource.provider, index + 1
-            );
-            anyhow::ensure!(
-                identities.insert(resource.id.as_str()),
-                "provider '{}' returned duplicate resource identity '{}' in execution plan step {}",
-                step.provider, resource.id, index + 1
-            );
-        }
-        let mut payload_identities = BTreeSet::new();
-        for payload in &execution.payloads {
-            payload.validate().with_context(|| format!(
-                "provider '{}' returned an invalid payload from execution plan step {}",
-                step.provider, index + 1
-            ))?;
-            anyhow::ensure!(
-                identities.contains(payload.resource_id.as_str()),
-                "provider '{}' returned content for unknown resource '{}' in execution plan step {}",
-                step.provider, payload.resource_id, index + 1
-            );
-            anyhow::ensure!(
-                payload_identities.insert(payload.resource_id.as_str()),
-                "provider '{}' returned duplicate content for resource '{}' in execution plan step {}",
-                step.provider, payload.resource_id, index + 1
-            );
-        }
-        results.push(ExecutionStepResult {
-            step_index: index,
-            provider: step.provider.clone(),
-            output,
-            payloads: execution.payloads,
-            metadata: execution.metadata,
-        });
+        results.push(validate_execution_output(step, index, execution)?);
     }
     Ok(results)
 }
