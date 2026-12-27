@@ -111,3 +111,6 @@ Start XironIpcServer with the same socket path configured in the Go host's Socke
 For a native host, construct the Rust `XironHostRuntime` with the host-selected `Arc<dyn ExecutionEngine>`, explicit `XironHostCapabilities`, socket path, and startup timeout. It composes the adapter, session, IPC server, and serving thread, waits for the Unix socket to become connectable, and provides bounded graceful shutdown. A custom `OperationIdentityStrategy` can be injected through `start_with_identity`.
 
 On the Go side, `NewUnixHandler(socketPath, Capabilities)` constructs the SDK callback handler and its SocketBridge together. The cancellation capability configures both the handler and the transport; the same flag must be set on the Rust runtime. The host still chooses and constructs the execution engine/provider registry. No filesystem provider or CLI dependency is introduced by this bootstrap.
+
+
+The Unix host runtime refuses to replace an active socket and only removes stale socket nodes; regular files, symlinks, and live listener paths are preserved. IPC frames are bounded to 8 MiB before parsing on both sides. Context cancellation closes a non-cancellable request connection promptly; when cancellation is negotiated, the bridge sends a correlated cancel frame and allows a bounded grace period for the engine to stop.

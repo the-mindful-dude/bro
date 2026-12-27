@@ -179,3 +179,10 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add readiness probing, bounded graceful shutdown, serving-thread ownership, and safe handling of active/stale socket paths.
 - [x] Add a Go SDK handler factory that constructs the Unix SocketBridge with matching cancellation configuration.
 - [ ] Add end-to-end Go SDK to Rust host process tests in CI (separate host processes, real Unix socket, initialize/execute/health/shutdown).
+
+
+## Xiron IPC operational hardening
+- [x] Bound JSON-lines frame reads before allocation and reject oversized Go requests before writing.
+- [x] Bound Go response decoding and honor request deadlines/cancellation even when cancellation is not negotiated.
+- [x] Refuse to unlink an active Unix socket; only remove stale socket nodes and preserve non-socket paths.
+- [x] Add real Unix-socket runtime bootstrap, readiness, shutdown, active-socket protection, and frame-limit tests.
