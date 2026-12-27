@@ -1,0 +1,272 @@
+//! Durable filesystem adapter for host-owned execution recovery journals.
+//!
+//! The execution crate owns the journal contract; this crate owns the choice
+//! to persist those records as local JSON files.
+
+use anyhow::{Context, bail};
+use execution::{MoveJournalStore, ResourceMoveJournal};
+use fs2::FileExt;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{BufReader, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// A durable local journal store.
+///
+/// All operations are serialized across processes using an advisory lock file.
+/// The configured directory must be writable and must not be modified by
+/// untrusted users. The directory is created lazily.
+#[derive(Debug, Clone)]
+pub struct FilesystemMoveJournalStore {
+    directory: PathBuf,
+}
+
+impl FilesystemMoveJournalStore {
+    /// Create a store rooted at `directory`. No filesystem access occurs yet.
+    pub fn new(directory: impl Into<PathBuf>) -> Self {
+        Self { directory: directory.into() }
+    }
+
+    /// Return the configured storage directory.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    fn ensure_directory(&self) -> anyhow::Result<()> {
+        fs::create_dir_all(&self.directory)
+            .with_context(|| format!("create move journal directory '{}'", self.directory.display()))
+    }
+
+    fn lock(&self) -> anyhow::Result<File> {
+        self.ensure_directory()?;
+        let path = self.directory.join(".store.lock");
+        let file = OpenOptions::new().create(true).read(true).write(true).open(&path)
+            .with_context(|| format!("open move journal lock '{}'", path.display()))?;
+        file.lock_exclusive().with_context(|| format!("lock move journal store '{}'", self.directory.display()))?;
+        Ok(file)
+    }
+
+    fn record_path(&self, operation_id: &str) -> anyhow::Result<PathBuf> {
+        anyhow::ensure!(!operation_id.trim().is_empty(), "move journal operation id cannot be empty");
+        let encoded = operation_id.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        Ok(self.directory.join(format!("move-{encoded}.json")))
+    }
+
+    fn sync_directory(&self) -> anyhow::Result<()> {
+        File::open(&self.directory)
+            .with_context(|| format!("open move journal directory '{}' for synchronization", self.directory.display()))?
+            .sync_all()
+            .with_context(|| format!("synchronize move journal directory '{}'", self.directory.display()))
+    }
+
+    fn read_record(&self, path: &Path) -> anyhow::Result<ResourceMoveJournal> {
+        let file = File::open(path).with_context(|| format!("open move journal '{}'", path.display()))?;
+        let journal: ResourceMoveJournal = serde_json::from_reader(BufReader::new(file))
+            .with_context(|| format!("decode move journal '{}'", path.display()))?;
+        anyhow::ensure!(!journal.operation_id.trim().is_empty(), "stored move journal has an empty operation id");
+        anyhow::ensure!(self.record_path(&journal.operation_id)? == path,
+            "move journal filename does not match its operation id");
+        Ok(journal)
+    }
+
+    fn release(lock: File) -> anyhow::Result<()> {
+        FileExt::unlock(&lock).context("unlock move journal store")
+    }
+}
+
+impl MoveJournalStore for FilesystemMoveJournalStore {
+    fn save_pending(&self, journal: &ResourceMoveJournal) -> anyhow::Result<()> {
+        let target = self.record_path(&journal.operation_id)?;
+        let lock = self.lock()?;
+        if target.exists() {
+            let existing = self.read_record(&target)?;
+            if existing == *journal {
+                Self::release(lock)?;
+                return Ok(());
+            }
+            Self::release(lock)?;
+            bail!("operation id '{}' is already associated with a different move journal", journal.operation_id);
+        }
+
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temporary = self.directory.join(format!(
+            ".move-{}-{}-{sequence}.tmp",
+            std::process::id(),
+            target.file_name().and_then(|name| name.to_str()).unwrap_or("record")
+        ));
+        let write_result = (|| -> anyhow::Result<()> {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)
+                .with_context(|| format!("create temporary move journal '{}'", temporary.display()))?;
+            serde_json::to_writer(&mut file, journal).context("serialize move journal")?;
+            file.write_all(b"\n").context("finish move journal record")?;
+            file.sync_all().context("synchronize temporary move journal")?;
+            fs::rename(&temporary, &target).with_context(|| format!(
+                "atomically publish move journal '{}'", target.display()
+            ))?;
+            self.sync_directory()?;
+            Ok(())
+        })();
+        if write_result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        let unlock_result = Self::release(lock);
+        write_result?;
+        unlock_result
+    }
+
+    fn load_pending(&self, operation_id: &str) -> anyhow::Result<Option<ResourceMoveJournal>> {
+        let path = self.record_path(operation_id)?;
+        let lock = self.lock()?;
+        let result = if path.exists() {
+            self.read_record(&path).map(Some)
+        } else {
+            Ok(None)
+        };
+        let unlock = Self::release(lock);
+        result.and(unlock.map(|_| ())).map(|value| value)
+    }
+
+    fn list_pending(&self) -> anyhow::Result<Vec<ResourceMoveJournal>> {
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<Vec<ResourceMoveJournal>> {
+            let mut journals = Vec::new();
+            for entry in fs::read_dir(&self.directory)
+                .with_context(|| format!("read move journal directory '{}'", self.directory.display()))?
+            {
+                let entry = entry?;
+                let file_type = entry.file_type()?;
+                if !file_type.is_file() { continue; }
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with("move-") || !name.ends_with(".json") { continue; }
+                journals.push(self.read_record(&entry.path())?);
+            }
+            journals.sort_by(|left, right| left.operation_id.cmp(&right.operation_id));
+            Ok(journals)
+        })();
+        let unlock = Self::release(lock);
+        result.and(unlock.map(|_| ())).map(|value| value)
+    }
+
+    fn remove_pending(&self, operation_id: &str) -> anyhow::Result<bool> {
+        let path = self.record_path(operation_id)?;
+        let lock = self.lock()?;
+        let result = if path.exists() {
+            fs::remove_file(&path).with_context(|| format!("remove move journal '{}'", path.display()))?;
+            self.sync_directory()?;
+            Ok(true)
+        } else {
+            Ok(false)
+        };
+        let unlock = Self::release(lock);
+        result.and(unlock.map(|_| ())).map(|value| value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use execution::{MoveJournalStore, ResourceMoveState};
+    use resource::ResourceDescriptor;
+    use std::{sync::{Arc, Barrier}, thread};
+
+    fn journal(operation_id: &str) -> ResourceMoveJournal {
+        let source = ResourceDescriptor::new("source", "file", Some("source://one")).unwrap()
+            .with_provider("source-provider");
+        let destination = ResourceDescriptor::new("destination", "file", Some("archive://one")).unwrap()
+            .with_provider("archive-provider");
+        ResourceMoveJournal {
+            schema_version: 1,
+            operation_id: operation_id.into(),
+            source,
+            destination,
+            source_provider: "source-provider".into(),
+            destination_provider: "archive-provider".into(),
+            bytes: 42,
+            media_type: Some("application/octet-stream".into()),
+            content_fingerprint: 0x1234,
+            state: ResourceMoveState::SourceDeletionPending,
+        }
+    }
+
+    #[test]
+    fn journal_survives_store_reconstruction_and_round_trips_exactly() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = FilesystemMoveJournalStore::new(directory.path());
+        let expected = journal("restart/recovery:001");
+        first.save_pending(&expected).unwrap();
+
+        let restarted = FilesystemMoveJournalStore::new(directory.path());
+        assert_eq!(restarted.load_pending(&expected.operation_id).unwrap(), Some(expected.clone()));
+        assert_eq!(restarted.list_pending().unwrap(), vec![expected]);
+    }
+
+    #[test]
+    fn save_is_idempotent_for_equal_journal_and_rejects_conflicting_reuse() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let original = journal("same-key");
+        store.save_pending(&original).unwrap();
+        store.save_pending(&original).unwrap();
+
+        let mut conflicting = original.clone();
+        conflicting.bytes += 1;
+        assert!(store.save_pending(&conflicting).is_err());
+        assert_eq!(store.load_pending("same-key").unwrap(), Some(original));
+    }
+
+    #[test]
+    fn operation_ids_cannot_escape_the_store_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let expected = journal("../../outside/record");
+        store.save_pending(&expected).unwrap();
+        assert_eq!(store.load_pending(&expected.operation_id).unwrap(), Some(expected));
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().filter_map(Result::ok).count(), 2);
+    }
+
+    #[test]
+    fn concurrent_store_instances_serialize_same_key_writes() {
+        let directory = tempfile::tempdir().unwrap();
+        let barrier = Arc::new(Barrier::new(8));
+        let expected = journal("concurrent-key");
+        let handles = (0..8).map(|_| {
+            let path = directory.path().to_path_buf();
+            let barrier = barrier.clone();
+            let expected = expected.clone();
+            thread::spawn(move || {
+                let store = FilesystemMoveJournalStore::new(path);
+                barrier.wait();
+                store.save_pending(&expected).unwrap();
+            })
+        }).collect::<Vec<_>>();
+        for handle in handles { handle.join().unwrap(); }
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        assert_eq!(store.list_pending().unwrap(), vec![expected]);
+    }
+
+    #[test]
+    fn corrupt_records_are_reported_and_not_silently_removed() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let path = store.record_path("broken").unwrap();
+        std::fs::create_dir_all(directory.path()).unwrap();
+        std::fs::write(path, b"{not-json").unwrap();
+        assert!(store.list_pending().is_err());
+    }
+
+    #[test]
+    fn removal_is_durable_and_idempotent() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let expected = journal("remove-me");
+        store.save_pending(&expected).unwrap();
+        assert!(store.remove_pending("remove-me").unwrap());
+        assert!(!store.remove_pending("remove-me").unwrap());
+        assert!(store.list_pending().unwrap().is_empty());
+    }
+}
