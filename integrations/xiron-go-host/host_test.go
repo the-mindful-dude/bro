@@ -196,3 +196,18 @@ func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
  case <-time.After(3*time.Second): t.Fatal("Rust host process did not exit after shutdown")
  }
 }
+
+func TestInitializeDisablesTransportCancellationWhenRustDoesNotNegotiateIt(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"bro.sock")
+ serveIPCOnce(t,path,func(req ipcRequest,out *json.Encoder,_ *bufio.Reader){
+  _=out.Encode(map[string]any{"kind":"initialize","protocol_version":ipcProtocolVersion,"request_id":req.RequestID,
+   "response":InitializeResponse{ProtocolVersion:ProtocolV1,Features:[]string{FeatureSuspend}}})
+ })
+ bridge,_:=NewSocketBridge(path);bridge.WithCancellation(true)
+ handler,err:=New(bridge,Capabilities{Cancellation:true,Suspend:true})
+ if err!=nil { t.Fatal(err) }
+ result,err:=handler.initialize(context.Background(),ProtocolV1,nil)
+ if err!=nil { t.Fatal(err) }
+ if bridge.EnableCancellation { t.Fatal("transport retained cancellation despite missing Rust negotiation") }
+ if len(result.Features)!=1||result.Features[0]!=FeatureSuspend { t.Fatalf("features=%v",result.Features) }
+}

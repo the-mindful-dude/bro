@@ -93,6 +93,10 @@ func (h *Handler) initialize(ctx context.Context, protocol string, metadata map[
   case FeatureSuspend: if h.capabilities.Suspend { features[feature]=struct{}{} }
   }
  }
+ if configurable,ok:=h.bridge.(interface{ SetCancellationEnabled(bool) });ok {
+  _,negotiated:=features[FeatureCancellation]
+  configurable.SetCancellationEnabled(negotiated)
+ }
  h.mu.Lock(); defer h.mu.Unlock()
  if h.draining { return nil,errors.New("xiron host: shutdown began during initialization") }
  if h.initialized { return nil,errors.New("xiron host: concurrent initialization detected") }
