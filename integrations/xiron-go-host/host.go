@@ -1,0 +1,175 @@
+package xironhost
+
+import (
+ "context"
+ "errors"
+ "fmt"
+ "strings"
+ "sync"
+
+ executor "github.com/xiron-runtime/xiron/packages/executor-sdks/golang"
+ v1 "github.com/xiron-runtime/xiron/shared/protocol/executor/v1"
+ shadexec "github.com/xiron-runtime/xiron/shared/types/executor"
+)
+
+const (
+ ProtocolV1 = shadexec.ProtocolV1
+ FeatureCancellation = "cancellation"
+ FeatureSuspend = v1.SuspendFeature
+)
+
+type Capabilities struct { Cancellation bool; Suspend bool }
+type InitializeRequest struct { ProtocolVersion string; Metadata map[string]string }
+type InitializeResponse struct { ProtocolVersion string; Features []string; Metadata map[string]string }
+type Resume struct { Cause, SignalName, DeliveryID string; Payload map[string]any }
+type ExecutionRequest struct {
+ ExecutionID, CorrelationID, AttemptID, LogicalOperationID string
+ TimeoutMS int64
+ Resume *Resume
+ Params map[string]any
+}
+type Suspend struct {
+ CorrelationKey, WaitType, ExpectedSignal string
+ DeadlineUnixMS int64
+ PayloadSchema string
+}
+type ExecutionResponse struct {
+ Result map[string]any
+ Error string
+ Metadata map[string]string
+ Suspend *Suspend
+}
+
+// Bridge is the stable seam to Bro's replaceable Rust adapter. Implementations
+// must honor ctx cancellation when cancellation is negotiated.
+type Bridge interface {
+ Initialize(context.Context, InitializeRequest) (InitializeResponse, error)
+ Execute(context.Context, ExecutionRequest) (ExecutionResponse, error)
+ Health(context.Context) error
+ Shutdown(context.Context) error
+}
+
+type Handler struct {
+ bridge Bridge
+ capabilities Capabilities
+ mu sync.Mutex
+ initialized, draining bool
+ active int
+ drained chan struct{}
+ features map[string]struct{}
+}
+
+func New(bridge Bridge, capabilities Capabilities) (*Handler, error) {
+ if bridge == nil { return nil, errors.New("xiron host: bridge is required") }
+ drained := make(chan struct{}); close(drained)
+ return &Handler{bridge:bridge, capabilities:capabilities, drained:drained, features:make(map[string]struct{})}, nil
+}
+
+// SDKHandler returns native SDK callbacks. The SDK owns gRPC serving,
+// Unix socket setup, readiness signaling, and process transport.
+func (h *Handler) SDKHandler() executor.Handler {
+ return executor.Handler{Initialize:h.initialize, ExecuteWithRequest:h.execute, Health:h.health, Shutdown:h.shutdown}
+}
+
+func (h *Handler) initialize(ctx context.Context, protocol string, metadata map[string]string) (*executor.InitializeResult, error) {
+ if protocol != ProtocolV1 { return nil, fmt.Errorf("xiron host: unsupported protocol %q", protocol) }
+ h.mu.Lock()
+ if h.draining { h.mu.Unlock(); return nil, errors.New("xiron host: handler is shutting down") }
+ if h.initialized { result:=&executor.InitializeResult{ProtocolVersion:ProtocolV1, Features:h.featureListLocked()}; h.mu.Unlock(); return result,nil }
+ h.mu.Unlock()
+ response,err:=h.bridge.Initialize(ctx,InitializeRequest{ProtocolVersion:protocol,Metadata:cloneStrings(metadata)})
+ if err!=nil { return nil,fmt.Errorf("xiron host: initialize bridge: %w",err) }
+ if response.ProtocolVersion!=ProtocolV1 { return nil,fmt.Errorf("xiron host: bridge negotiated unexpected protocol %q",response.ProtocolVersion) }
+ features:=make(map[string]struct{})
+ for _,feature:=range response.Features {
+  switch feature {
+  case FeatureCancellation: if h.capabilities.Cancellation { features[feature]=struct{}{} }
+  case FeatureSuspend: if h.capabilities.Suspend { features[feature]=struct{}{} }
+  }
+ }
+ h.mu.Lock(); defer h.mu.Unlock()
+ if h.draining { return nil,errors.New("xiron host: shutdown began during initialization") }
+ if h.initialized { return nil,errors.New("xiron host: concurrent initialization detected") }
+ h.features=features; h.initialized=true
+ return &executor.InitializeResult{ProtocolVersion:ProtocolV1,Features:h.featureListLocked(),Metadata:cloneStrings(response.Metadata)},nil
+}
+
+func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest) (*executor.ExecutionResult,error) {
+ if err:=validateRequest(request); err!=nil { return nil,err }
+ h.mu.Lock()
+ if !h.initialized { h.mu.Unlock(); return nil,errors.New("xiron host: execute called before initialize") }
+ if h.draining { h.mu.Unlock(); return nil,errors.New("xiron host: handler is shutting down") }
+ if h.active==0 { h.drained=make(chan struct{}) }
+ h.active++
+ h.mu.Unlock()
+ defer h.releaseExecution()
+ if err:=ctx.Err(); err!=nil { return nil,err }
+ mapped:=ExecutionRequest{
+  ExecutionID:request.ExecutionID,CorrelationID:request.CorrelationID,AttemptID:request.AttemptID,
+  LogicalOperationID:request.LogicalOperationID,TimeoutMS:request.TimeoutMs,Params:cloneMap(request.Params),
+ }
+ if request.Resume!=nil {
+  mapped.Resume=&Resume{Cause:request.Resume.Cause,SignalName:request.Resume.SignalName,
+   DeliveryID:request.Resume.DeliveryID,Payload:cloneMap(request.Resume.Payload)}
+ }
+ response,err:=h.bridge.Execute(ctx,mapped)
+ if err!=nil { return nil,fmt.Errorf("xiron host: execute bridge: %w",err) }
+ if response.Suspend!=nil {
+  h.mu.Lock(); _,negotiated:=h.features[FeatureSuspend]; h.mu.Unlock()
+  if !negotiated { return &executor.ExecutionResult{Error:"unsupported_suspend_outcome: suspend was not negotiated"},nil }
+  if err:=validateSuspend(response.Suspend); err!=nil { return &executor.ExecutionResult{Error:err.Error()},nil }
+  if len(response.Result)!=0 || response.Error!="" { return &executor.ExecutionResult{Error:"invalid_suspend_outcome: suspend cannot be combined with result or error"},nil }
+  return &executor.ExecutionResult{Suspend:&executor.SuspendOutcome{
+   CorrelationKey:response.Suspend.CorrelationKey,WaitType:response.Suspend.WaitType,
+   ExpectedSignal:response.Suspend.ExpectedSignal,DeadlineUnixMs:response.Suspend.DeadlineUnixMS,
+   PayloadSchema:response.Suspend.PayloadSchema,
+  }},nil
+ }
+ return &executor.ExecutionResult{Result:cloneMap(response.Result),Error:response.Error},nil
+}
+
+func (h *Handler) health(ctx context.Context) error {
+ h.mu.Lock();ready:=h.initialized&&!h.draining;h.mu.Unlock()
+ if !ready { return errors.New("xiron host: not ready") }
+ if err:=ctx.Err();err!=nil { return err }
+ return h.bridge.Health(ctx)
+}
+
+func (h *Handler) shutdown(ctx context.Context) error {
+ h.mu.Lock();h.draining=true;drained:=h.drained;h.mu.Unlock()
+ select { case <-drained: case <-ctx.Done(): return fmt.Errorf("xiron host: waiting for executions to drain: %w",ctx.Err()) }
+ return h.bridge.Shutdown(ctx)
+}
+func (h *Handler) releaseExecution() {
+ h.mu.Lock();defer h.mu.Unlock();h.active--;if h.active==0 { close(h.drained) }
+}
+func (h *Handler) featureListLocked() []string {
+ out:=make([]string,0,len(h.features))
+ if _,ok:=h.features[FeatureCancellation];ok { out=append(out,FeatureCancellation) }
+ if _,ok:=h.features[FeatureSuspend];ok { out=append(out,FeatureSuspend) }
+ return out
+}
+func validateRequest(r executor.ExecutionRequest) error {
+ for name,value:=range map[string]string{"execution_id":r.ExecutionID,"correlation_id":r.CorrelationID,"attempt_id":r.AttemptID,"logical_operation_id":r.LogicalOperationID} {
+  if strings.TrimSpace(value)=="" { return fmt.Errorf("xiron host: %s is required",name) }
+ }
+ if r.TimeoutMs<0 { return errors.New("xiron host: timeout_ms cannot be negative") }
+ if r.Resume==nil { return nil }
+ if strings.TrimSpace(r.Resume.DeliveryID)=="" { return errors.New("xiron host: resume delivery_id is required") }
+ switch r.Resume.Cause {
+ case "signal": if strings.TrimSpace(r.Resume.SignalName)=="" { return errors.New("xiron host: signal resume requires signal_name") }
+ case "timer","deadline": if len(r.Resume.Payload)!=0 { return errors.New("xiron host: timer/deadline resume cannot carry payload") }
+ default: return fmt.Errorf("xiron host: unsupported resume cause %q",r.Resume.Cause)
+ }
+ return nil
+}
+func validateSuspend(s *Suspend) error {
+ switch s.WaitType {
+ case executor.WaitTypeSignal: if strings.TrimSpace(s.ExpectedSignal)=="" { return errors.New("unsupported_suspend_outcome: signal wait requires expected_signal") }
+ case executor.WaitTypeTimer: if s.DeadlineUnixMS<=0 { return errors.New("unsupported_suspend_outcome: timer wait requires deadline_unix_ms > 0") }
+ default: return fmt.Errorf("unsupported_suspend_outcome: invalid wait_type %q",s.WaitType)
+ }
+ return nil
+}
+func cloneStrings(in map[string]string) map[string]string { if in==nil{return nil};out:=make(map[string]string,len(in));for k,v:=range in{out[k]=v};return out }
+func cloneMap(in map[string]any) map[string]any { if in==nil{return nil};out:=make(map[string]any,len(in));for k,v:=range in{out[k]=v};return out }
