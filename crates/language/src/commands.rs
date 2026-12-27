@@ -413,7 +413,9 @@ pub fn validate_command_stage(
 
     let mut arguments = Vec::with_capacity(positional_values.len());
     for (index, value) in positional_values.iter().enumerate() {
-        let Some(argument_schema) = positionals.get(index) else {
+        let Some(argument_schema) = positionals.get(index).or_else(|| {
+            if variadic { positionals.last() } else { None }
+        }) else {
             arguments.push(ValidatedArgument {
                 name: format!("argument_{}", index + 1),
                 value: value.value.clone(),
