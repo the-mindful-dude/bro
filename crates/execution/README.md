@@ -16,3 +16,6 @@ Verify with `cargo test -p execution`.
 ## Managed recovery journals
 
 `MoveJournalStore` is the host-owned persistence boundary for incomplete cross-provider moves. Bro supplies `InMemoryMoveJournalStore` for tests and ephemeral hosts; production hosts must provide durable storage. `move_resource_content_managed` persists a journal whenever destination content is committed but source deletion remains pending. Persistence failure is returned as `PendingUnpersisted` with the full journal still available to the caller, rather than hiding a partially completed move behind an ordinary error. `recover_pending_moves` enumerates stored journals, re-verifies destination content, retries source deletion, and removes only completed records. Hosts remain responsible for durable storage, access control, retention, scheduling, and operator alerting.
+
+
+Idempotency keys are only safe across restart boundaries when the selected provider advertises a guarantee backed by durable, atomic mutation/result storage. A process-local implementation such as the reference memory provider is suitable for tests and ephemeral work, not durable cross-provider recovery.

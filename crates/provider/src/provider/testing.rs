@@ -120,6 +120,97 @@ pub fn run_provider_conformance(
     Ok(ProviderConformanceReport { provider: provider_id, covered_operations: covered, results })
 }
 
+
+/// Outcome of an executable idempotency conformance check.
+#[derive(Debug)]
+pub struct ProviderIdempotencyReport {
+    pub provider: String,
+    pub operation: OperationKind,
+    pub sequential_replays: usize,
+    pub concurrent_replays: usize,
+    pub conflicting_key_rejected: bool,
+}
+
+/// Exercise a provider's advertised idempotency guarantee with real mutations.
+///
+/// The primary request must contain a stable idempotency key. The harness
+/// executes it twice, fans out concurrent retries, and optionally attempts to
+/// reuse the same key with a different logical request. Providers must return
+/// the original result for every replay and reject conflicting reuse. Pass a
+/// disposable provider instance because the primary request is executed once.
+pub fn run_provider_idempotency_conformance(
+    provider: Arc<dyn ResourceProvider>,
+    request: OperationRequest,
+    conflicting_request: Option<OperationRequest>,
+    concurrent_replays: usize,
+) -> anyhow::Result<ProviderIdempotencyReport> {
+    let provider_id = provider.id().trim().to_owned();
+    anyhow::ensure!(!provider_id.is_empty(), "provider identifier cannot be empty");
+    let key = request.idempotency_key.as_deref()
+        .context("idempotency conformance request must include an idempotency key")?;
+    anyhow::ensure!(!key.trim().is_empty(), "idempotency conformance key cannot be empty");
+    anyhow::ensure!(provider.capabilities().supports_idempotency(request.kind),
+        "provider '{}' does not advertise idempotency for '{}'",
+        provider_id, request.kind.as_str());
+    anyhow::ensure!(concurrent_replays > 0, "idempotency conformance requires at least one concurrent replay");
+
+    if let Some(conflict) = &conflicting_request {
+        anyhow::ensure!(conflict.idempotency_key.as_deref() == Some(key),
+            "conflicting conformance request must reuse the primary idempotency key");
+        let mut expected = request.clone();
+        expected.idempotency_key = None;
+        let mut actual = conflict.clone();
+        actual.idempotency_key = None;
+        anyhow::ensure!(expected != actual,
+            "conflicting conformance request must differ from the primary logical request");
+    }
+
+    let mut plan = ExecutionPlan::new();
+    plan.push(PlannedOperation { provider: provider_id.clone(), request: request.clone() });
+    let providers = HashMap::from([(provider_id.clone(), provider.clone())]);
+    let first = execute_plan(&plan, &providers)
+        .context("provider failed initial idempotency conformance execution")?;
+    let replay = execute_plan(&plan, &providers)
+        .context("provider failed sequential idempotency replay")?;
+    anyhow::ensure!(first == replay,
+        "provider '{}' returned a different result for a repeated idempotency key", provider_id);
+
+    let workers = (0..concurrent_replays).map(|_| {
+        let provider = provider.clone();
+        let plan = plan.clone();
+        let provider_id = provider_id.clone();
+        std::thread::spawn(move || {
+            let providers = HashMap::from([(provider_id, provider)]);
+            execute_plan(&plan, &providers)
+        })
+    }).collect::<Vec<_>>();
+    for worker in workers {
+        let result = worker.join()
+            .map_err(|_| anyhow::anyhow!("provider idempotency conformance worker panicked"))??;
+        anyhow::ensure!(result == first,
+            "provider '{}' returned a different result during concurrent idempotency replay", provider_id);
+    }
+
+    let conflicting_key_rejected = if let Some(conflict) = conflicting_request {
+        let mut conflict_plan = ExecutionPlan::new();
+        conflict_plan.push(PlannedOperation { provider: provider_id.clone(), request: conflict });
+        anyhow::ensure!(execute_plan(&conflict_plan, &providers).is_err(),
+            "provider '{}' accepted an idempotency key reused for a different logical request", provider_id);
+        true
+    } else {
+        false
+    };
+
+    Ok(ProviderIdempotencyReport {
+        provider: provider_id,
+        operation: request.kind,
+        sequential_replays: 1,
+        concurrent_replays,
+        conflicting_key_rejected,
+    })
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

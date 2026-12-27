@@ -27,3 +27,8 @@ Cross-provider move orchestration belongs to `execution`, not an individual prov
 ## Idempotent operation retries
 
 `OperationRequest::with_idempotency_key` carries a caller-generated stable key independently from resource identity. A provider must explicitly advertise support per operation with `ProviderCapabilities::with_idempotency(operation)` before the registry accepts keyed requests. This is a behavioral guarantee, not a hint: the provider must durably return the original outcome for a repeated key with the same logical request and reject reuse of that key for a different request. The guarantee must survive the provider's relevant failure and restart boundaries. Bro validates that the capability is advertised during planning and complete-plan preflight; it cannot manufacture deduplication for a provider that does not implement it.
+
+
+## Idempotency implementation and conformance
+
+The reference `MemoryProvider` implements keyed Create, Copy, Move, Delete, and Write operations. It serializes a keyed mutation with recording its completed result, replays that result for identical requests, rejects reuse with different request content, and does not cache failed operations. This guarantee is process-local because the provider itself is ephemeral; it is not a production durability claim. Persistent providers must commit their mutation and idempotency result atomically in their own transactional backend. `provider::testing::run_provider_idempotency_conformance` exercises sequential retries, concurrent retries, and conflicting-key rejection against disposable provider instances.

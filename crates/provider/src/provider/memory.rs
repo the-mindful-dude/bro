@@ -466,6 +466,20 @@ mod tests {
         let report = run_provider_conformance(provider, &cases)?;
         assert_eq!(report.covered_operations.len(), 7);
         assert_eq!(report.results.len(), 7);
+
+        let idempotent_provider: Arc<dyn ResourceProvider> = Arc::new(MemoryProvider::new());
+        let primary = OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("records/idempotent")?)?)
+            .with_idempotency_key("conformance-create-001");
+        let conflict = OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("records/conflict")?)?)
+            .with_idempotency_key("conformance-create-001");
+        let idempotency = crate::provider::testing::run_provider_idempotency_conformance(
+            idempotent_provider, primary, Some(conflict), 6,
+        )?;
+        assert_eq!(idempotency.sequential_replays, 1);
+        assert_eq!(idempotency.concurrent_replays, 6);
+        assert!(idempotency.conflicting_key_rejected);
         Ok(())
     }
 
