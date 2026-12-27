@@ -3,7 +3,7 @@
 //! This module consumes the syntax tree produced by `crate::language` and
 //! coordinates engine-backed pipeline execution and pure language transformations. Parsing and tokenization do not live here.
 
-use super::command::{Commands, ConfigCommand, EnvCommand};
+use super::command::Commands;
 use super::filesystem_provider::{FilesystemProvider, request_for_stage};
 use crate::app::{application::Application, context::AppContext};
 use crate::config::{ConfigFile, parse_typed_value};
@@ -133,26 +133,6 @@ pub(crate) fn execute_env_invocation(
         }
         other => CommandReport::failure(format!("unsupported env action '{other}'")),
     }
-}
-
-pub(crate) fn execute_config_command(action: ConfigCommand, config: &mut ConfigFile, path: &Path) -> CommandReport {
-    let (action, key, value) = match action {
-        ConfigCommand::Set { key, value } => ("set", Some(key), Some(value)),
-        ConfigCommand::Get { key } => ("get", Some(key), None),
-        ConfigCommand::List => ("list", None, None),
-        ConfigCommand::Unset { key } => ("unset", Some(key), None),
-    };
-    execute_config_invocation(action, key.as_deref(), value.as_deref(), config, path)
-}
-
-pub(crate) fn execute_env_command(action: EnvCommand, config: &mut ConfigFile, path: &Path) -> CommandReport {
-    let (action, name, value) = match action {
-        EnvCommand::Set { name, value } => ("set", Some(name), Some(value)),
-        EnvCommand::Get { name } => ("get", Some(name), None),
-        EnvCommand::List => ("list", None, None),
-        EnvCommand::Unset { name } => ("unset", Some(name), None),
-    };
-    execute_env_invocation(action, name.as_deref(), value.as_deref(), config, path)
 }
 
 #[cfg(test)]
