@@ -16,6 +16,9 @@ pub(crate) struct ListArgs {
     action: Option<ListCommands>,
     #[arg(value_name = "PATH")]
     path: Option<PathBuf>,
+    /// Restrict discovery to a provider-defined resource kind.
+    #[arg(long, value_name = "KIND")]
+    kind: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
