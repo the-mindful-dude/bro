@@ -10,7 +10,6 @@ use super::context::AppContext;
 use crate::language::PipelineStage;
 use platform::language::CommandInvocation;
 use std::fs;
-use std::path::PathBuf;
 
 pub struct Application {
     context: AppContext,
