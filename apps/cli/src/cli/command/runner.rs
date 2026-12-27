@@ -32,23 +32,14 @@ pub(crate) fn run_cli() -> ExitCode {
     // the semantic authority for command names, option contracts, and arity.
     // Keep this validation on the original command segment so path-bearing
     // OsStrings remain untouched for the actual CLI execution path.
-    let primary_invocation = if is_pipeline {
-        None
+    let (primary_invocation, schema_validation_error) = if is_pipeline {
+        (None, None)
     } else {
-        segments.first().and_then(|tokens| match validate_primary_command(tokens) {
-            Ok(invocation) => Some(invocation),
-            Err(error) => {
-                // Keep the diagnostic as a report so JSON and human output use
-                // the same command response contract.
-                None
-            }
-        })
-    };
-    let schema_validation_error = if is_pipeline {
-        None
-    } else {
-        segments.first().and_then(|tokens| validate_primary_command(tokens).err())
-            .map(|error| format_error(&error))
+        match segments.first().map(|tokens| validate_primary_command(tokens)) {
+            Some(Ok(invocation)) => (Some(invocation), None),
+            Some(Err(error)) => (None, Some(format_error(&error))),
+            None => (None, None),
+        }
     };
 
     let command_name = if is_pipeline {
