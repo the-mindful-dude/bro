@@ -1,11 +1,14 @@
-//! Source-language services and language-neutral composition IR.
+//! Source-language services, frontend contracts, and composition representation.
 //!
-//! This crate owns parsing, source-aware diagnostics, editor-facing language
-//! services, and the initial composition IR/compiler-backend contracts. It
-//! does not own the CLI, resource providers, execution engines, toolchains,
+//! This crate owns source analysis, versioned frontend registration, isolated
+//! language profiles, and the initial composition IR/compiler-backend contracts.
+//! It does not own the CLI, resource providers, execution engines, toolchains,
 //! artifact loading, or runtime lifecycle.
 
 extern crate resource as resource;
 #[path = "language_service.rs"]
 mod service;
 pub use service::*;
+
+mod frontend;
+pub use frontend::*;
