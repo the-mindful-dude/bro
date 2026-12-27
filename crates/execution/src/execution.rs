@@ -126,14 +126,8 @@ impl ExecutionEngine for ProviderExecutionEngine {
                 step_index: index, total_steps, provider: step.provider.clone(),
                 operation: step.request.kind,
             });
-            let mut single = ExecutionPlan::new();
-            single.push(step.clone());
-            match self.providers.execute(&single) {
-                Ok(mut step_results) => {
-                    anyhow::ensure!(step_results.len() == 1,
-                        "provider engine returned an unexpected result count for step {}", index + 1);
-                    let mut result = step_results.pop().expect("result count was checked");
-                    result.step_index = index;
+            match self.providers.execute_step_with_control(step, index, control.provider_control()) {
+                Ok(result) => {
                     control.emit(ExecutionEvent::StepCompleted {
                         step_index: index, total_steps, provider: step.provider.clone(),
                         operation: step.request.kind, elapsed: step_started.elapsed(),
