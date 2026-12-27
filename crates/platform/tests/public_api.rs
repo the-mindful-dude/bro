@@ -327,6 +327,7 @@ fn external_hosts_can_replace_the_execution_engine_without_implementing_provider
                         operation: step.request.kind,
                         inputs: step.request.inputs.clone(),
                         parameters: step.request.parameters.clone(),
+                        idempotency_key: step.request.idempotency_key.clone(),
                     }
                 }).collect(),
             })

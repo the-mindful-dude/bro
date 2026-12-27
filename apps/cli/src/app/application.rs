@@ -270,6 +270,7 @@ mod tests {
                 Ok(ExecutionPlanPreview { version: plan.version, steps: plan.steps.iter().enumerate().map(|(i, step)| ExecutionPlanStepPreview {
                     step_index: i, provider: step.provider.clone(), operation: step.request.kind,
                     inputs: step.request.inputs.clone(), parameters: step.request.parameters.clone(),
+                        idempotency_key: step.request.idempotency_key.clone(),
                 }).collect() })
             }
             fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
@@ -326,6 +327,7 @@ mod tests {
                         operation: step.request.kind,
                         inputs: step.request.inputs.clone(),
                         parameters: step.request.parameters.clone(),
+                        idempotency_key: step.request.idempotency_key.clone(),
                     }).collect(),
                 })
             }
@@ -424,6 +426,7 @@ mod tests {
                     steps: plan.steps.iter().enumerate().map(|(index, step)| ExecutionPlanStepPreview {
                         step_index: index, provider: step.provider.clone(), operation: step.request.kind,
                         inputs: step.request.inputs.clone(), parameters: step.request.parameters.clone(),
+                        idempotency_key: step.request.idempotency_key.clone(),
                     }).collect(),
                 })
             }
@@ -602,6 +605,7 @@ mod tests {
                         operation: step.request.kind,
                         inputs: step.request.inputs.clone(),
                         parameters: step.request.parameters.clone(),
+                        idempotency_key: step.request.idempotency_key.clone(),
                     }).collect(),
                 })
             }
@@ -664,6 +668,7 @@ mod tests {
                         operation: step.request.kind,
                         inputs: step.request.inputs.clone(),
                         parameters: step.request.parameters.clone(),
+                        idempotency_key: step.request.idempotency_key.clone(),
                     }).collect(),
                 })
             }

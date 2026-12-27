@@ -359,6 +359,7 @@ mod invocation_adapter_tests {
                         operation: step.request.kind,
                         inputs: step.request.inputs.clone(),
                         parameters: step.request.parameters.clone(),
+                        idempotency_key: step.request.idempotency_key.clone(),
                     }).collect(),
                 })
             }
