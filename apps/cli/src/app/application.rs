@@ -2,6 +2,7 @@ use crate::cli::{command::Commands, list::ListManager, restore::RestoreManager, 
 use crate::output::report::CommandReport;
 use crate::utils::diagnostics::format_message;
 use crate::cli::filesystem_provider::FilesystemProvider;
+pub(crate) mod configuration;
 #[path = "application/adapters.rs"]
 mod adapters;
 use adapters::{builtin_command_adapters, builtin_invocation_adapters, BuiltinCommandHandler};
@@ -131,10 +132,7 @@ impl Application {
     /// Host adapters override built-ins. A validated command without an
     /// implementation is an explicit dispatch error, never a Clap fallback.
     pub(crate) fn execute_invocation(
-        &self,
-        invocation: &CommandInvocation,
-        _legacy: Commands,
-    ) -> anyhow::Result<CommandReport> {
+        &self) -> anyhow::Result<CommandReport> {
         if let Some(adapter) = self.invocation_adapters.get(&invocation.canonical_command) {
             return adapter(&self.context, invocation);
         }
@@ -288,7 +286,7 @@ mod tests {
         let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
             .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
         let legacy = Cli::try_parse_from(["bro", "copy", "reports/annual.csv", "archive/"])?.command;
-        let report = app.execute_invocation(&invocation, legacy)?;
+        let report = app.execute_invocation(&invocation)?;
         assert_eq!(report.exit_code, 0);
         let plans = captured.lock().unwrap();
         let step = &plans[0].steps[0];
@@ -403,7 +401,7 @@ mod tests {
             .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
         let legacy = Cli::try_parse_from(["bro", "create", "file", "must-not-exist.txt"])?.command;
 
-        let report = app.execute_invocation(&invocation, legacy)?;
+        let report = app.execute_invocation(&invocation)?;
         assert_eq!(report.exit_code, 0);
         assert_eq!(report.data.unwrap()["adapter"], "host");
         assert!(!temp.path().join("must-not-exist.txt").exists());
@@ -449,7 +447,7 @@ mod tests {
         let invocation = parse_command_tokens(&tokens, &builtin_command_catalog())
             .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
         let legacy = Cli::try_parse_from(["bro", "create", "file", "virtual.txt"])?.command;
-        let report = app.execute_invocation(&invocation, legacy)?;
+        let report = app.execute_invocation(&invocation)?;
 
         assert_eq!(report.exit_code, 0);
         let captured = requests.lock().unwrap();
@@ -466,7 +464,7 @@ mod tests {
         let typed_legacy = Cli::try_parse_from([
             "bro", "create", "virtual-job", "--kind", "queue_record",
         ])?.command;
-        app.execute_invocation(&typed_invocation, typed_legacy)?;
+        app.execute_invocation(&typed_invocation)?;
         let captured = requests.lock().unwrap();
         assert_eq!(captured.len(), 2);
         assert_eq!(captured[1].parameters["kind"], "queue_record");
@@ -490,24 +488,24 @@ mod tests {
         };
 
         let create = parse(&["create", "file", "source.txt"])?;
-        app.execute_invocation(&create, Cli::try_parse_from(["bro", "create", "file", "source.txt"])?.command)?;
+        app.execute_invocation(&create)?;
         assert!(temp.path().join("source.txt").is_file());
 
         let write = parse(&["write", "source.txt", "--content", "language-owned"])?;
-        app.execute_invocation(&write, Cli::try_parse_from(["bro", "write", "source.txt", "--content", "language-owned"])?.command)?;
+        app.execute_invocation(&write)?;
         assert_eq!(fs::read_to_string(temp.path().join("source.txt"))?, "language-owned");
 
         let copy = parse(&["copy", "source.txt", "copy.txt"])?;
-        app.execute_invocation(&copy, Cli::try_parse_from(["bro", "copy", "source.txt", "copy.txt"])?.command)?;
+        app.execute_invocation(&copy)?;
         assert_eq!(fs::read_to_string(temp.path().join("copy.txt"))?, "language-owned");
 
         let move_invocation = parse(&["move", "copy.txt", "moved.txt"])?;
-        app.execute_invocation(&move_invocation, Cli::try_parse_from(["bro", "move", "copy.txt", "moved.txt"])?.command)?;
+        app.execute_invocation(&move_invocation)?;
         assert!(!temp.path().join("copy.txt").exists());
         assert_eq!(fs::read_to_string(temp.path().join("moved.txt"))?, "language-owned");
 
         let delete = parse(&["delete", "--permanent", "moved.txt"])?;
-        app.execute_invocation(&delete, Cli::try_parse_from(["bro", "delete", "--permanent", "moved.txt"])?.command)?;
+        app.execute_invocation(&delete)?;
         assert!(!temp.path().join("moved.txt").exists());
         Ok(())
     }
@@ -530,16 +528,12 @@ mod tests {
         };
 
         let batch = parse(&["copy", "one.txt", "two.txt", "--to", "destination"])?;
-        app.execute_invocation(&batch, Cli::try_parse_from([
-            "bro", "copy", "one.txt", "two.txt", "--to", "destination",
-        ])?.command)?;
+        app.execute_invocation(&batch)?;
         assert_eq!(fs::read_to_string(temp.path().join("destination/one.txt"))?, "one");
         assert_eq!(fs::read_to_string(temp.path().join("destination/two.txt"))?, "two");
 
         let directory = parse(&["copy", "dir", "source-dir", "--to", "directory-copy"])?;
-        app.execute_invocation(&directory, Cli::try_parse_from([
-            "bro", "copy", "dir", "source-dir", "--to", "directory-copy",
-        ])?.command)?;
+        app.execute_invocation(&directory)?;
         assert_eq!(fs::read_to_string(temp.path().join("directory-copy/child.txt"))?, "child");
         Ok(())
     }
@@ -560,7 +554,7 @@ mod tests {
         let legacy = Cli::try_parse_from([
             "bro", "restore", recovery.file_name().unwrap().to_str().unwrap(),
         ])?.command;
-        let report = app.execute_invocation(&invocation, legacy)?;
+        let report = app.execute_invocation(&invocation)?;
         assert_eq!(report.exit_code, 0);
         assert_eq!(fs::read_to_string(&original)?, "restore through invocation");
         assert!(!recovery.exists());
@@ -584,12 +578,12 @@ mod tests {
         };
 
         let find = parse(&["find", "file", "needle", "."])?;
-        let find_report = app.execute_invocation(&find, Cli::try_parse_from(["bro", "find", "file", "needle", "."])?.command)?;
+        let find_report = app.execute_invocation(&find)?;
         assert_eq!(find_report.exit_code, 0);
         assert!(find_report.output.as_ref().is_some_and(|output| output.items.iter().any(|item| item.id.ends_with("item.txt"))));
 
         let list = parse(&["list", "file", "."])?;
-        let list_report = app.execute_invocation(&list, Cli::try_parse_from(["bro", "list", "file", "."])?.command)?;
+        let list_report = app.execute_invocation(&list)?;
         assert_eq!(list_report.exit_code, 0);
         assert!(list_report.output.as_ref().is_some_and(|output| output.items.iter().any(|item| item.id.ends_with("item.txt"))));
         Ok(())
@@ -957,11 +951,11 @@ mod configuration_adapter_registry_tests {
         let path = temp.path().join("bro.json");
         let application = app(path.clone());
 
-        assert_eq!(application.execute_invocation(&validated(&["config","set","recovery.retention_days","30"]), legacy(&["config","set","recovery.retention_days","30"])).unwrap().exit_code, 0);
-        let got = application.execute_invocation(&validated(&["config","get","recovery.retention_days"]), legacy(&["config","get","recovery.retention_days"])).unwrap();
+        assert_eq!(application.execute_invocation(&validated(&["config","set","recovery.retention_days","30"])).unwrap().exit_code, 0);
+        let got = application.execute_invocation(&validated(&["config","get","recovery.retention_days"])).unwrap();
         assert_eq!(got.data.as_ref().unwrap()["value"], 30);
-        assert_eq!(application.execute_invocation(&validated(&["env","set","APP_MODE","production"]), legacy(&["env","set","APP_MODE","production"])).unwrap().exit_code, 0);
-        let env = application.execute_invocation(&validated(&["env","get","APP_MODE"]), legacy(&["env","get","APP_MODE"])).unwrap();
+        assert_eq!(application.execute_invocation(&validated(&["env","set","APP_MODE","production"])).unwrap().exit_code, 0);
+        let env = application.execute_invocation(&validated(&["env","get","APP_MODE"])).unwrap();
         assert_eq!(env.data.as_ref().unwrap()["value"], "production");
 
         let persisted = ConfigFile::load(&path).unwrap();
@@ -978,7 +972,7 @@ mod configuration_adapter_registry_tests {
             report.success("host config adapter");
             Ok(report)
         });
-        let report = application.execute_invocation(&validated(&["config","list"]), legacy(&["config","list"])).unwrap();
+        let report = application.execute_invocation(&validated(&["config","list"])).unwrap();
         assert_eq!(report.messages[0].text, "host config adapter");
         assert!(!path.exists());
     }

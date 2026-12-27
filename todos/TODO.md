@@ -37,6 +37,8 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Converge source-text AST construction and shell-token compatibility parsing on the same typed command invocation model through `analyze_commands` and `parse_command_tokens`.
 - [x] Route primary CLI command segments through shared language semantic validation after Clap decoding; preserve original OS strings for execution and keep Clap as the terminal argument decoder.
 - [x] Validate pipeline producers through the same primary command schema and invocation registry as standalone commands; reject missing adapters instead of falling back to Clap execution.
+- [x] Remove the Clap compatibility argument from application invocation dispatch; validated invocations are the sole dispatch contract.
+- [x] Move config/env persistence services out of the pipeline execution module into the application configuration service.
 - [x] Allow language frontends to contribute command catalogs; compose selected catalogs in immutable language profiles, reject ambiguous command ownership, and support explicit host overrides.
 - [x] Normalize omitted command options through schema-validated defaults in the shared `CommandInvocation` model.
 - [ ] Define stable diagnostic codes, related locations, severity, and machine-readable fixes.

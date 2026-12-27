@@ -187,7 +187,7 @@ pub(super) fn builtin_invocation_adapters(
             };
             let mut state = config.lock()
                 .map_err(|_| anyhow::anyhow!("configuration state lock is poisoned"))?;
-            Ok(crate::cli::execution::execute_config_invocation(
+            Ok(crate::app::application::configuration::execute_config_invocation(
                 invocation_role(invocation, "action").unwrap_or_default(),
                 invocation_role(invocation, "key"),
                 invocation_role(invocation, "value"),
@@ -202,7 +202,7 @@ pub(super) fn builtin_invocation_adapters(
         };
         let mut state = config.lock()
             .map_err(|_| anyhow::anyhow!("configuration state lock is poisoned"))?;
-        Ok(crate::cli::execution::execute_env_invocation(
+        Ok(crate::app::application::configuration::execute_env_invocation(
             invocation_role(invocation, "action").unwrap_or_default(),
             invocation_role(invocation, "name"),
             invocation_role(invocation, "value"),
