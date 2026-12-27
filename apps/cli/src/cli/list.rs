@@ -46,6 +46,28 @@ struct ListData {
 }
 
 impl ListArgs {
+    /// Build the presentation adapter from the language-normalized positional
+    /// roles. This avoids reparsing the original CLI token stream.
+    pub(crate) fn from_invocation(
+        invocation: &platform::language::CommandInvocation,
+    ) -> anyhow::Result<Self> {
+        let values = invocation.arguments.iter().map(|argument| argument.value.as_str())
+            .collect::<Vec<_>>();
+        let (action, path) = match values.as_slice() {
+            ["file", rest @ ..] => (
+                Some(ListCommands::File { path: rest.first().map(PathBuf::from) }),
+                None,
+            ),
+            ["dir" | "directory", rest @ ..] => (
+                Some(ListCommands::Dir { path: rest.first().map(PathBuf::from) }),
+                None,
+            ),
+            [path, ..] => (None, Some(PathBuf::from(path))),
+            [] => (None, None),
+        };
+        Ok(Self { action, path })
+    }
+
     pub(crate) fn provider_request(&self, context: &AppContext) -> anyhow::Result<platform::provider::OperationRequest> {
         let path = match self.action.as_ref() {
             Some(ListCommands::File { path }) | Some(ListCommands::Dir { path }) => path.clone(),
