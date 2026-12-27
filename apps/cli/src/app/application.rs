@@ -7,7 +7,7 @@ mod adapters;
 use adapters::{builtin_command_adapters, builtin_invocation_adapters, BuiltinCommandHandler};
 use platform::provider::{ExecutionPlan, OperationRequest, PlannedOperation};
 use platform::execution::{ExecutionEngine, ProviderExecutionEngine};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use super::context::AppContext;
 use crate::language::PipelineStage;
 use platform::language::CommandInvocation;

@@ -1,4 +1,4 @@
-use super::{Application, CommandInvocationHandler, ResourceBinding};
+use super::{Application, CommandInvocationHandler};
 use crate::cli::{recover::RecoverManager, restore::RestoreManager};
 use crate::config::ConfigFile;
 use crate::output::report::CommandReport;
