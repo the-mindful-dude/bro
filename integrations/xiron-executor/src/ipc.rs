@@ -329,11 +329,20 @@ fn handle_connection(
                 write_response(&mut writer, &IpcResponse::error(request_id, "drain_timeout_ms exceeds the 10 minute limit"))?;
                 return Ok(());
             }
-            let server = XironIpcServer { session, stopping: stopping.clone() };
-            let response = server.shutdown(Duration::from_millis(drain_timeout_ms));
+            session.shutdown();
+            let drained = session.wait_for_drain(Duration::from_millis(drain_timeout_ms));
+            let health = session.health();
+            let response = XironShutdownResponse {
+                draining: !drained,
+                active_executions: health.active_executions,
+            };
+            // Publish the shutdown response before stopping the accept loop.
+            // The process supervisor may exit as soon as the serving thread
+            // returns, so the control worker must finish its final write first.
             write_response(&mut writer, &IpcResponse::Shutdown {
                 protocol_version: XIRON_IPC_PROTOCOL_VERSION, request_id, response,
             })?;
+            stopping.store(true, Ordering::Release);
         }
         IpcRequest::Cancel { request_id, .. } => {
             write_response(&mut writer, &IpcResponse::error(
@@ -369,6 +378,9 @@ fn write_response(writer: &mut UnixStream, response: &IpcResponse) -> std::io::R
     let mut bytes = serde_json::to_vec(response)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     bytes.push(b'\n');
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "IPC response exceeds 8 MiB"));
+    }
     writer.write_all(&bytes)?;
     writer.flush()
 }
@@ -538,6 +550,17 @@ mod tests {
         assert!(server.serve_unix(&path).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "preserve");
         let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn rejects_oversized_response_frames_before_writing() {
+        let (mut writer, mut reader) = UnixStream::pair().unwrap();
+        let response = IpcResponse::error("large".into(), "x".repeat(MAX_FRAME_BYTES));
+        let error = write_response(&mut writer, &response).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        assert!(bytes.is_empty());
     }
 
     #[test]
