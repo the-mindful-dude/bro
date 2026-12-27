@@ -28,19 +28,58 @@ pub struct PositionalSchema {
     pub constraint: ValueConstraint,
 }
 
+/// One named option accepted by a command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OptionSchema {
+    /// Canonical option name without leading dashes.
+    pub name: String,
+    /// Optional single-character spelling, for example `-f`.
+    pub short: Option<char>,
+    /// Additional long spellings without leading dashes.
+    pub aliases: Vec<String>,
+    pub takes_value: bool,
+    pub required: bool,
+    pub repeatable: bool,
+    pub constraint: ValueConstraint,
+    /// Canonical option names that cannot appear in the same invocation.
+    pub conflicts_with: Vec<String>,
+}
+
+impl OptionSchema {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(), short: None, aliases: Vec::new(), takes_value: false,
+            required: false, repeatable: false, constraint: ValueConstraint::Any,
+            conflicts_with: Vec::new(),
+        }
+    }
+
+    pub fn short(mut self, short: char) -> Self { self.short = Some(short); self }
+    pub fn alias(mut self, alias: impl Into<String>) -> Self { self.aliases.push(alias.into()); self }
+    pub fn takes_value(mut self, constraint: ValueConstraint) -> Self {
+        self.takes_value = true; self.constraint = constraint; self
+    }
+    pub fn required(mut self) -> Self { self.required = true; self }
+    pub fn repeatable(mut self) -> Self { self.repeatable = true; self }
+    pub fn conflicts_with(mut self, name: impl Into<String>) -> Self {
+        self.conflicts_with.push(name.into()); self
+    }
+}
+
 /// Declarative syntax contract for one command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandSchema {
     pub name: String,
     pub aliases: Vec<String>,
     pub positionals: Vec<PositionalSchema>,
+    pub options: Vec<OptionSchema>,
     /// When true, values after the declared positionals are accepted.
     pub variadic: bool,
 }
 
 impl CommandSchema {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), aliases: Vec::new(), positionals: Vec::new(), variadic: false }
+        Self { name: name.into(), aliases: Vec::new(), positionals: Vec::new(), options: Vec::new(), variadic: false }
     }
 
     pub fn positional(
@@ -55,6 +94,11 @@ impl CommandSchema {
 
     pub fn alias(mut self, alias: impl Into<String>) -> Self {
         self.aliases.push(alias.into());
+        self
+    }
+
+    pub fn option(mut self, option: OptionSchema) -> Self {
+        self.options.push(option);
         self
     }
 
@@ -139,12 +183,21 @@ pub struct ValidatedArgument {
     pub range: TextRange,
 }
 
+/// A validated option and its optional value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidatedOption {
+    pub name: String,
+    pub value: Option<String>,
+    pub range: TextRange,
+}
+
 /// A command invocation validated against a registered schema.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandInvocation {
     pub command: String,
     pub canonical_command: String,
     pub arguments: Vec<ValidatedArgument>,
+    pub options: Vec<ValidatedOption>,
     pub range: TextRange,
 }
 
@@ -165,24 +218,127 @@ pub fn validate_command_stage(
         )]);
     };
 
-    let values = stage.arguments.iter().map(|argument| match argument {
-        crate::AstArgument::Positional { value } => Some(value),
-        crate::AstArgument::Option { .. } | crate::AstArgument::EndOfOptions { .. } => None,
-    }).collect::<Vec<_>>();
+    let mut positional_values = Vec::new();
+    let mut option_values: BTreeMap<String, Vec<ValidatedOption>> = BTreeMap::new();
+    let mut diagnostics = Vec::new();
+    let mut options_enabled = true;
+    let mut index = 0usize;
 
-    if values.iter().any(Option::is_none) {
-        return Err(vec![Diagnostic::error(
-            "SEM_UNSUPPORTED_COMMAND_OPTION",
-            "this command schema does not declare options",
-            stage.range,
-            Some("Declare supported options in the command schema before using them."),
-        )]);
+    while index < stage.arguments.len() {
+        match &stage.arguments[index] {
+            crate::AstArgument::EndOfOptions { .. } => {
+                options_enabled = false;
+                index += 1;
+            }
+            crate::AstArgument::Positional { value } => {
+                positional_values.push(value);
+                index += 1;
+            }
+            crate::AstArgument::Option { name, spelling, inline_value, range } if options_enabled => {
+                let option = schema.options.iter().find(|candidate| {
+                    candidate.name == *name || candidate.aliases.iter().any(|alias| alias == name)
+                        || candidate.short.is_some_and(|short| name == &short.to_string())
+                });
+                let Some(option) = option else {
+                    diagnostics.push(Diagnostic::error(
+                        "SEM_UNKNOWN_COMMAND_OPTION",
+                        format!("unknown option '{spelling}' for command '{}'", schema.name),
+                        *range,
+                        Some("Declare this option in the command schema or remove it."),
+                    ));
+                    index += 1;
+                    continue;
+                };
+                let value = if option.takes_value {
+                    if let Some(value) = inline_value {
+                        Some(value)
+                    } else if let Some(crate::AstArgument::Positional { value }) = stage.arguments.get(index + 1) {
+                        index += 1;
+                        Some(value)
+                    } else {
+                        diagnostics.push(Diagnostic::error(
+                            "SEM_OPTION_VALUE_REQUIRED",
+                            format!("option '--{}' requires a value", option.name),
+                            *range,
+                            Some("Provide the option value after the option or use --name=value."),
+                        ));
+                        None
+                    }
+                } else {
+                    if inline_value.is_some() {
+                        diagnostics.push(Diagnostic::error(
+                            "SEM_OPTION_VALUE_UNEXPECTED",
+                            format!("option '--{}' does not accept a value", option.name),
+                            *range,
+                            None,
+                        ));
+                    }
+                    None
+                };
+                let occurrences = option_values.entry(option.name.clone()).or_default();
+                if !option.repeatable && !occurrences.is_empty() {
+                    diagnostics.push(Diagnostic::error(
+                        "SEM_DUPLICATE_OPTION",
+                        format!("option '--{}' may only be specified once", option.name),
+                        *range,
+                        None,
+                    ));
+                }
+                if let Some(value) = value {
+                    if let Err(message) = validate_value(&option.constraint, &value.value) {
+                        diagnostics.push(Diagnostic::error(
+                            "SEM_INVALID_OPTION_VALUE",
+                            format!("invalid value for '--{}': {message}", option.name),
+                            value.range,
+                            None,
+                        ));
+                    }
+                }
+                occurrences.push(ValidatedOption {
+                    name: option.name.clone(),
+                    value: value.map(|value| value.value.clone()),
+                    range: *range,
+                });
+                index += 1;
+            }
+            crate::AstArgument::Option { .. } => {
+                // An option-like token following -- is positional by syntax;
+                // AST producers normally encode it as Positional already.
+                index += 1;
+            }
+        }
     }
 
-    let values = values.into_iter().flatten().collect::<Vec<_>>();
+    for option in &schema.options {
+        let occurrences = option_values.get(&option.name);
+        if option.required && occurrences.is_none_or(Vec::is_empty) {
+            diagnostics.push(Diagnostic::error(
+                "SEM_REQUIRED_OPTION",
+                format!("required option '--{}' is missing", option.name),
+                stage.range,
+                None,
+            ));
+        }
+        if occurrences.is_some_and(|values| !option.repeatable && values.len() > 1) {
+            // The occurrence diagnostic above carries the exact second range.
+        }
+        if occurrences.is_some_and(|values| !values.is_empty()) {
+            for conflict in &option.conflicts_with {
+                if option_values.get(conflict).is_some_and(|values| !values.is_empty()) {
+                    diagnostics.push(Diagnostic::error(
+                        "SEM_CONFLICTING_OPTIONS",
+                        format!("'--{}' conflicts with '--{}'", option.name, conflict),
+                        values[0].range,
+                        None,
+                    ));
+                }
+            }
+        }
+    }
+
     let required = schema.positionals.iter().filter(|argument| argument.required).count();
     let maximum = if schema.variadic { usize::MAX } else { schema.positionals.len() };
-    if values.len() < required || values.len() > maximum {
+    if positional_values.len() < required || positional_values.len() > maximum {
         let expected = if schema.variadic {
             format!("{required} or more")
         } else if required == schema.positionals.len() {
@@ -190,21 +346,19 @@ pub fn validate_command_stage(
         } else {
             format!("{required} to {}", schema.positionals.len())
         };
-        return Err(vec![Diagnostic::error(
+        diagnostics.push(Diagnostic::error(
             "SEM_COMMAND_ARITY",
             format!(
                 "command '{}' expects {expected} positional arguments but received {}",
-                schema.name,
-                values.len()
+                schema.name, positional_values.len()
             ),
             stage.range,
             Some("Check the command's required and optional arguments."),
-        )]);
+        ));
     }
 
-    let mut arguments = Vec::with_capacity(values.len());
-    let mut diagnostics = Vec::new();
-    for (index, value) in values.iter().enumerate() {
+    let mut arguments = Vec::with_capacity(positional_values.len());
+    for (index, value) in positional_values.iter().enumerate() {
         let Some(argument_schema) = schema.positionals.get(index) else {
             arguments.push(ValidatedArgument {
                 name: format!("argument_{}", index + 1),
@@ -234,6 +388,7 @@ pub fn validate_command_stage(
             command: stage.command.clone(),
             canonical_command: schema.name.clone(),
             arguments,
+            options: option_values.into_values().flatten().collect(),
             range: stage.range,
         })
     } else {
@@ -273,6 +428,19 @@ fn validate_identifier(value: &str) -> Result<(), String> {
 }
 
 
+fn split_token_option(value: &str) -> Option<(&str, Option<&str>)> {
+    let stripped = value.strip_prefix("--").or_else(|| {
+        let short = value.strip_prefix('-')?;
+        (!short.is_empty() && short.as_bytes()[0].is_ascii_alphabetic()).then_some(short)
+    })?;
+    if stripped.is_empty() { return None; }
+    match stripped.split_once('=') {
+        Some((name, value)) if !name.is_empty() => Some((name, Some(value))),
+        Some(_) => None,
+        None => Some((stripped, None)),
+    }
+}
+
 /// Validate a shell-tokenized command invocation using the same schema model
 /// used by source AST semantic analysis. Token strings are supplied without
 /// shell expansion; hosts remain responsible for their own quoting rules.
@@ -288,18 +456,39 @@ pub fn parse_command_tokens(
             Some("Provide a command name."),
         )]);
     };
-    let mut offset = 0usize;
+    let mut offset = command.len() + 1;
     let mut arguments = Vec::with_capacity(tokens.len().saturating_sub(1));
+    let mut options_enabled = true;
     for value in tokens.iter().skip(1) {
         let start = offset;
         offset += value.len();
-        arguments.push(crate::AstArgument::Positional {
-            value: crate::AstValue {
-                value: value.clone(),
-                token_kind: crate::TokenKind::Word,
+        if options_enabled && value == "--" {
+            arguments.push(crate::AstArgument::EndOfOptions { range: TextRange::new(start, offset) });
+        } else if options_enabled {
+            if let Some((name, inline)) = split_token_option(value) {
+                arguments.push(crate::AstArgument::Option {
+                    name: name.to_owned(),
+                    spelling: value.clone(),
+                    inline_value: inline.map(|inline| crate::AstValue {
+                        value: inline.to_owned(),
+                        token_kind: crate::TokenKind::Word,
+                        range: TextRange::new(start + value.find('=').unwrap_or(value.len()) + 1, offset),
+                    }),
+                    range: TextRange::new(start, offset),
+                });
+            } else {
+                arguments.push(crate::AstArgument::Positional { value: crate::AstValue {
+                    value: value.clone(), token_kind: crate::TokenKind::Word,
+                    range: TextRange::new(start, offset),
+                }});
+            }
+        } else {
+            arguments.push(crate::AstArgument::Positional { value: crate::AstValue {
+                value: value.clone(), token_kind: crate::TokenKind::Word,
                 range: TextRange::new(start, offset),
-            },
-        });
+            }});
+        }
+        if value == "--" { options_enabled = false; }
         offset += 1;
     }
     let stage = AstStage {
@@ -312,28 +501,42 @@ pub fn parse_command_tokens(
     validate_command_stage(&stage, catalog)
 }
 
-/// Built-in syntax contracts for Bro's composable pipeline stages.
-pub fn builtin_pipeline_catalog() -> CommandCatalog {
+/// Built-in syntax contracts for Bro's composable pipeline stages and primary CLI commands.
+pub fn builtin_command_catalog() -> CommandCatalog {
     use ValueConstraint::*;
-    let mut catalog = CommandCatalog::default();
+    let mut catalog = builtin_pipeline_catalog();
     let schemas = [
-        CommandSchema::new("copy").positional("operation", true, Literal("to".into()))
-            .positional("destination", true, NonEmpty),
-        CommandSchema::new("move").positional("operation", true, Literal("to".into()))
-            .positional("destination", true, NonEmpty),
-        CommandSchema::new("delete").positional("kind", false, ResourceKind),
-        CommandSchema::new("create").positional("kind", true, ResourceKind)
-            .positional("name", true, NonEmpty),
-        CommandSchema::new("write").positional("target", true, Literal("file".into()))
-            .positional("content", true, Any),
-        CommandSchema::new("take").positional("count", true, UnsignedInteger),
-        CommandSchema::new("skip").positional("count", true, UnsignedInteger),
-        CommandSchema::new("reverse"),
-        CommandSchema::new("sort").positional("field", true, SortField)
-            .positional("direction", false, SortDirection),
+        CommandSchema::new("create")
+            .positional("path", true, NonEmpty).variadic(),
+        CommandSchema::new("copy")
+            .positional("source", true, NonEmpty).variadic()
+            .option(OptionSchema::new("to").short('t').takes_value(NonEmpty)),
+        CommandSchema::new("move")
+            .positional("source", true, NonEmpty).variadic()
+            .option(OptionSchema::new("to").short('t').takes_value(NonEmpty)),
+        CommandSchema::new("delete")
+            .positional("path", true, NonEmpty).variadic()
+            .option(OptionSchema::new("permanent")),
+        CommandSchema::new("find")
+            .positional("query", false, Any)
+            .positional("search-from", false, Any)
+            .option(OptionSchema::new("auto")),
+        CommandSchema::new("list").positional("path", false, Any),
+        CommandSchema::new("write")
+            .positional("path", true, NonEmpty).variadic()
+            .option(OptionSchema::new("content").short('c').takes_value(NonEmpty).required()),
+        CommandSchema::new("restore").positional("path", true, NonEmpty),
+        CommandSchema::new("recover").positional("path", false, Any),
+        CommandSchema::new("config").positional("action", true, NonEmpty)
+            .positional("key", false, Any).positional("value", false, Any),
+        CommandSchema::new("env").positional("action", true, NonEmpty)
+            .positional("name", false, Any).positional("value", false, Any),
+        CommandSchema::new("completions").positional("shell", false, Any),
     ];
+    // Replace pipeline signatures where the primary CLI command has a broader
+    // top-level grammar. Pipeline parsing retains its dedicated catalog.
     for schema in schemas {
-        catalog.register(schema).expect("built-in command schemas are valid");
+        catalog.replace(schema).expect("built-in command schemas are valid");
     }
     catalog
 }
