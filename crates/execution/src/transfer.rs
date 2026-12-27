@@ -10,7 +10,7 @@ use provider::{
     ExecutionPlan, OperationKind, OperationRequest, PlannedOperation, ResourcePayload,
 };
 use resource::ResourceDescriptor;
-use anyhow::{Context, bail};
+use anyhow::Context;
 
 /// Source and destination resources for a provider-neutral content copy.
 #[derive(Debug, Clone)]
@@ -119,8 +119,9 @@ pub fn transfer_resource_content(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::bail;
     use provider::{
-        ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult,
+        ExecutionPlanPreview, ExecutionStepResult,
         ProviderCapabilities, ProviderExecutionOutput, ResourceProvider,
     };
     use std::collections::BTreeMap;
@@ -162,7 +163,7 @@ mod tests {
                 }).collect(),
                 OperationKind::Write => {
                     anyhow::ensure!(self.payload_write, "provider does not accept content writes");
-                    let mut resources = self.resources.lock().unwrap();
+                    let resources = self.resources.lock().unwrap();
                     let mut content = self.content.lock().unwrap();
                     for payload in &operation.request.payloads {
                         anyhow::ensure!(resources.contains_key(&payload.resource_id), "destination resource does not exist");
