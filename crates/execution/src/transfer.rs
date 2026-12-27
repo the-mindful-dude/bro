@@ -151,7 +151,8 @@ mod tests {
         fn id(&self) -> &str { self.id }
         fn capabilities(&self) -> ProviderCapabilities {
             let operations = if self.payload_write { vec![OperationKind::Write] } else { vec![OperationKind::Read] };
-            ProviderCapabilities::new(operations).with_payload_write(self.payload_write)
+            let capabilities = ProviderCapabilities::new(operations);
+            if self.payload_write { capabilities.with_payload_write() } else { capabilities }
         }
         fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
             match operation.request.kind {
