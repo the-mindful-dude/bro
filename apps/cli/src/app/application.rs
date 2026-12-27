@@ -291,6 +291,7 @@ mod tests {
     use crate::cli::command::{Cli, Commands};
     use crate::utils::ui::Ui;
     use clap::Parser;
+    use std::fs;
     use std::path::PathBuf;
     use tempfile::tempdir;
 
