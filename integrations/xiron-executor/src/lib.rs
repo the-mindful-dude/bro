@@ -231,6 +231,21 @@ impl XironExecutorAdapter {
         self.execute_with_cancellation(context, params, None)
     }
 
+    /// Convert a native Xiron request context and execute it in one
+    /// validated boundary operation. Transport hosts should prefer this over
+    /// manually constructing XironExecutionContext.
+    pub fn execute_request(
+        &self,
+        request: XironExecutorRequestContext,
+        params: &Value,
+        cancellation: Option<CancellationToken>,
+    ) -> XironExecutorResponse {
+        match XironExecutionContext::try_from(request) {
+            Ok(context) => self.execute_with_cancellation(&context, params, cancellation),
+            Err(error) => XironExecutorResponse::failure(format!("{error:#}"), None),
+        }
+    }
+
     /// Variant for hosts that can propagate Xiron cancellation.
     pub fn execute_with_cancellation(
         &self,
@@ -619,6 +634,35 @@ mod tests {
         assert_eq!(resumed.resume.as_ref().unwrap().payload["approved"], json!(true));
         assert_eq!(resumed.resume.as_ref().unwrap().payload["reviewer"], json!("ops"));
         assert_eq!(resumed.logical_operation_id, initial.logical_operation_id);
+    }
+
+    #[test]
+    fn execute_request_converts_native_context_and_derives_delivery_scoped_key() {
+        let engine = Arc::new(RecordingEngine::new());
+        let adapter = XironExecutorAdapter::new(engine.clone());
+        let request = XironExecutorRequestContext {
+            execution_id: "exec-native".into(),
+            correlation_id: "corr-native".into(),
+            attempt_id: "attempt-native".into(),
+            logical_operation_id: "logical-native".into(),
+            timeout_ms: 5000,
+            resume: Some(XironResumeRequest {
+                cause: "signal".into(),
+                signal_name: "approval".into(),
+                delivery_id: "delivery-native".into(),
+                payload: BTreeMap::from([("approved".into(), json!(true))]),
+            }),
+        };
+        let response = adapter.execute_request(
+            request,
+            &params("execute", Some(create_plan()), None),
+            None,
+        );
+        assert!(response.is_success(), "{:?}", response.error);
+        let plan = engine.last_plan.lock().unwrap().clone().unwrap();
+        let key = plan.steps[0].request.idempotency_key.as_deref().unwrap();
+        assert!(key.contains("logical-native"));
+        assert!(key.contains("delivery-native"));
     }
 
     #[test]
