@@ -125,10 +125,7 @@ func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
  if binary=="" { t.Skip("BRO_XIRON_TEST_HOST_BIN is set by the cross-language CI job") }
  socketPath:=filepath.Join(t.TempDir(),"native-host.sock")
  command:=exec.Command(binary,socketPath)
- if output,err:=command.CombinedOutput();err!=nil { t.Fatalf("start Rust host: %v: %s",err,output) }
  wait:=make(chan error,1)
- // Command.Start is used separately so the process can serve multiple IPC calls.
- command=exec.Command(binary,socketPath)
  if err:=command.Start();err!=nil { t.Fatalf("start Rust host process: %v",err) }
  go func(){wait<-command.Wait()}()
  defer func(){
@@ -141,15 +138,14 @@ func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
   handler,err=NewUnixHandler(socketPath,Capabilities{Cancellation:true,Suspend:true})
   if err==nil {
    ctx,cancel:=context.WithTimeout(context.Background(),time.Second)
-   _,err=handler.bridge.Initialize(ctx,InitializeRequest{ProtocolVersion:ProtocolV1})
+   initialized,err=handler.initialize(ctx,ProtocolV1,map[string]string{"host":"go-integration-test"})
    cancel()
    if err==nil { break }
   }
   time.Sleep(10*time.Millisecond)
  }
  if err!=nil { t.Fatalf("initialize Rust host: %v",err) }
- initialized,err:=handler.initialize(context.Background(),ProtocolV1,map[string]string{"host":"go-integration-test"})
- if err!=nil { t.Fatal(err) }
+ if err!=nil { t.Fatalf("initialize Rust host: %v",err) }
  if len(initialized.Features)!=2 { t.Fatalf("negotiated features=%v",initialized.Features) }
  if err:=handler.health(context.Background());err!=nil { t.Fatalf("health: %v",err) }
 
@@ -184,10 +180,10 @@ func TestNativeGoHandlerToRustHostProcess(t *testing.T) {
  if !ok||len(steps)!=1 { t.Fatalf("steps=%#v",output.Result["steps"]) }
  step,ok:=steps[0].(map[string]any)
  if !ok { t.Fatalf("step=%#v",steps[0]) }
- requestWire,ok:=step["request"].(map[string]any)
- if !ok { t.Fatalf("step request=%#v",step) }
- if key,ok:=requestWire["idempotency_key"].(string);!ok||key=="" {
-  t.Fatalf("delivery-aware idempotency key missing: %#v",requestWire)
+ metadata,ok:=step["metadata"].(map[string]any)
+ if !ok { t.Fatalf("step metadata=%#v",step) }
+ if key,ok:=metadata["idempotency_key"].(string);!ok||key=="" {
+  t.Fatalf("delivery-aware idempotency key missing from engine result: %#v",metadata)
  }
 
  ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second)

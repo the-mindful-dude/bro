@@ -47,7 +47,7 @@ impl ExecutionEngine for TestHostEngine {
             provider: step.provider.clone(),
             output: step.request.inputs.clone(),
             payloads: Vec::new(),
-            metadata: None,
+            metadata: Some(serde_json::json!({"idempotency_key": step.request.idempotency_key})),
         }).collect())
     }
 
