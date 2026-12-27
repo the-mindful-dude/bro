@@ -89,7 +89,7 @@ pub(crate) fn run_cli() -> ExitCode {
                     let application = Application::new(context);
                     match primary_invocation.as_ref() {
                         Some(invocation) => application.execute_invocation(invocation),
-                        None => CommandReport::failure("command did not produce a validated language invocation"),
+                        None => Ok(CommandReport::failure("command did not produce a validated language invocation")),
                     }.unwrap_or_else(|error| CommandReport::failure(format_error(&error)))
                 }
             },

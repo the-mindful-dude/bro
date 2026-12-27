@@ -100,7 +100,8 @@ mod tests {
     use crate::output::filesystem::{ResourceRef, ResourceType};
     use serde_json::{Value, json};
     use crate::language::{MatchOperator, PipelineStage, SortDirection, SortField, WhereExpr, WherePredicate, parse_age, parse_size, split_pipeline};
-    use crate::cli::execution::{execute_config_invocation, execute_env_invocation, resources_from_report, selection_report, execute_pipeline};
+    use crate::app::application::configuration::{execute_config_invocation, execute_env_invocation};
+    use crate::cli::execution::{resources_from_report, selection_report, execute_pipeline};
 
     #[test]
     fn where_filters_provider_defined_attributes_and_opaque_locations() -> anyhow::Result<()> {
