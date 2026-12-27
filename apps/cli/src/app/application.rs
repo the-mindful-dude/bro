@@ -65,12 +65,22 @@ impl Application {
             }
             "copy" | "move" => {
                 let (kind, raw_sources) = split_kind(&arguments);
-                let destination = match option("to") {
-                    Some(value) => value,
-                    None if raw_sources.len() == 2 => raw_sources[1],
-                    None => anyhow::bail!("provide --to/-t when copying or moving multiple sources"),
+                // The language schema assigns the destination role when --to is
+                // absent. With --to present, every positional is a source.
+                let destination = option("to").or_else(|| {
+                    invocation.arguments.iter()
+                        .find(|argument| argument.name == "destination")
+                        .map(|argument| argument.value.as_str())
+                }).context("copy/move requires a destination path or --to/-t")?;
+                let sources = if option("to").is_some() {
+                    raw_sources
+                } else {
+                    let source = invocation.arguments.iter()
+                        .find(|argument| argument.name == "source")
+                        .map(|argument| argument.value.as_str())
+                        .context("copy/move requires a source path")?;
+                    std::slice::from_ref(&source)
                 };
-                let sources = if option("to").is_some() { raw_sources } else { &raw_sources[..1] };
                 anyhow::ensure!(!sources.is_empty(), "provide at least one source path");
                 let inputs = sources.iter().map(|source| {
                     let path = self.context.resolve_path(source);
