@@ -2,7 +2,8 @@ use crate::cli::{command::Commands, list::ListManager, restore::RestoreManager, 
 use crate::output::report::CommandReport;
 use crate::utils::diagnostics::format_message;
 use crate::cli::filesystem_provider::FilesystemProvider;
-use platform::provider::{ExecutionPlan, OperationRequest, PlannedOperation};
+use platform::provider::{ExecutionPlan, OperationKind, OperationRequest, PlannedOperation};
+use anyhow::Context;
 use platform::execution::{ExecutionEngine, ProviderExecutionEngine};
 use std::sync::Arc;
 use super::context::AppContext;
@@ -248,6 +249,68 @@ mod tests {
             recursive: false, yes: true, json: true, dry_run,
             excludes: vec![], exclude_defaults: false, ui: Ui::new(true, false),
         }
+    }
+
+    #[test]
+    fn language_invocations_drive_create_write_copy_move_and_delete_execution() -> anyhow::Result<()> {
+        use platform::language::{builtin_command_catalog, parse_command_tokens};
+
+        let temp = tempdir()?;
+        let ctx = context(temp.path().to_path_buf(), true, false);
+        let app = Application::new(ctx);
+        let parse = |tokens: &[&str]| -> anyhow::Result<CommandInvocation> {
+            let values = tokens.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
+            parse_command_tokens(&values, &builtin_command_catalog())
+                .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))
+        };
+
+        let create = parse(&["create", "file", "source.txt"])?;
+        app.execute_invocation(&create, Cli::try_parse_from(["bro", "create", "file", "source.txt"])?.command)?;
+        assert!(temp.path().join("source.txt").is_file());
+
+        let write = parse(&["write", "source.txt", "--content", "language-owned"])?;
+        app.execute_invocation(&write, Cli::try_parse_from(["bro", "write", "source.txt", "--content", "language-owned"])?.command)?;
+        assert_eq!(fs::read_to_string(temp.path().join("source.txt"))?, "language-owned");
+
+        let copy = parse(&["copy", "source.txt", "copy.txt"])?;
+        app.execute_invocation(&copy, Cli::try_parse_from(["bro", "copy", "source.txt", "copy.txt"])?.command)?;
+        assert_eq!(fs::read_to_string(temp.path().join("copy.txt"))?, "language-owned");
+
+        let move_invocation = parse(&["move", "copy.txt", "moved.txt"])?;
+        app.execute_invocation(&move_invocation, Cli::try_parse_from(["bro", "move", "copy.txt", "moved.txt"])?.command)?;
+        assert!(!temp.path().join("copy.txt").exists());
+        assert_eq!(fs::read_to_string(temp.path().join("moved.txt"))?, "language-owned");
+
+        let delete = parse(&["delete", "--permanent", "moved.txt"])?;
+        app.execute_invocation(&delete, Cli::try_parse_from(["bro", "delete", "--permanent", "moved.txt"])?.command)?;
+        assert!(!temp.path().join("moved.txt").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn language_invocations_drive_find_and_list_without_clap_argument_reinterpretation() -> anyhow::Result<()> {
+        use platform::language::{builtin_command_catalog, parse_command_tokens};
+
+        let temp = tempdir()?;
+        fs::create_dir(temp.path().join("nested"))?;
+        fs::write(temp.path().join("nested/item.txt"), "needle")?;
+        let app = Application::new(context(temp.path().to_path_buf(), false, false));
+        let parse = |tokens: &[&str]| -> anyhow::Result<CommandInvocation> {
+            let values = tokens.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
+            parse_command_tokens(&values, &builtin_command_catalog())
+                .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))
+        };
+
+        let find = parse(&["find", "file", "needle", "."])?;
+        let find_report = app.execute_invocation(&find, Cli::try_parse_from(["bro", "find", "file", "needle", "."])?.command)?;
+        assert_eq!(find_report.exit_code, 0);
+        assert!(find_report.output.as_ref().is_some_and(|output| output.items.iter().any(|item| item.id.ends_with("item.txt"))));
+
+        let list = parse(&["list", "file", "."])?;
+        let list_report = app.execute_invocation(&list, Cli::try_parse_from(["bro", "list", "file", "."])?.command)?;
+        assert_eq!(list_report.exit_code, 0);
+        assert!(list_report.output.as_ref().is_some_and(|output| output.items.iter().any(|item| item.id.ends_with("item.txt"))));
+        Ok(())
     }
 
     #[test]
