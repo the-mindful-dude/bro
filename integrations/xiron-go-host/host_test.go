@@ -1,7 +1,9 @@
 package xironhost
 
 import (
+ "bufio"
  "context"
+ "encoding/json"
  "errors"
  "os"
  "os/exec"
