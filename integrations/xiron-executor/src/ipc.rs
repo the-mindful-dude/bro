@@ -7,7 +7,7 @@
 use crate::{
     CancellationToken, XironExecutorRequestContext, XironExecutorResponse,
     XironHealthResponse, XironInitializeRequest, XironInitializeResponse,
-    XironShutdownResponse, XironExecutorSession, XironResumeRequest,
+    XironShutdownResponse, XironExecutorSession,
     XIRON_IPC_PROTOCOL_VERSION,
 };
 use anyhow::Context;
