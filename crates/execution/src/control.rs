@@ -4,35 +4,15 @@
 //! cancellation tokens and monotonic deadlines describe one execution attempt,
 //! not the durable meaning of the plan.
 
-use provider::OperationKind;
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::{Duration, Instant},
-};
+use provider::{OperationKind, ProviderOperationControl, ProviderStopReason};
+pub use provider::CancellationToken;
+use std::{sync::Arc, time::{Duration, Instant}};
 
 /// Why an execution attempt stopped before completing its plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionStopReason {
     Cancelled,
     DeadlineExceeded,
-}
-
-/// A cloneable cooperative cancellation handle.
-#[derive(Debug, Clone, Default)]
-pub struct CancellationToken {
-    cancelled: Arc<AtomicBool>,
-}
-
-impl CancellationToken {
-    pub fn new() -> Self { Self::default() }
-
-    /// Request cancellation. In-flight provider calls must cooperate separately.
-    pub fn cancel(&self) { self.cancelled.store(true, Ordering::Release); }
-
-    pub fn is_cancelled(&self) -> bool { self.cancelled.load(Ordering::Acquire) }
 }
 
 /// Lifecycle events emitted by an execution attempt.
@@ -58,16 +38,15 @@ pub trait ExecutionEventSink: Send + Sync {
 /// thread; deadlines use monotonic time and cannot be serialized.
 #[derive(Clone, Default)]
 pub struct ExecutionControl {
-    cancellation: CancellationToken,
-    deadline: Option<Instant>,
+    provider_control: ProviderOperationControl,
     event_sink: Option<Arc<dyn ExecutionEventSink>>,
 }
 
 impl std::fmt::Debug for ExecutionControl {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("ExecutionControl")
-            .field("cancelled", &self.cancellation.is_cancelled())
-            .field("has_deadline", &self.deadline.is_some())
+            .field("cancelled", &self.provider_control.is_cancelled())
+            .field("has_deadline", &self.provider_control.deadline().is_some())
             .field("has_event_sink", &self.event_sink.is_some())
             .finish()
     }
@@ -77,17 +56,17 @@ impl ExecutionControl {
     pub fn new() -> Self { Self::default() }
 
     pub fn with_cancellation(mut self, token: CancellationToken) -> Self {
-        self.cancellation = token;
+        self.provider_control = self.provider_control.with_cancellation(token);
         self
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.deadline = Some(Instant::now() + timeout);
+        self.provider_control = self.provider_control.with_timeout(timeout);
         self
     }
 
     pub fn with_deadline(mut self, deadline: Instant) -> Self {
-        self.deadline = Some(deadline);
+        self.provider_control = self.provider_control.with_deadline(deadline);
         self
     }
 
@@ -96,24 +75,22 @@ impl ExecutionControl {
         self
     }
 
-    pub fn cancellation_token(&self) -> CancellationToken { self.cancellation.clone() }
+    pub fn cancellation_token(&self) -> CancellationToken { self.provider_control.cancellation_token() }
+
+    pub fn provider_control(&self) -> &ProviderOperationControl { &self.provider_control }
 
     pub fn stop_reason(&self) -> Option<ExecutionStopReason> {
-        if self.cancellation.is_cancelled() {
-            Some(ExecutionStopReason::Cancelled)
-        } else if self.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            Some(ExecutionStopReason::DeadlineExceeded)
-        } else {
-            None
+        match self.provider_control.stop_reason() {
+            Some(ProviderStopReason::Cancelled) => Some(ExecutionStopReason::Cancelled),
+            Some(ProviderStopReason::DeadlineExceeded) => Some(ExecutionStopReason::DeadlineExceeded),
+            None => None,
         }
     }
 
     pub(crate) fn check(&self) -> anyhow::Result<()> {
-        match self.stop_reason() {
-            Some(ExecutionStopReason::Cancelled) => anyhow::bail!("execution cancelled"),
-            Some(ExecutionStopReason::DeadlineExceeded) => anyhow::bail!("execution deadline exceeded"),
-            None => Ok(()),
-        }
+        self.provider_control.check().map_err(|error| anyhow::anyhow!(
+            "execution control stopped the attempt: {error}"
+        ))
     }
 
     pub(crate) fn emit(&self, event: ExecutionEvent) {
