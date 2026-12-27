@@ -29,10 +29,12 @@ The governing design is [docs/architecture/README.md](../docs/architecture/READM
 
 Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](https://github.com/the-mindful-dude/bro/issues/4), [#6](https://github.com/the-mindful-dude/bro/issues/6)
 
-- [ ] Finish command-specific AST nodes for every built-in command and pipeline stage.
-- [ ] Move all remaining command-specific grammar and semantic validation into language; the shared `where` predicate grammar is now consumed by both source analysis and the CLI compatibility adapter.
-- [x] Make shell-token `where` parsing a compatibility input adapter over the shared language grammar; finish routing command and pipeline syntax through the shared AST.
-- [ ] Route all CLI command and pipeline interpretation through the same parsed and semantically validated structures returned to editor clients; the `where` predicate grammar now shares one implementation.
+- [ ] Finish command-specific AST nodes for every primary command and pipeline stage; pipeline schemas currently validate positional arguments, while option schemas and primary command schemas remain open.
+- [ ] Move all remaining command-specific grammar and semantic validation into language; `where` and composable pipeline stage validation now use language-owned contracts.
+- [x] Make shell-token `where` parsing a compatibility input adapter over the shared language grammar.
+- [x] Add language-owned command schemas and semantic validation for composable pipeline stages; route the CLI pipeline adapter through those schemas.
+- [ ] Converge source-text AST construction and shell-token compatibility parsing on the same typed command invocation model.
+- [ ] Route primary CLI command interpretation through the same parsed and semantically validated structures returned to editor clients; pipeline schemas and `where` grammar are already shared.
 - [ ] Define stable diagnostic codes, related locations, severity, and machine-readable fixes.
 - [ ] Add valid, invalid, and incomplete golden fixtures for every command family.
 - [ ] Prove CLI and editor analysis agree for the same source programs.
