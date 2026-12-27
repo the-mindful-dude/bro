@@ -147,6 +147,23 @@ mod language_schema_tests {
     }
 
     #[test]
+    fn cli_accepts_provider_defined_kind_filters() {
+        for args in [
+            &["create", "jobs", "--kind", "queue_record"][..],
+            &["copy", "jobs/1", "backup/1", "--kind", "queue_record"][..],
+            &["move", "jobs/1", "backup/1", "--kind", "queue_record"][..],
+            &["delete", "jobs/1", "--kind", "queue_record"][..],
+            &["find", "running", ".", "--kind", "queue_record"][..],
+            &["list", ".", "--kind", "queue_record"][..],
+        ] {
+            assert!(validate_primary_command(&args(args)).is_ok(), "{args:?}");
+            let mut argv = vec!["bro".to_owned()];
+            argv.extend(args.iter().map(|value| (*value).to_owned()));
+            assert!(Cli::try_parse_from(argv).is_ok(), "{args:?}");
+        }
+    }
+
+    #[test]
     fn cli_uses_profile_resolved_canonical_command_identity() {
         let invocation = validate_primary_command(&args(&["copy", "source", "-t", "target"])).unwrap();
         assert_eq!(invocation.command, "copy");
