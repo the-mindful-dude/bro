@@ -148,7 +148,7 @@ mod language_schema_tests {
 
     #[test]
     fn cli_accepts_provider_defined_kind_filters() {
-        for args in [
+        for command_args in [
             &["create", "jobs", "--kind", "queue_record"][..],
             &["copy", "jobs/1", "backup/1", "--kind", "queue_record"][..],
             &["move", "jobs/1", "backup/1", "--kind", "queue_record"][..],
@@ -156,10 +156,10 @@ mod language_schema_tests {
             &["find", "running", ".", "--kind", "queue_record"][..],
             &["list", ".", "--kind", "queue_record"][..],
         ] {
-            assert!(validate_primary_command(&args(args)).is_ok(), "{args:?}");
+            assert!(validate_primary_command(&args(command_args)).is_ok(), "{command_args:?}");
             let mut argv = vec!["bro".to_owned()];
-            argv.extend(args.iter().map(|value| (*value).to_owned()));
-            assert!(Cli::try_parse_from(argv).is_ok(), "{args:?}");
+            argv.extend(command_args.iter().map(|value| (*value).to_owned()));
+            assert!(Cli::try_parse_from(argv).is_ok(), "{command_args:?}");
         }
     }
 
