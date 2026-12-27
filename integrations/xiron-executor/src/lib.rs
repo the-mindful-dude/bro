@@ -492,7 +492,7 @@ mod tests {
         let executed = adapter.execute(&context("logical-42", "attempt-1"), &params("execute", Some(create_plan()), None));
         assert!(executed.is_success(), "{:?}", executed.error);
         let plan = engine.last_plan.lock().unwrap().clone().unwrap();
-        assert_eq!(plan.steps[0].request.idempotency_key.as_deref(), Some("host.identity.v2:logical-42:0:objects"));
+        assert_eq!(plan.steps[0].request.idempotency_key.as_deref(), Some("host.identity.v2:logical-42:initial:0:objects"));
         let operation = create_plan().steps.remove(0);
         let status = adapter.execute(&context("logical-42", "attempt-2"), &params("operation_status", None, Some(operation)));
         assert!(status.is_success(), "{:?}", status.error);
