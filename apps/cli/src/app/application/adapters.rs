@@ -1,5 +1,6 @@
 use super::{Application, CommandInvocationHandler};
 use crate::cli::{recover::RecoverManager, restore::RestoreManager};
+use crate::app::context::AppContext;
 use crate::config::ConfigFile;
 use crate::output::report::CommandReport;
 use anyhow::Context;
@@ -175,7 +176,7 @@ fn invocation_role<'a>(invocation: &'a CommandInvocation, role: &str) -> Option<
         .map(|argument| argument.value.as_str())
 }
 
-fn builtin_invocation_adapters(
+pub(super) fn builtin_invocation_adapters(
     config: Arc<Mutex<ConfigFile>>,
 ) -> HashMap<String, Arc<CommandInvocationHandler>> {
     let config_handler = {
@@ -215,7 +216,7 @@ fn builtin_invocation_adapters(
     ].into_iter().collect()
 }
 
-fn builtin_command_adapters() -> HashMap<String, BuiltinCommandHandler> {
+pub(super) fn builtin_command_adapters() -> HashMap<String, BuiltinCommandHandler> {
     [
         ("create", Application::execute_create as BuiltinCommandHandler),
         ("copy", Application::execute_copy_move as BuiltinCommandHandler),

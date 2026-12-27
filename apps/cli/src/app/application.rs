@@ -12,6 +12,10 @@ use super::context::AppContext;
 use crate::language::PipelineStage;
 use platform::language::CommandInvocation;
 use std::collections::HashMap;
+#[cfg(test)]
+use platform::provider::OperationKind;
+#[cfg(test)]
+use crate::config::ConfigFile;
 
 /// Host-provided semantic command adapter. Adapters receive validated language
 /// invocations; they never need to parse terminal tokens or depend on Clap.
