@@ -28,7 +28,7 @@ The first form has two roles: `source` and `destination`. The second form has re
 
 The same rule applies to `move`. Conditional positional layouts are language-level syntax contracts and can be reused by source analysis, editor tooling, and any host that consumes the language frontend.
 
-Resource-kind qualifiers such as `file` and `dir` are currently accepted through the CLI's compatibility surface. Resource kinds remain provider-defined in the general language contract; the language does not enumerate every possible resource type.
+Resource-kind qualifiers such as `file` and `dir` remain accepted through the CLI's compatibility surface. The explicit `--kind KIND` option is now declared by the language schemas for create/copy/move/delete/find/list and is forwarded as a provider parameter. Resource kinds remain provider-defined; the language validates that a kind is present but does not enumerate every possible resource type.
 
 ## Current command surface
 
@@ -38,11 +38,11 @@ The examples below show the primary terminal forms. Global options can be suppli
 
 - `bro create PATH...` creates one or more resources. `bro create file PATH...` and `bro create dir PATH...` constrain the requested kind.
 - `bro copy SOURCE DESTINATION` copies one resource. For multiple sources, use `bro copy SOURCE... --to DESTINATION`. The `-t` spelling is equivalent to `--to`. The `file` and `dir` nested forms add kind intent.
-- `bro move SOURCE DESTINATION` and `bro move SOURCE... --to DESTINATION` follow the same destination rules as copy.
-- `bro delete PATH...` moves resources into Bro's recoverable quarantine by default. `--permanent` bypasses recovery and permanently removes them. `file` and `dir` forms express a kind constraint.
+- `bro move SOURCE DESTINATION` and `bro move SOURCE... --to DESTINATION` follow the same destination rules as copy. It also accepts `--kind KIND`.
+- `bro delete PATH...` moves resources into Bro's recoverable quarantine by default. `--permanent` bypasses recovery and permanently removes them. `file` and `dir` forms express a kind constraint; `--kind KIND` accepts provider-defined kinds.
 - `bro write PATH... --content TEXT` writes the same UTF-8 content to each target. `-c` is the short option. Global `--force` controls replacement behavior in the filesystem provider.
-- `bro find [file|dir] [QUERY] [SEARCH_FROM] [--auto]` searches resources. `--auto` requests case-insensitive matching.
-- `bro list [file|dir] [PATH]` discovers resources below a path. Global `--recursive` controls recursive discovery.
+- `bro find [file|dir] [QUERY] [SEARCH_FROM] [--auto]` searches resources. `--auto` requests case-insensitive matching; `--kind KIND` restricts the search to a provider-defined resource kind.
+- `bro list [file|dir] [PATH]` discovers resources below a path. Global `--recursive` controls recursive discovery; `--kind KIND` expresses a provider-defined discovery filter.
 
 ### Recovery and configuration
 
