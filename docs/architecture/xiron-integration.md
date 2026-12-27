@@ -119,3 +119,10 @@ Resume validation checks that the top-level delivery identity matches the preser
 
 
 The adapter's execute_request entry point combines native request-context conversion, validation, optional cancellation forwarding, and execution dispatch. This prevents host adapters from duplicating context mapping rules or accidentally dispatching malformed resume metadata.
+
+
+### Host capability negotiation and lifecycle
+
+The adapter now defaults to advertising no optional transport features. A host must explicitly configure cancellation and suspend support through `XironHostCapabilities`; this prevents the Initialize handshake from claiming behavior the embedding host has not implemented. The native Xiron SDK supplies the complete execution context and request-scoped cancellation context through its outcome-aware handler. The host maps those values into the adapter DTOs and bridges cancellation to Bro's token.
+
+`XironExecutorSession` provides process-lifetime protocol state without owning a transport: idempotent initialization, admission control, optional concurrency limits, readiness/active-count health projection, graceful admission shutdown, and deadline-bounded drain waiting. The actual Go SDK continues to own gRPC socket serving, readiness signaling, and process lifecycle. Bro's adapter remains transport-neutral and has no Xiron SDK dependency.

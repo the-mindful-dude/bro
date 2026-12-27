@@ -82,3 +82,18 @@ Resume validation also enforces Xiron protocol constraints: delivery identity mu
 
 
 Prefer execute_request at the transport edge. It converts XironExecutorRequestContext through the validated native mapping and dispatches with an optional cancellation token in one call. Invalid native context is returned as a controlled Xiron error response and never reaches the engine.
+
+
+## Host capability and process lifecycle
+
+The adapter does not assume that every embedding host implements transport cancellation or suspend delivery. Configure `XironHostCapabilities` explicitly before constructing a session. The default advertises neither feature. Set `cancellation` only when the host maps its request-scoped cancellation signal to a Bro `CancellationToken`; set `suspend` only when the host maps the adapter's suspend response to Xiron's negotiated `ExecuteResponse.suspend`. The optional concurrency limit is enforced before dispatch (zero means unlimited).
+
+Use `XironExecutorSession` as the process-lifetime boundary in a native host:
+
+- `initialize` performs protocol negotiation and permits only an identical repeated handshake.
+- `execute_request` rejects requests before initialization, during shutdown, over the configured concurrency limit, or when cancellation is supplied without negotiated cancellation support.
+- `health` reports readiness and active/max execution counts.
+- `shutdown` stops admission without interrupting accepted operations; `wait_for_drain` lets the host honor its own shutdown deadline.
+- `suspended` refuses suspend responses unless the host negotiated that feature.
+
+The Go SDK's `Handler.ExecuteWithRequest` receives the complete execution context and a request-scoped `context.Context`; its host adapter should map these into `XironExecutorRequestContext` and the optional cancellation token. The SDK remains responsible for gRPC serving, socket readiness, and process lifecycle. The Go SDK currently has an unpublished local replacement for its shared Xiron contracts module, so this repository deliberately does not add an unbuildable direct Go SDK dependency.

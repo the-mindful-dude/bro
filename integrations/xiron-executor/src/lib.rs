@@ -14,15 +14,25 @@ use provider::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 
 pub const XIRON_ADAPTER_SCHEMA_VERSION: u32 = 1;
 /// Xiron's native gRPC Executor protocol. The one-shot JSON protocol is
 /// intentionally rejected for durable Bro mutations because it omits stable
 /// logical-operation and resume-delivery identities.
 pub const XIRON_EXECUTOR_PROTOCOL_VERSION: &str = "xiron/executor-v1";
-const XIRON_FEATURE_CANCELLATION: &str = "cancellation";
-const XIRON_FEATURE_SUSPEND: &str = "suspend";
+pub const XIRON_FEATURE_CANCELLATION: &str = "cancellation";
+pub const XIRON_FEATURE_SUSPEND: &str = "suspend";
+
+/// Features a transport host has actually implemented and can safely advertise.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct XironHostCapabilities {
+    pub cancellation: bool,
+    pub suspend: bool,
+    /// Zero means no adapter-level concurrency limit.
+    pub max_concurrent_executions: usize,
+}
+
 
 /// Transport-neutral projection of Xiron InitializeRequest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +201,7 @@ impl OperationIdentityStrategy for LogicalOperationIdentityV2 {
 pub struct XironExecutorAdapter {
     engine: Arc<dyn ExecutionEngine>,
     identity: Arc<dyn OperationIdentityStrategy>,
+    host_capabilities: XironHostCapabilities,
 }
 
 impl XironExecutorAdapter {
@@ -199,8 +210,16 @@ impl XironExecutorAdapter {
     }
 
     pub fn with_identity_strategy(engine: Arc<dyn ExecutionEngine>, identity: Arc<dyn OperationIdentityStrategy>) -> Self {
-        Self { engine, identity }
+        Self { engine, identity, host_capabilities: XironHostCapabilities::default() }
     }
+
+    /// Declare only features the embedding transport host can really bridge.
+    pub fn with_host_capabilities(mut self, capabilities: XironHostCapabilities) -> Self {
+        self.host_capabilities = capabilities;
+        self
+    }
+
+    pub fn host_capabilities(&self) -> &XironHostCapabilities { &self.host_capabilities }
 
     pub fn engine_id(&self) -> &str { self.engine.id() }
 
@@ -218,9 +237,20 @@ impl XironExecutorAdapter {
         metadata.insert("bro.adapter.schema_version".into(), XIRON_ADAPTER_SCHEMA_VERSION.to_string());
         metadata.insert("bro.execution_engine".into(), self.engine.id().to_owned());
         metadata.insert("bro.operation_identity".into(), self.identity.id().to_owned());
+        let mut features = Vec::new();
+        if self.host_capabilities.cancellation {
+            features.push(XIRON_FEATURE_CANCELLATION.into());
+        }
+        if self.host_capabilities.suspend {
+            features.push(XIRON_FEATURE_SUSPEND.into());
+        }
+        metadata.insert(
+            "bro.max_concurrent_executions".into(),
+            self.host_capabilities.max_concurrent_executions.to_string(),
+        );
         Ok(XironInitializeResponse {
             protocol_version: XIRON_EXECUTOR_PROTOCOL_VERSION.into(),
-            features: vec![XIRON_FEATURE_CANCELLATION.into(), XIRON_FEATURE_SUSPEND.into()],
+            features,
             metadata,
         })
     }
@@ -312,6 +342,181 @@ impl XironExecutorAdapter {
                 }))
             }
             action => anyhow::bail!("unsupported Bro Xiron action '{action}'"),
+        }
+    }
+}
+
+
+/// Health projection for a host's Xiron ExecutorService.Health response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XironHealthResponse {
+    pub ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub active_executions: usize,
+    pub max_executions: usize,
+}
+
+/// Result of beginning graceful shutdown. In-flight work is never interrupted
+/// implicitly; the host waits for it to drain or applies its own shutdown deadline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XironShutdownResponse {
+    pub draining: bool,
+    pub active_executions: usize,
+}
+
+#[derive(Debug)]
+struct XironSessionState {
+    initialize_request: Option<XironInitializeRequest>,
+    initialize_response: Option<XironInitializeResponse>,
+    shutting_down: bool,
+    active_executions: usize,
+}
+
+struct XironSessionShared {
+    state: Mutex<XironSessionState>,
+    drained: Condvar,
+}
+
+/// Process-lifetime session state for a native Xiron Executor host.
+///
+/// This layer does not own a gRPC server or scheduler. It enforces the protocol
+/// lifecycle at the adapter boundary: initialize once, bound concurrency,
+/// reject work while draining, report health, and wait for in-flight calls.
+#[derive(Clone)]
+pub struct XironExecutorSession {
+    adapter: XironExecutorAdapter,
+    shared: Arc<XironSessionShared>,
+}
+
+impl XironExecutorSession {
+    pub fn new(adapter: XironExecutorAdapter) -> Self {
+        Self {
+            adapter,
+            shared: Arc::new(XironSessionShared {
+                state: Mutex::new(XironSessionState {
+                    initialize_request: None,
+                    initialize_response: None,
+                    shutting_down: false,
+                    active_executions: 0,
+                }),
+                drained: Condvar::new(),
+            }),
+        }
+    }
+
+    pub fn initialize(&self, request: &XironInitializeRequest) -> anyhow::Result<XironInitializeResponse> {
+        let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        anyhow::ensure!(!state.shutting_down, "Xiron Executor session is shutting down");
+        if let Some(previous) = &state.initialize_request {
+            anyhow::ensure!(previous == request, "Xiron Executor session was initialized with different protocol metadata");
+            return Ok(state.initialize_response.as_ref().expect("initialized response").clone());
+        }
+        let response = self.adapter.initialize(request)?;
+        state.initialize_request = Some(request.clone());
+        state.initialize_response = Some(response.clone());
+        Ok(response)
+    }
+
+    pub fn execute_request(
+        &self,
+        request: XironExecutorRequestContext,
+        params: &Value,
+        cancellation: Option<CancellationToken>,
+    ) -> XironExecutorResponse {
+        {
+            let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.initialize_response.is_none() {
+                return XironExecutorResponse::failure("Xiron Executor session is not initialized".into(), None);
+            }
+            if state.shutting_down {
+                return XironExecutorResponse::failure("Xiron Executor session is shutting down".into(), None);
+            }
+            if cancellation.is_some() && !self.adapter.host_capabilities.cancellation {
+                return XironExecutorResponse::failure(
+                    "host supplied cancellation without negotiating the cancellation feature".into(), None
+                );
+            }
+            let limit = self.adapter.host_capabilities.max_concurrent_executions;
+            if limit > 0 && state.active_executions >= limit {
+                return XironExecutorResponse::failure("Xiron Executor concurrency limit reached".into(), None);
+            }
+            state.active_executions += 1;
+        }
+
+        let _guard = XironExecutionLease { shared: self.shared.clone() };
+        self.adapter.execute_request(request, params, cancellation)
+    }
+
+    pub fn suspended(&self, outcome: XironSuspendOutcome) -> anyhow::Result<XironExecutorResponse> {
+        let state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        anyhow::ensure!(state.initialize_response.is_some(), "Xiron Executor session is not initialized");
+        anyhow::ensure!(
+            state.initialize_response.as_ref().is_some_and(|r| r.features.iter().any(|f| f == XIRON_FEATURE_SUSPEND)),
+            "Xiron suspend outcome requires the suspend feature to be negotiated",
+        );
+        XironExecutorResponse::suspended(outcome)
+    }
+
+    pub fn health(&self) -> XironHealthResponse {
+        let state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        let max = self.adapter.host_capabilities.max_concurrent_executions;
+        let at_capacity = max > 0 && state.active_executions >= max;
+        let ready = state.initialize_response.is_some() && !state.shutting_down && !at_capacity;
+        let message = if state.shutting_down {
+            Some("shutting down".into())
+        } else if state.initialize_response.is_none() {
+            Some("initialization required".into())
+        } else if at_capacity {
+            Some("concurrency limit reached".into())
+        } else {
+            None
+        };
+        XironHealthResponse {
+            ready,
+            message,
+            active_executions: state.active_executions,
+            max_executions: max,
+        }
+    }
+
+    /// Stop admitting new work. Existing requests are allowed to finish.
+    pub fn shutdown(&self) -> XironShutdownResponse {
+        let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.shutting_down = true;
+        if state.active_executions == 0 {
+            self.shared.drained.notify_all();
+        }
+        XironShutdownResponse { draining: state.active_executions > 0, active_executions: state.active_executions }
+    }
+
+    /// Wait until all accepted executions have completed or the host deadline expires.
+    pub fn wait_for_drain(&self, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        while state.active_executions > 0 {
+            let now = std::time::Instant::now();
+            if now >= deadline { return false; }
+            let remaining = deadline.saturating_duration_since(now);
+            let (next, result) = self.shared.drained.wait_timeout(state, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            state = next;
+            if result.timed_out() && state.active_executions > 0 { return false; }
+        }
+        true
+    }
+}
+
+struct XironExecutionLease {
+    shared: Arc<XironSessionShared>,
+}
+
+impl Drop for XironExecutionLease {
+    fn drop(&mut self) {
+        let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.active_executions = state.active_executions.saturating_sub(1);
+        if state.active_executions == 0 {
+            self.shared.drained.notify_all();
         }
     }
 }
@@ -562,7 +767,10 @@ mod tests {
     }
     #[test]
     fn initialize_negotiates_protocol_and_advertises_supported_features() {
-        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()));
+        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()))
+            .with_host_capabilities(XironHostCapabilities {
+                cancellation: true, suspend: true, max_concurrent_executions: 8,
+            });
         let response = adapter.initialize(&XironInitializeRequest {
             protocol_version: XIRON_EXECUTOR_PROTOCOL_VERSION.into(),
             metadata: BTreeMap::from([("host".into(), "xiron".into())]),
@@ -570,6 +778,7 @@ mod tests {
         assert_eq!(response.protocol_version, XIRON_EXECUTOR_PROTOCOL_VERSION);
         assert!(response.features.contains(&"cancellation".to_string()));
         assert!(response.features.contains(&"suspend".to_string()));
+        assert_eq!(response.metadata["bro.max_concurrent_executions"], "8");
         assert_eq!(response.metadata["host"], "xiron");
         assert_eq!(response.metadata["bro.adapter.schema_version"], "1");
         assert_eq!(response.metadata["bro.execution_engine"], "test.replaceable-engine");
@@ -584,6 +793,90 @@ mod tests {
                 protocol_version: version.into(), metadata: BTreeMap::new(),
             }).is_err());
         }
+    }
+
+
+    #[test]
+    fn default_adapter_does_not_claim_unimplemented_host_features() {
+        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()));
+        let response = adapter.initialize(&XironInitializeRequest {
+            protocol_version: XIRON_EXECUTOR_PROTOCOL_VERSION.into(), metadata: BTreeMap::new(),
+        }).unwrap();
+        assert!(response.features.is_empty());
+    }
+
+    #[test]
+    fn session_enforces_initialize_feature_negotiation_and_graceful_shutdown() {
+        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()))
+            .with_host_capabilities(XironHostCapabilities {
+                cancellation: true, suspend: false, max_concurrent_executions: 1,
+            });
+        let session = XironExecutorSession::new(adapter);
+        assert!(!session.health().ready);
+        let before_init = session.execute_request(
+            XironExecutorRequestContext {
+                execution_id: "exec".into(), correlation_id: "corr".into(),
+                attempt_id: "attempt".into(), logical_operation_id: "logical".into(),
+                timeout_ms: 0, resume: None,
+            },
+            &params("execute", Some(create_plan()), None), None,
+        );
+        assert!(!before_init.is_success());
+        assert!(before_init.error.unwrap().contains("not initialized"));
+
+        let request = XironInitializeRequest {
+            protocol_version: XIRON_EXECUTOR_PROTOCOL_VERSION.into(), metadata: BTreeMap::new(),
+        };
+        let response = session.initialize(&request).unwrap();
+        assert_eq!(response.features, vec!["cancellation"]);
+        assert_eq!(session.initialize(&request).unwrap(), response);
+        assert!(session.health().ready);
+
+        let cancelled = session.execute_request(
+            XironExecutorRequestContext {
+                execution_id: "exec".into(), correlation_id: "corr".into(),
+                attempt_id: "attempt".into(), logical_operation_id: "logical".into(),
+                timeout_ms: 0, resume: None,
+            },
+            &params("execute", Some(create_plan()), None),
+            Some(CancellationToken::new()),
+        );
+        assert!(cancelled.is_success(), "{:?}", cancelled.error);
+
+        let suspend = session.suspended(XironSuspendOutcome {
+            correlation_key: "wait-1".into(), wait_type: "signal".into(),
+            expected_signal: "approval".into(), deadline_unix_ms: 0, payload_schema: String::new(),
+        });
+        assert!(suspend.is_err());
+        let shutdown = session.shutdown();
+        assert!(!shutdown.draining);
+        assert_eq!(shutdown.active_executions, 0);
+        assert!(!session.health().ready);
+        assert!(session.wait_for_drain(std::time::Duration::from_millis(1)));
+        let after_shutdown = session.execute_request(
+            XironExecutorRequestContext {
+                execution_id: "exec".into(), correlation_id: "corr".into(),
+                attempt_id: "attempt".into(), logical_operation_id: "logical".into(),
+                timeout_ms: 0, resume: None,
+            },
+            &params("execute", Some(create_plan()), None), None,
+        );
+        assert!(!after_shutdown.is_success());
+        assert!(after_shutdown.error.unwrap().contains("shutting down"));
+    }
+
+    #[test]
+    fn session_requires_explicit_suspend_negotiation() {
+        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()))
+            .with_host_capabilities(XironHostCapabilities { suspend: true, ..Default::default() });
+        let session = XironExecutorSession::new(adapter);
+        session.initialize(&XironInitializeRequest {
+            protocol_version: XIRON_EXECUTOR_PROTOCOL_VERSION.into(), metadata: BTreeMap::new(),
+        }).unwrap();
+        assert!(session.suspended(XironSuspendOutcome {
+            correlation_key: "wait-1".into(), wait_type: "timer".into(),
+            expected_signal: String::new(), deadline_unix_ms: 1, payload_schema: String::new(),
+        }).is_ok());
     }
 
     #[test]
