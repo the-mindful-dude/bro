@@ -720,6 +720,20 @@ mod tests {
         ).unwrap();
         assert_eq!(parsed.options[0].name, "output");
         assert_eq!(parsed.options[0].value.as_deref(), Some("result.bin"));
+
+        catalog.register(
+            CommandSchema::new("tag")
+                .positional("resource", true, Any)
+                .option(OptionSchema::new("include").takes_value(NonEmpty).repeatable())
+        ).unwrap();
+        let repeated = parse_command_tokens(
+            &["tag".into(), "resource".into(), "--include".into(), "one".into(),
+              "--include".into(), "two".into()],
+            &catalog,
+        ).unwrap();
+        assert_eq!(repeated.options.len(), 2);
+        assert_eq!(repeated.options[0].value.as_deref(), Some("one"));
+        assert_eq!(repeated.options[1].value.as_deref(), Some("two"));
     }
 
     #[test]
