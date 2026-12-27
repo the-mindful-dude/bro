@@ -26,7 +26,7 @@ impl ResourceContentTransfer {
 }
 
 /// Receipt for a completed content copy. The source remains unchanged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResourceTransferReceipt {
     pub source: ResourceDescriptor,
     pub destination: ResourceDescriptor,
@@ -123,7 +123,6 @@ mod tests {
         ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult,
         ProviderCapabilities, ProviderExecutionOutput, ResourceProvider,
     };
-    use serde_json::Value;
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
