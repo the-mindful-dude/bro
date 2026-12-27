@@ -17,6 +17,8 @@ use anyhow::Context;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResourceMoveJournal {
     /// Caller-generated stable identifier used to correlate retries and logs.
+    #[serde(default = "default_move_journal_version")]
+    pub schema_version: u32,
     pub operation_id: String,
     pub source: ResourceDescriptor,
     pub destination: ResourceDescriptor,
@@ -28,6 +30,8 @@ pub struct ResourceMoveJournal {
     pub content_fingerprint: u64,
     pub state: ResourceMoveState,
 }
+
+fn default_move_journal_version() -> u32 { 1 }
 
 /// Saga state recorded after destination content has been written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +175,7 @@ pub fn move_resource_content(
     )?;
 
     let journal = ResourceMoveJournal {
+        schema_version: 1,
         operation_id,
         source,
         destination,
@@ -184,6 +189,22 @@ pub fn move_resource_content(
     Ok(resume_resource_move(engine, journal))
 }
 
+fn validate_journal(journal: &ResourceMoveJournal) -> anyhow::Result<()> {
+    anyhow::ensure!(journal.schema_version == 1, "unsupported move journal schema version {}", journal.schema_version);
+    anyhow::ensure!(!journal.operation_id.trim().is_empty(), "move journal operation id cannot be empty");
+    journal.source.validate().context("move journal contains an invalid source resource")?;
+    journal.destination.validate().context("move journal contains an invalid destination resource")?;
+    anyhow::ensure!(journal.source.provider.as_deref() == Some(journal.source_provider.as_str()),
+        "move journal source provider does not match source resource ownership");
+    anyhow::ensure!(journal.destination.provider.as_deref() == Some(journal.destination_provider.as_str()),
+        "move journal destination provider does not match destination resource ownership");
+    anyhow::ensure!(journal.source_provider != journal.destination_provider,
+        "move journal must reference distinct providers");
+    anyhow::ensure!(journal.state == ResourceMoveState::SourceDeletionPending,
+        "move journal is not in a resumable state");
+    Ok(())
+}
+
 /// Resume source deletion from a persisted move journal.
 ///
 /// The destination is re-read and verified on every attempt. This prevents
@@ -192,6 +213,12 @@ pub fn resume_resource_move(
     engine: &dyn ExecutionEngine,
     journal: ResourceMoveJournal,
 ) -> ResourceMoveOutcome {
+    if let Err(error) = validate_journal(&journal) {
+        return ResourceMoveOutcome::SourceRetained(ResourceMovePending {
+            journal,
+            reason: format!("invalid move recovery journal; source was retained: {error:#}"),
+        });
+    }
     let mut preflight = ExecutionPlan::new();
     preflight.push(PlannedOperation {
         provider: journal.destination_provider.clone(),
@@ -531,6 +558,26 @@ pub fn recover_pending_moves(
         conflicting.bytes += 1;
         assert!(store.save_pending(&conflicting).is_err());
         assert_eq!(store.load_pending("collision-001").unwrap(), Some(pending.journal));
+    }
+
+
+    #[test]
+    fn recovery_rejects_tampered_provider_ownership_before_deletion() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![6, 7]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let ResourceMoveOutcome::SourceRetained(pending) =
+            move_resource_content(&engine, "tampered-001", source.clone(), destination).unwrap()
+        else { panic!("expected pending move") };
+        let mut journal = pending.journal;
+        journal.source_provider = "attacker-controlled-provider".into();
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let outcome = resume_resource_move(&engine, journal);
+        let ResourceMoveOutcome::SourceRetained(retained) = outcome else {
+            panic!("tampered journal must not complete");
+        };
+        assert!(retained.reason.contains("does not match source resource ownership"));
+        assert!(engine.has_resource("source-store", "source"));
     }
 
 }
