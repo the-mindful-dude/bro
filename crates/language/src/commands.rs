@@ -690,6 +690,7 @@ pub fn builtin_command_catalog() -> CommandCatalog {
         CommandSchema::new("move")
             .positional("source", true, NonEmpty).variadic()
             .option(OptionSchema::new("to").short('t').takes_value(NonEmpty))
+            .option(OptionSchema::new("kind").takes_value(ResourceKind))
             .positional_variant("to", false, vec![
                 PositionalSchema { name: "source".into(), required: true, constraint: NonEmpty },
                 PositionalSchema { name: "destination".into(), required: true, constraint: NonEmpty },
