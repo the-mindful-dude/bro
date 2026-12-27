@@ -156,22 +156,22 @@ impl MoveJournalStore for FilesystemMoveJournalStore {
             journals.sort_by(|left, right| left.operation_id.cmp(&right.operation_id));
             Ok(journals)
         })();
-        let unlock = Self::release(lock);
-        result.and(unlock.map(|_| ())).map(|value| value)
+        Self::finish(result, lock)
     }
 
     fn remove_pending(&self, operation_id: &str) -> anyhow::Result<bool> {
         let path = self.record_path(operation_id)?;
         let lock = self.lock()?;
-        let result = if path.exists() {
-            fs::remove_file(&path).with_context(|| format!("remove move journal '{}'", path.display()))?;
-            self.sync_directory()?;
-            Ok(true)
-        } else {
-            Ok(false)
-        };
-        let unlock = Self::release(lock);
-        result.and(unlock.map(|_| ())).map(|value| value)
+        let result = (|| -> anyhow::Result<bool> {
+            if path.exists() {
+                fs::remove_file(&path).with_context(|| format!("remove move journal '{}'", path.display()))?;
+                self.sync_directory()?;
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        })();
+        Self::finish(result, lock)
     }
 }
 
