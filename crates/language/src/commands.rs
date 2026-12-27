@@ -931,6 +931,44 @@ mod tests {
     }
 
     #[test]
+    fn resource_kind_prefixes_normalize_to_kind_options_and_preserve_argument_roles() {
+        let catalog = builtin_command_catalog();
+        for (tokens, expected_kind, expected_roles) in [
+            (vec!["create", "file", "main.ts", "packages/"], "file", vec!["path", "path"]),
+            (vec!["create", "dir", "packages/"], "directory", vec!["path"]),
+            (vec!["copy", "file", "src/a.ts", "src/b.ts", "--to", "packages/"], "file", vec!["source", "source"]),
+            (vec!["copy", "dir", "src/", "backup/"], "directory", vec!["source", "destination"]),
+            (vec!["delete", "file", "obsolete.ts"], "file", vec!["path"]),
+            (vec!["find", "dir", "needle", "src/"], "directory", vec!["query", "search-from"]),
+            (vec!["list", "file", "src/"], "file", vec!["path"]),
+        ] {
+            let owned = tokens.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
+            let invocation = parse_command_tokens(&owned, &catalog)
+                .unwrap_or_else(|diagnostics| panic!("{tokens:?}: {diagnostics:?}"));
+            assert_eq!(
+                invocation.arguments.iter().map(|argument| argument.name.as_str()).collect::<Vec<_>>(),
+                expected_roles,
+                "{tokens:?}"
+            );
+            assert_eq!(
+                invocation.options.iter().find(|option| option.name == "kind")
+                    .and_then(|option| option.value.as_deref()),
+                Some(expected_kind),
+                "{tokens:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resource_kind_prefix_and_kind_option_are_mutually_exclusive() {
+        let catalog = builtin_command_catalog();
+        let tokens = ["create", "file", "main.ts", "--kind", "file"]
+            .map(str::to_owned);
+        let diagnostics = parse_command_tokens(&tokens, &catalog).unwrap_err();
+        assert!(diagnostics.iter().any(|diagnostic| diagnostic.code == "SEM_DUPLICATE_RESOURCE_KIND"));
+    }
+
+    #[test]
     fn nested_action_source_analysis_matches_shell_token_validation() {
         let catalog = builtin_command_catalog();
         for source in [
