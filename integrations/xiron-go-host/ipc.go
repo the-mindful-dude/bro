@@ -104,14 +104,14 @@ func (b *SocketBridge) nextID(operation string)string{return fmt.Sprintf("%s-%d"
 
 func (b *SocketBridge) roundTrip(ctx context.Context,request ipcRequest,requestID,expectedKind string,cancellable bool)(ipcResponse,error){
  timeout:=b.DialTimeout;if timeout<=0{timeout=5*time.Second}
- dialer:=net.Dialer{Timeout:timeout}
- conn,err:=dialer.DialContext(ctx,"unix",b.SocketPath)
- if err!=nil{return ipcResponse{},fmt.Errorf("xiron IPC: connect %q: %w",b.SocketPath,err)}
- defer conn.Close()
  encoded,marshalErr:=json.Marshal(request)
  if marshalErr!=nil{return ipcResponse{},fmt.Errorf("xiron IPC: encode %s: %w",request.Operation,marshalErr)}
  if len(encoded)>maxIPCFrameBytes{return ipcResponse{},fmt.Errorf("xiron IPC: request frame exceeds %d bytes",maxIPCFrameBytes)}
  encoded=append(encoded,'\n')
+ dialer:=net.Dialer{Timeout:timeout}
+ conn,err:=dialer.DialContext(ctx,"unix",b.SocketPath)
+ if err!=nil{return ipcResponse{},fmt.Errorf("xiron IPC: connect %q: %w",b.SocketPath,err)}
+ defer conn.Close()
  if _,err=conn.Write(encoded);err!=nil{return ipcResponse{},fmt.Errorf("xiron IPC: send %s: %w",request.Operation,err)}
  if deadline,ok:=ctx.Deadline();ok {
   if cancellable { _=conn.SetDeadline(deadline.Add(5*time.Second)) } else { _=conn.SetDeadline(deadline) }
