@@ -52,7 +52,7 @@ The examples below show the primary terminal forms. Global options can be suppli
 - `bro env set NAME VALUE`, `get NAME`, `list`, and `unset NAME` manage environment configuration exposed by the CLI.
 - `bro completions SHELL` generates shell completion scripts.
 
-The primary `create`, `copy`, `move`, `delete`, `find`, `list`, `write`, `restore`, and `recover` operations execute from validated invocations. `config` and `env` actions also execute from their language-assigned `action`, `key`/`name`, and `value` roles. Clap still decodes the terminal command enum for compatibility and global options, but these migrated command families no longer use that enum to determine their operation. Completion handling remains a CLI-specific service.
+The primary `create`, `copy`, `move`, `delete`, `find`, `list`, `write`, `restore`, and `recover` operations execute from validated invocations. Resource-kind shorthand is normalized in the language layer, so CLI execution no longer strips `file`/`dir` prefixes or infers resource kinds by inspecting filesystem metadata before provider execution. `config` and `env` actions also execute from their language-assigned `action`, `key`/`name`, and `value` roles. Clap still decodes the terminal command enum for compatibility and global options, but these migrated command families no longer use that enum to determine their operation. Completion handling remains a CLI-specific service.
 
 ## Nested command action contracts
 
