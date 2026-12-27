@@ -2,6 +2,7 @@ use crate::cli::{command::Commands, list::ListManager, restore::RestoreManager, 
 use crate::output::report::CommandReport;
 use crate::utils::diagnostics::format_message;
 use crate::cli::filesystem_provider::FilesystemProvider;
+#[path = "application/configuration.rs"]
 pub(crate) mod configuration;
 #[path = "application/adapters.rs"]
 mod adapters;
@@ -132,7 +133,8 @@ impl Application {
     /// Host adapters override built-ins. A validated command without an
     /// implementation is an explicit dispatch error, never a Clap fallback.
     pub(crate) fn execute_invocation(
-        &self) -> anyhow::Result<CommandReport> {
+        &self,
+        invocation: &CommandInvocation) -> anyhow::Result<CommandReport> {
         if let Some(adapter) = self.invocation_adapters.get(&invocation.canonical_command) {
             return adapter(&self.context, invocation);
         }
