@@ -365,7 +365,6 @@ mod tests {
 
     #[test]
     fn provider_can_observe_deadline_during_a_long_running_operation() -> anyhow::Result<()> {
-        use crate::ExecutionEvent;
         use std::time::{Duration, Instant};
         struct DeadlineProvider;
         impl ResourceProvider for DeadlineProvider {
