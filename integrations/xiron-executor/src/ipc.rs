@@ -75,7 +75,7 @@ enum IpcResponse {
     Execute {
         protocol_version: u32,
         request_id: String,
-        response: XironExecutorResponse,
+        response: Box<XironExecutorResponse>,
     },
     Health {
         protocol_version: u32,
@@ -192,7 +192,7 @@ fn handle_connection(
             }
             match session.initialize(&request) {
                 Ok(response) => write_response(&mut writer, &IpcResponse::Initialize {
-                    protocol_version: XIRON_IPC_PROTOCOL_VERSION, request_id, response,
+                    protocol_version: XIRON_IPC_PROTOCOL_VERSION, request_id, response: Box::new(response),
                 })?,
                 Err(error) => write_response(&mut writer, &IpcResponse::error(request_id, format!("{error:#}")))?,
             }
