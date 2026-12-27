@@ -6,7 +6,7 @@
 
 use crate::ExecutionEngine;
 use provider::{
-    ExecutionPlan, ExecutionPlanPreview, OperationKind, OperationRequest,
+    ExecutionPlan, OperationKind, OperationRequest,
     PlannedOperation, ResourcePayload,
 };
 use resource::ResourceDescriptor;
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use anyhow::Context;
 
 /// Durable host-owned recovery record for a move whose destination is committed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResourceMoveJournal {
     /// Caller-generated stable identifier used to correlate retries and logs.
     pub operation_id: String,
@@ -37,7 +37,7 @@ pub enum ResourceMoveState {
 }
 
 /// Completed cross-provider move receipt.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResourceMoveReceipt {
     pub operation_id: String,
     pub source: ResourceDescriptor,
@@ -47,14 +47,14 @@ pub struct ResourceMoveReceipt {
 }
 
 /// The destination is committed, but source deletion still requires recovery.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResourceMovePending {
     pub journal: ResourceMoveJournal,
     pub reason: String,
 }
 
 /// Outcome deliberately distinguishes a completed move from a partial saga.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ResourceMoveOutcome {
     Completed(ResourceMoveReceipt),
     SourceRetained(ResourceMovePending),
