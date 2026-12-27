@@ -1,0 +1,19 @@
+[package]
+name = "filesystem-journal"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Durable filesystem adapter for Bro execution recovery journals."
+readme = "README.md"
+repository = "https://github.com/the-mindful-dude/bro"
+keywords = ["execution", "recovery", "journal"]
+categories = ["development-tools"]
+
+[dependencies]
+anyhow = "1.0.105"
+execution = { path = "../execution" }
+fs2 = "0.4"
+serde_json = "1.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"
