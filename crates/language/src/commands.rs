@@ -582,6 +582,72 @@ mod tests {
     }
 
     #[test]
+    fn primary_catalog_validates_options_and_separates_option_values() {
+        let catalog = builtin_command_catalog();
+        let invocation = parse_command_tokens(
+            &["copy".into(), "src/".into(), "-t".into(), "target/".into()],
+            &catalog,
+        ).unwrap();
+        assert_eq!(invocation.canonical_command, "copy");
+        assert_eq!(invocation.arguments.len(), 1);
+        assert_eq!(invocation.arguments[0].name, "source");
+        assert_eq!(invocation.options[0].name, "to");
+        assert_eq!(invocation.options[0].value.as_deref(), Some("target/"));
+
+        let inline = parse_command_tokens(
+            &["write".into(), "a.txt".into(), "--content=hello".into()],
+            &catalog,
+        ).unwrap();
+        assert_eq!(inline.options[0].value.as_deref(), Some("hello"));
+
+        let missing = parse_command_tokens(&["write".into(), "a.txt".into()], &catalog).unwrap_err();
+        assert!(missing.iter().any(|diagnostic| diagnostic.code == "SEM_REQUIRED_OPTION"));
+
+        let unknown = parse_command_tokens(
+            &["find".into(), "needle".into(), "--recursive".into()],
+            &catalog,
+        ).unwrap_err();
+        assert!(unknown.iter().any(|diagnostic| diagnostic.code == "SEM_UNKNOWN_COMMAND_OPTION"));
+
+        let duplicate = parse_command_tokens(
+            &["copy".into(), "src/".into(), "--to".into(), "a/".into(), "-t".into(), "b/".into()],
+            &catalog,
+        ).unwrap_err();
+        assert!(duplicate.iter().any(|diagnostic| diagnostic.code == "SEM_DUPLICATE_OPTION"));
+    }
+
+    #[test]
+    fn option_contracts_enforce_value_arity_and_conflicts() {
+        let mut catalog = CommandCatalog::default();
+        catalog.register(
+            CommandSchema::new("deploy")
+                .positional("target", true, NonEmpty)
+                .option(OptionSchema::new("region").short('r').takes_value(NonEmpty).required())
+                .option(OptionSchema::new("dry-run").conflicts_with("force"))
+                .option(OptionSchema::new("force"))
+        ).unwrap();
+
+        let missing_value = parse_command_tokens(
+            &["deploy".into(), "production".into(), "--region".into()],
+            &catalog,
+        ).unwrap_err();
+        assert!(missing_value.iter().any(|diagnostic| diagnostic.code == "SEM_OPTION_VALUE_REQUIRED"));
+
+        let conflicts = parse_command_tokens(
+            &["deploy".into(), "production".into(), "-r=eu".into(), "--dry-run".into(), "--force".into()],
+            &catalog,
+        ).unwrap_err();
+        assert!(conflicts.iter().any(|diagnostic| diagnostic.code == "SEM_CONFLICTING_OPTIONS"));
+
+        let terminator = parse_command_tokens(
+            &["deploy".into(), "production".into(), "--region".into(), "eu".into(), "--".into(), "--literal".into()],
+            &catalog,
+        ).unwrap_err();
+        assert!(terminator.iter().any(|diagnostic| diagnostic.code == "SEM_COMMAND_ARITY"));
+        assert!(!terminator.iter().any(|diagnostic| diagnostic.code == "SEM_UNKNOWN_COMMAND_OPTION"));
+    }
+
+    #[test]
     fn aliases_are_deterministic_and_replacement_is_explicit() {
         let mut catalog = CommandCatalog::default();
         catalog.register(CommandSchema::new("inspect").alias("show")).unwrap();
