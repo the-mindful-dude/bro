@@ -453,6 +453,41 @@ impl WhereParser<'_> {
     }
 }
 
+/// Parse an already shell-tokenized where clause using the authoritative
+/// language grammar. This is the compatibility bridge for hosts that receive
+/// argument vectors rather than source text; it does not implement a second
+/// predicate grammar.
+pub fn parse_where_clause_tokens(values: &[String]) -> Result<WhereExpression, Vec<Diagnostic>> {
+    let mut offset = 0usize;
+    let tokens = values.iter().map(|value| {
+        let kind = match value.as_str() {
+            "(" => TokenKind::LeftParen,
+            ")" => TokenKind::RightParen,
+            "=" | "==" => TokenKind::Equal,
+            "!=" => TokenKind::NotEqual,
+            ">" => TokenKind::Greater,
+            ">=" => TokenKind::GreaterEqual,
+            "<" => TokenKind::Less,
+            "<=" => TokenKind::LessEqual,
+            _ => TokenKind::Word,
+        };
+        let start = offset;
+        offset += value.len();
+        let token = Token {
+            kind,
+            value: value.clone(),
+            range: TextRange::new(start, offset),
+        };
+        offset += 1;
+        token
+    }).collect::<Vec<_>>();
+
+    let expression = parse_where_expression(&tokens).map_err(|diagnostic| vec![diagnostic])?;
+    let mut diagnostics = Vec::new();
+    validate_where_semantics(&expression, &mut diagnostics);
+    if diagnostics.is_empty() { Ok(expression) } else { Err(diagnostics) }
+}
+
 fn parse_where_expression(tokens: &[Token]) -> Result<WhereExpression, Diagnostic> {
     let Some(keyword) = tokens.first() else {
         return Err(Diagnostic::error(
