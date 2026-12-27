@@ -19,3 +19,6 @@ Verify with `cargo test -p execution`.
 
 
 Idempotency keys are only safe across restart boundaries when the selected provider advertises a guarantee backed by durable, atomic mutation/result storage. A process-local implementation such as the reference memory provider is suitable for tests and ephemeral work, not durable cross-provider recovery.
+
+
+The optional `filesystem-journal` integration crate implements `MoveJournalStore` using versioned JSON records, atomic publication, synchronization, and cross-process locking. It is not a dependency of this crate; hosts select it explicitly when local filesystem persistence is appropriate.
