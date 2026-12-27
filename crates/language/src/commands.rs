@@ -43,6 +43,10 @@ pub struct OptionSchema {
     pub constraint: ValueConstraint,
     /// Canonical option names that cannot appear in the same invocation.
     pub conflicts_with: Vec<String>,
+    /// Value inserted when the option is omitted. Defaults are semantic values,
+    /// not shell arguments, and therefore have no source token range.
+    #[serde(default)]
+    pub default_value: Option<String>,
 }
 
 impl OptionSchema {
@@ -50,7 +54,7 @@ impl OptionSchema {
         Self {
             name: name.into(), short: None, aliases: Vec::new(), takes_value: false,
             required: false, repeatable: false, constraint: ValueConstraint::Any,
-            conflicts_with: Vec::new(),
+            conflicts_with: Vec::new(), default_value: None,
         }
     }
 
@@ -63,6 +67,9 @@ impl OptionSchema {
     pub fn repeatable(mut self) -> Self { self.repeatable = true; self }
     pub fn conflicts_with(mut self, name: impl Into<String>) -> Self {
         self.conflicts_with.push(name.into()); self
+    }
+    pub fn default_value(mut self, value: impl Into<String>) -> Self {
+        self.default_value = Some(value.into()); self
     }
 }
 
@@ -314,13 +321,22 @@ pub fn validate_command_stage(
 
     for option in &schema.options {
         let occurrences = option_values.get(&option.name);
-        if option.required && occurrences.is_none_or(Vec::is_empty) {
+        if option.required && option.default_value.is_none() && occurrences.is_none_or(Vec::is_empty) {
             diagnostics.push(Diagnostic::error(
                 "SEM_REQUIRED_OPTION",
                 format!("required option '--{}' is missing", option.name),
                 stage.range,
                 None,
             ));
+        }
+        if occurrences.is_none_or(Vec::is_empty) {
+            if let Some(default) = &option.default_value {
+                validated_options.push(ValidatedOption {
+                    name: option.name.clone(),
+                    value: Some(default.clone()),
+                    range: stage.range,
+                });
+            }
         }
         if let Some(occurrences) = occurrences.filter(|values| !values.is_empty()) {
             for conflict in &option.conflicts_with {
@@ -440,6 +456,14 @@ fn validate_schema(schema: &CommandSchema) -> Result<(), String> {
         }
         if !option.takes_value && option.constraint != ValueConstraint::Any {
             return Err(format!("flag '--{}' cannot declare a value constraint", option.name));
+        }
+        if option.default_value.is_some() && !option.takes_value {
+            return Err(format!("flag '--{}' cannot declare a default value", option.name));
+        }
+        if let Some(default) = &option.default_value {
+            validate_value(&option.constraint, default).map_err(|message| {
+                format!("default for '--{}' is invalid: {message}", option.name)
+            })?;
         }
     }
     for option in &schema.options {
@@ -764,6 +788,42 @@ mod tests {
         assert_eq!(repeated.options.len(), 2);
         assert_eq!(repeated.options[0].value.as_deref(), Some("one"));
         assert_eq!(repeated.options[1].value.as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn omitted_options_are_normalized_with_validated_defaults() {
+        let mut catalog = CommandCatalog::default();
+        catalog.register(
+            CommandSchema::new("build")
+                .positional("source", true, NonEmpty)
+                .option(OptionSchema::new("target").takes_value(NonEmpty).default_value("native"))
+                .option(OptionSchema::new("release"))
+        ).unwrap();
+
+        let invocation = parse_command_tokens(&["build".into(), "src/".into()], &catalog).unwrap();
+        assert_eq!(invocation.options.len(), 1);
+        assert_eq!(invocation.options[0].name, "target");
+        assert_eq!(invocation.options[0].value.as_deref(), Some("native"));
+        assert_eq!(invocation.options[0].range, invocation.range);
+
+        let explicit = parse_command_tokens(
+            &["build".into(), "src/".into(), "--target=wasm".into()], &catalog,
+        ).unwrap();
+        assert_eq!(explicit.options.len(), 1);
+        assert_eq!(explicit.options[0].value.as_deref(), Some("wasm"));
+    }
+
+    #[test]
+    fn schema_rejects_invalid_option_defaults() {
+        let mut catalog = CommandCatalog::default();
+        assert!(catalog.register(
+            CommandSchema::new("build")
+                .option(OptionSchema::new("release").default_value("true"))
+        ).is_err());
+        assert!(catalog.register(
+            CommandSchema::new("build")
+                .option(OptionSchema::new("jobs").takes_value(UnsignedInteger).default_value("many"))
+        ).is_err());
     }
 
     #[test]
