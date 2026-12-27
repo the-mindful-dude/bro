@@ -533,6 +533,15 @@ fn validate_where_semantics(expression: &WhereExpression, diagnostics: &mut Vec<
     match expression {
         WhereExpression::Predicate(predicate) => {
             let field = predicate.field.as_str();
+            if predicate.value.trim().is_empty() {
+                diagnostics.push(Diagnostic::error(
+                    "SEM_EMPTY_WHERE_VALUE",
+                    "where predicate value cannot be empty",
+                    predicate.range,
+                    Some("Provide a non-empty value after the predicate operator."),
+                ));
+                return;
+            }
             let known = matches!(
                 field,
                 "type" | "name" | "location" | "path" | "extension" | "size" | "modified"
