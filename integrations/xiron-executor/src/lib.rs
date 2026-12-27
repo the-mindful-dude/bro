@@ -5,6 +5,7 @@
 //! A host supplies an ExecutionEngine and maps Xiron's gRPC Executor context
 //! into XironExecutionContext. Transport and engine implementations stay replaceable.
 
+use anyhow::Context;
 use execution::{CancellationToken, ExecutionControl, ExecutionEngine, ExecutionFailure};
 use provider::{
     ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult,
