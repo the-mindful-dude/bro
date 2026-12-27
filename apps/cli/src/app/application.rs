@@ -9,12 +9,13 @@ use std::sync::Arc;
 use super::context::AppContext;
 use crate::language::PipelineStage;
 use platform::language::CommandInvocation;
-use std::fs;
 use std::collections::HashMap;
+use std::fs;
 
 /// Host-provided semantic command adapter. Adapters receive validated language
 /// invocations; they never need to parse terminal tokens or depend on Clap.
-pub type CommandInvocationHandler = dyn Fn(&AppContext, &CommandInvocation) -> anyhow::Result<CommandReport> + Send + Sync;
+pub type CommandInvocationHandler =
+    dyn Fn(&AppContext, &CommandInvocation) -> anyhow::Result<CommandReport> + Send + Sync;
 
 pub struct Application {
     context: AppContext,
@@ -22,7 +23,13 @@ pub struct Application {
     invocation_adapters: HashMap<String, Arc<CommandInvocationHandler>>,
 }
 impl Application {
-    pub fn new(context: AppContext) -> Self { Self { context, engine: None, invocation_adapters: HashMap::new() } }
+    pub fn new(context: AppContext) -> Self {
+        Self {
+            context,
+            engine: None,
+            invocation_adapters: HashMap::new(),
+        }
+    }
 
     /// Construct the CLI application with a host-supplied execution engine.
     /// The default constructor selects Bro's provider-backed filesystem engine.
@@ -30,7 +37,11 @@ impl Application {
         context: AppContext,
         engine: Arc<dyn ExecutionEngine>,
     ) -> Self {
-        Self { context, engine: Some(engine), invocation_adapters: HashMap::new() }
+        Self {
+            context,
+            engine: Some(engine),
+            invocation_adapters: HashMap::new(),
+        }
     }
     /// Register or replace a command implementation for this application host.
     ///
@@ -43,7 +54,8 @@ impl Application {
         handler: impl Fn(&AppContext, &CommandInvocation) -> anyhow::Result<CommandReport>
             + Send + Sync + 'static,
     ) -> Self {
-        self.invocation_adapters.insert(command.into(), Arc::new(handler));
+        self.invocation_adapters
+            .insert(command.into(), Arc::new(handler));
         self
     }
 
@@ -71,10 +83,18 @@ impl Application {
         if let Some(adapter) = self.invocation_adapters.get(&invocation.canonical_command) {
             return adapter(&self.context, invocation);
         }
-        let arguments = invocation.arguments.iter().map(|argument| argument.value.as_str())
+        let arguments = invocation
+            .arguments
+            .iter()
+            .map(|argument| argument.value.as_str())
             .collect::<Vec<_>>();
-        let option = |name: &str| invocation.options.iter()
-            .find(|option| option.name == name).and_then(|option| option.value.as_deref());
+        let option = |name: &str| {
+            invocation
+                .options
+                .iter()
+                .find(|option| option.name == name)
+                .and_then(|option| option.value.as_deref())
+        };
 
         match invocation.canonical_command.as_str() {
             "create" => {
