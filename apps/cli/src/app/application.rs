@@ -108,13 +108,16 @@ impl Application {
     pub(crate) fn execute_pipeline(
         &self,
         first: Commands,
+        invocation: Option<&CommandInvocation>,
         stages: Vec<PipelineStage>,
     ) -> anyhow::Result<CommandReport> {
-        crate::cli::execution::execute_pipeline_with_engine(
+        crate::cli::execution::execute_pipeline_with_host(
             &self.context,
             first,
+            invocation,
             stages,
             self.engine.clone(),
+            self.resource_binding.clone(),
         )
     }
 

@@ -150,13 +150,46 @@ pub(crate) fn execute_pipeline_with_engine(
     stages: Vec<PipelineStage>,
     supplied_engine: Option<Arc<dyn ExecutionEngine>>,
 ) -> anyhow::Result<CommandReport> {
+    execute_pipeline_internal(context, first, None, stages, supplied_engine, "filesystem", None)
+}
+
+/// Execute a pipeline using the same host resource binding and validated
+/// first-command invocation as ordinary command dispatch.
+pub(crate) fn execute_pipeline_with_host(
+    context: &AppContext,
+    first: Commands,
+    invocation: Option<&crate::language::CommandInvocation>,
+    stages: Vec<PipelineStage>,
+    supplied_engine: Option<Arc<dyn ExecutionEngine>>,
+    binding: Arc<dyn crate::app::application::ResourceBinding>,
+) -> anyhow::Result<CommandReport> {
+    let provider_id = binding.provider_id().to_owned();
+    execute_pipeline_internal(
+        context,
+        first,
+        invocation,
+        stages,
+        supplied_engine,
+        &provider_id,
+        Some(binding),
+    )
+}
+
+fn execute_pipeline_internal(
+    context: &AppContext,
+    first: Commands,
+    invocation: Option<&crate::language::CommandInvocation>,
+    stages: Vec<PipelineStage>,
+    supplied_engine: Option<Arc<dyn ExecutionEngine>>,
+    provider_id: &str,
+    binding: Option<Arc<dyn crate::app::application::ResourceBinding>>,
+) -> anyhow::Result<CommandReport> {
     validate_pipeline_plan(&first, &stages)?;
     let uses_default_engine = supplied_engine.is_none();
 
-    // The engine is host-selected. Provider ownership is not knowable until
-    // the first command publishes typed resources, so stage preflight is
-    // performed immediately after that output is available and before any
-    // pipeline stage can mutate it.
+    // Provider ownership is a host decision, not a pipeline syntax decision.
+    // Preflight every provider-backed stage against the binding-selected owner
+    // before the first command can mutate resources.
     let engine: Arc<dyn ExecutionEngine> = if let Some(engine) = supplied_engine {
         engine
     } else {
@@ -165,17 +198,32 @@ pub(crate) fn execute_pipeline_with_engine(
         engine.register_provider(filesystem)?;
         Arc::new(engine)
     };
+    preflight_pipeline_stages(engine.as_ref(), &stages, provider_id)?;
 
-    let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
-    let first_name = first.name().to_string();
-    let current = if uses_default_engine {
-        Application::new(context.clone_for_pipeline()).execute(first)?
+    let mut application = if uses_default_engine {
+        Application::new(context.clone_for_pipeline())
     } else {
-        Application::with_execution_engine(context.clone_for_pipeline(), engine.clone()).execute(first)?
+        Application::with_execution_engine(context.clone_for_pipeline(), engine.clone())
+    };
+    if let Some(binding) = binding {
+        application = application.with_resource_binding(binding);
+    }
+    let first_name = first.name().to_string();
+    let current = if let Some(invocation) = invocation {
+        application.execute_invocation(invocation, first)?
+    } else {
+        application.execute(first)?
     };
     let mut resources = resources_from_report(&current, &first_name)?;
-    preflight_pipeline_stages(engine.as_ref(), &stages, &resources)?;
+    if !resources.is_empty() {
+        let owner = provider_for_pipeline_resources(&resources)?
+            .context("pipeline command output has no provider owner")?;
+        anyhow::ensure!(owner == provider_id,
+            "pipeline first command selected provider '{}' but published resources owned by '{}'",
+            provider_id, owner);
+    }
     let mut final_output = current.output.clone();
+    let mut reports: Vec<(String, CommandReport)> = Vec::with_capacity(stages.len() + 1);
     reports.push((first_name, current));
 
     for stage in stages {
@@ -221,11 +269,9 @@ pub(crate) fn execute_pipeline_with_engine(
 fn preflight_pipeline_stages(
     engine: &dyn ExecutionEngine,
     stages: &[PipelineStage],
-    resources: &[ResourceDescriptor],
+    provider: &str,
 ) -> anyhow::Result<()> {
-    let Some(provider) = provider_for_pipeline_resources(resources)? else {
-        return Ok(());
-    };
+    anyhow::ensure!(!provider.trim().is_empty(), "pipeline resource provider cannot be empty");
     let mut plan = ExecutionPlan::new();
     for stage in stages {
         if let Some(request) = request_for_stage(stage, &[])? {
@@ -236,25 +282,6 @@ fn preflight_pipeline_stages(
         engine.preview(&plan)?;
     }
     Ok(())
-}
-
-fn provider_for_pipeline_resources(resources: &[ResourceDescriptor]) -> anyhow::Result<Option<&str>> {
-    let mut provider = None;
-    for resource in resources {
-        let owner = resource.provider.as_deref().with_context(|| {
-            format!("pipeline resource '{}' has no provider owner", resource.id)
-        })?;
-        anyhow::ensure!(!owner.trim().is_empty(),
-            "pipeline resource '{}' has an empty provider owner", resource.id);
-        if let Some(selected) = provider {
-            anyhow::ensure!(selected == owner,
-                "pipeline mutation stages cannot operate on resources from multiple providers ('{}' and '{}'); use provider-specific selection or an explicit transfer operation",
-                selected, owner);
-        } else {
-            provider = Some(owner);
-        }
-    }
-    Ok(provider)
 }
 
 fn validate_stage_input(stage: &PipelineStage, resources: &[ResourceDescriptor]) -> anyhow::Result<()> {
@@ -432,7 +459,7 @@ mod invocation_adapter_tests {
 
         // All provider-backed stages are preflighted against the owner of the
         // actual pipeline output, not against an assumed filesystem provider.
-        preflight_pipeline_stages(&engine, &stages, &resources)?;
+        preflight_pipeline_stages(&engine, &stages, "document-db")?;
         let report = execute_pipeline_stage(
             &engine,
             false,
@@ -442,7 +469,7 @@ mod invocation_adapter_tests {
         assert_eq!(report.exit_code, 0);
 
         let plans = engine.0.lock().unwrap();
-        assert_eq!(plans.len(), 2);
+        assert_eq!(plans.len(), 1);
         for plan in plans.iter() {
             assert_eq!(plan.steps[0].provider, "document-db");
             assert_eq!(plan.steps[0].request.inputs[0].id, "tenant-a/records/42");

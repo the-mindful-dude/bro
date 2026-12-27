@@ -98,7 +98,7 @@ pub(crate) fn run_cli() -> ExitCode {
                     if is_pipeline {
                         let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
                         match stages {
-                            Ok(stages) => Application::new(context).execute_pipeline(command, stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
+                            Ok(stages) => Application::new(context).execute_pipeline(command, primary_invocation.as_ref(), stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
                             Err(error) => CommandReport::failure(format_error(&error)),
                         }
                     } else {
