@@ -716,4 +716,27 @@ mod cli_parse_tests {
         let (_, globals) = hoist_global_options(segments);
         assert_eq!(globals, vec![OsString::from("--force")]);
     }
+
+    #[test]
+    fn cli_where_adapter_uses_shared_language_grammar_and_semantics() -> anyhow::Result<()> {
+        let equals = WhereExpr::parse(&[
+            "where", "name", "equals", "main.rs",
+        ].map(OsString::from))?;
+        assert!(matches!(
+            equals,
+            WhereExpr::Predicate(WherePredicate::Name(MatchOperator::Equals, ref value))
+                if value == "main.rs"
+        ));
+
+        let grouped = WhereExpr::parse(&[
+            "where", "(", "type", "=", "file", "or", "type", "=", "dir", ")",
+            "and", "extension", "=", "rs",
+        ].map(OsString::from))?;
+        assert!(matches!(grouped, WhereExpr::And(left, _) if matches!(*left, WhereExpr::Group(_))));
+        assert_eq!(
+            grouped.known_types(),
+            Some(vec!["file".to_owned(), "directory".to_owned()])
+        );
+        Ok(())
+    }
 }
