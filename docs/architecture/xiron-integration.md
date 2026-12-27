@@ -78,3 +78,14 @@ The optional integration adapter should:
 5. Return typed outcomes to Xiron and let Xiron own durable retries, scheduling, dispatch, and restart recovery.
 
 Bro's resource-plan `ExecutionEngine` remains independently host-replaceable for standalone use. Xiron integration is optional; Bro must remain useful without Xiron installed.
+
+
+## Optional Xiron resource Executor adapter
+
+Bro provides an optional integrations/xiron-executor crate. It accepts a host-injected Arc<dyn ExecutionEngine>, validates a versioned request under params.bro, and exposes preview, execution, and read-only provider operation-status reconciliation. The crate does not select a provider, own a transport, or depend on the CLI. Hosts can replace the execution engine or transport independently.
+
+The adapter derives stable provider idempotency keys from Xiron's LogicalOperationID, plan step index, provider identity, and operation kind. It excludes AttemptID, which changes on retries. Mutating operations are rejected if a supplied key conflicts with the derived identity. Xiron timeout and cancellation can be forwarded as Bro's per-attempt cooperative controls. Xiron retains durable retries, workflow state, dispatch, and recovery.
+
+**Transport constraint:** Xiron's gRPC Executor request carries both logical and attempt identities; its one-shot JSON/stdio envelope does not. Durable mutations must use a transport/SDK that supplies the full execution context. The adapter requires the logical identity and never falls back to attempt identity. A Go SDK wrapper or Rust gRPC host can map Xiron's native context into this transport-neutral API.
+
+Reference implementation contracts: [Xiron repository](https://github.com/xiron-runtime/xiron), [Executor protocol on dev](https://github.com/xiron-runtime/xiron/blob/dev/shared/protocol/executor/v1/executor.proto), [Go Executor SDK on dev](https://github.com/xiron-runtime/xiron/tree/dev/packages/executor-sdks/golang), and [Xiron architecture on dev](https://github.com/xiron-runtime/xiron/blob/dev/docs/ARCHITECTURE.md).

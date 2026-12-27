@@ -1,0 +1,70 @@
+# xiron-executor
+
+Optional host-embeddable adapter between Xiron Executor invocations and Bro's replaceable resource-operation engine.
+
+This crate depends on Bro's public ExecutionEngine and provider-neutral plan contracts. It does not depend on the CLI, filesystem provider, Xiron runtime internals, Go, gRPC, or any particular provider. A host injects an Arc<dyn ExecutionEngine>; it may use ProviderExecutionEngine, a remote engine, or a custom implementation.
+
+## Responsibilities
+
+- Validate a versioned Bro request nested under params.bro.
+- Translate Xiron's stable logical_operation_id into deterministic provider idempotency keys for Create, Copy, Move, Delete, and Write steps.
+- Keep attempt_id out of idempotency identity so Xiron retries reuse the same provider key.
+- Route preview, execute, and read-only operation-status reconciliation through the injected engine.
+- Propagate Xiron timeout and optional cancellation into Bro's cooperative execution controls.
+- Return Xiron's result/error response shape, with typed Bro failure metadata when available.
+
+It deliberately does not persist workflow state, schedule retries, own worker leases, or recover executions. Xiron Engine owns those concerns.
+
+## Transport requirement
+
+Use an Xiron Executor transport/SDK that supplies the full execution context. Xiron's gRPC Executor request carries execution_id, correlation_id, attempt_id, logical_operation_id, and timeout_ms. The one-shot JSON/stdio request carries only params and resume, so it cannot safely derive idempotency keys for durable mutations. The host must pass Xiron's LogicalOperationID into XironExecutionContext; it must never substitute AttemptID.
+
+This crate is transport-neutral by design. A Go Executor built with Xiron's SDK, a Rust gRPC host, or another adapter can map its native request into this API without importing Xiron internals into Bro.
+
+## Request envelope
+
+Place this object at params.bro:
+
+~~~json
+{
+  "schema_version": 1,
+  "action": "execute",
+  "plan": {
+    "version": 1,
+    "steps": [
+      {
+        "provider": "objects",
+        "request": {
+          "kind": "write",
+          "inputs": [
+            {
+              "id": "reports/q4",
+              "kind": "object",
+              "provider": "objects",
+              "location": "s3://reports/q4",
+              "attributes": {}
+            }
+          ],
+          "parameters": {},
+          "payloads": [],
+          "idempotency_key": null
+        }
+      }
+    ]
+  }
+}
+~~~
+
+Actions: preview (no side effects), execute (full-plan preflight before side effects), and operation_status (read-only reconciliation; never replays the operation).
+
+Mutating keys are versioned and derived from logical operation ID, zero-based step index, provider identity, and operation kind. A supplied key must exactly match the derived key, preventing attempt-scoped keys and accidental cross-step reuse.
+
+## Embedding
+
+A host creates XironExecutorAdapter with an Arc<dyn ExecutionEngine>, maps the Xiron gRPC ExecutionContext into XironExecutionContext, and calls execute with the decoded params map. The response serializes to the Executor result/error envelope. A host can supply CancellationToken when its transport exposes cancellation.
+
+## Verification
+
+Run cargo test -p xiron-executor.
+
+Reference: [Xiron](https://github.com/xiron-runtime/xiron), [Executor protocol on dev](https://github.com/xiron-runtime/xiron/blob/dev/shared/protocol/executor/v1/executor.proto), [Go Executor SDK on dev](https://github.com/xiron-runtime/xiron/tree/dev/packages/executor-sdks/golang), [durable execution architecture on dev](https://github.com/xiron-runtime/xiron/blob/dev/docs/ARCHITECTURE.md).

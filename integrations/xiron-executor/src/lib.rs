@@ -1,0 +1,368 @@
+//! Optional host-embeddable adapter between Xiron Executor invocations and
+//! Bro's replaceable resource-operation execution contract.
+//!
+//! The crate owns no transport, provider registry, scheduler, or persistence.
+//! A host supplies an ExecutionEngine and maps Xiron's gRPC Executor context
+//! into XironExecutionContext. Transport and engine implementations stay replaceable.
+
+use execution::{CancellationToken, ExecutionControl, ExecutionEngine, ExecutionFailure};
+use provider::{
+    ExecutionPlan, ExecutionPlanPreview, ExecutionPlanStepPreview, ExecutionStepResult,
+    OperationKind, PlannedOperation, ProviderOperationStatus,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+
+pub const XIRON_ADAPTER_SCHEMA_VERSION: u32 = 1;
+const MUTATING_OPERATIONS: [OperationKind; 5] = [
+    OperationKind::Create, OperationKind::Copy, OperationKind::Move,
+    OperationKind::Delete, OperationKind::Write,
+];
+
+/// Stable identity supplied by Xiron's Executor execution context.
+/// logical_operation_id survives retries; attempt_id is diagnostic only.
+/// Xiron's one-shot JSON/stdio envelope omits these fields, so durable
+/// mutations require a transport/SDK that supplies the full execution context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XironExecutionContext {
+    pub execution_id: String,
+    pub correlation_id: String,
+    pub attempt_id: String,
+    pub logical_operation_id: String,
+    pub timeout_ms: Option<u64>,
+}
+
+impl XironExecutionContext {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.logical_operation_id.trim().is_empty(),
+            "Xiron logical_operation_id is required for Bro resource execution");
+        anyhow::ensure!(self.logical_operation_id.len() <= 512,
+            "Xiron logical_operation_id exceeds 512 bytes");
+        if let Some(timeout) = self.timeout_ms {
+            anyhow::ensure!(timeout > 0, "Xiron timeout_ms must be positive when supplied");
+        }
+        Ok(())
+    }
+}
+
+/// Uses a host-injected engine: provider-backed, remote, or custom.
+#[derive(Clone)]
+pub struct XironExecutorAdapter {
+    engine: Arc<dyn ExecutionEngine>,
+}
+
+impl XironExecutorAdapter {
+    pub fn new(engine: Arc<dyn ExecutionEngine>) -> Self { Self { engine } }
+    pub fn engine_id(&self) -> &str { self.engine.id() }
+
+    /// Handle the Xiron params map. The Bro request lives under params.bro.
+    pub fn execute(&self, context: &XironExecutionContext, params: &Value) -> XironExecutorResponse {
+        self.execute_with_cancellation(context, params, None)
+    }
+
+    /// Variant for hosts that can propagate Xiron cancellation.
+    pub fn execute_with_cancellation(
+        &self,
+        context: &XironExecutionContext,
+        params: &Value,
+        cancellation: Option<CancellationToken>,
+    ) -> XironExecutorResponse {
+        match self.execute_inner(context, params, cancellation) {
+            Ok(result) => XironExecutorResponse::success(result),
+            Err(error) => {
+                let failure = error.downcast_ref::<ExecutionFailure>().cloned();
+                XironExecutorResponse::failure(format!("{error:#}"), failure)
+            }
+        }
+    }
+
+    fn execute_inner(
+        &self,
+        context: &XironExecutionContext,
+        params: &Value,
+        cancellation: Option<CancellationToken>,
+    ) -> anyhow::Result<Map<String, Value>> {
+        context.validate()?;
+        let envelope: BroRequest = serde_json::from_value(
+            params.get("bro").cloned().ok_or_else(|| anyhow::anyhow!(
+                "missing params.bro: expected the versioned Bro Executor request"
+            ))?
+        )?;
+        anyhow::ensure!(envelope.schema_version == XIRON_ADAPTER_SCHEMA_VERSION,
+            "unsupported Bro Xiron adapter schema version {}; supported version is {}",
+            envelope.schema_version, XIRON_ADAPTER_SCHEMA_VERSION);
+
+        match envelope.action.as_str() {
+            "preview" => {
+                anyhow::ensure!(envelope.operation.is_none(), "preview does not accept operation");
+                let mut plan = envelope.plan.context("preview requires plan")?;
+                anyhow::ensure!(!plan.steps.is_empty(), "preview requires at least one plan step");
+                attach_idempotency_keys(&mut plan, context)?;
+                let preview = self.engine.preview(&plan)?;
+                result_envelope(self.engine.id(), "preview", json!({"preview": preview}))
+            }
+            "execute" => {
+                anyhow::ensure!(envelope.operation.is_none(), "execute does not accept operation");
+                let mut plan = envelope.plan.context("execute requires plan")?;
+                anyhow::ensure!(!plan.steps.is_empty(), "execute requires at least one plan step");
+                attach_idempotency_keys(&mut plan, context)?;
+                let mut control = ExecutionControl::new();
+                if let Some(timeout_ms) = context.timeout_ms {
+                    control = control.with_timeout(std::time::Duration::from_millis(timeout_ms));
+                }
+                if let Some(token) = cancellation { control = control.with_cancellation(token); }
+                let results = self.engine.execute_with_control(&plan, &control)?;
+                validate_results(&plan, &results)?;
+                result_envelope(self.engine.id(), "execute", json!({"steps": results}))
+            }
+            "operation_status" => {
+                anyhow::ensure!(envelope.plan.is_none(), "operation_status does not accept plan");
+                let mut operation = envelope.operation.context("operation_status requires operation")?;
+                let step_index = envelope.step_index.unwrap_or(0);
+                attach_operation_idempotency_key(&mut operation, context, step_index)?;
+                let status: ProviderOperationStatus = self.engine.operation_status(&operation)?;
+                result_envelope(self.engine.id(), "operation_status", json!({
+                    "step_index": step_index, "operation": operation, "status": status
+                }))
+            }
+            action => anyhow::bail!("unsupported Bro Xiron action '{action}'"),
+        }
+    }
+}
+
+fn validate_results(plan: &ExecutionPlan, results: &[ExecutionStepResult]) -> anyhow::Result<()> {
+    anyhow::ensure!(results.len() == plan.steps.len(),
+        "execution engine returned {} results for {} plan steps",
+        results.len(), plan.steps.len());
+    for (index, result) in results.iter().enumerate() {
+        anyhow::ensure!(result.step_index == index,
+            "execution engine returned an out-of-order result for step {}", index);
+        anyhow::ensure!(result.provider == plan.steps[index].provider,
+            "execution engine returned provider '{}' for step {} owned by '{}'",
+            result.provider, index, plan.steps[index].provider);
+    }
+    Ok(())
+}
+
+fn result_envelope(engine: &str, action: &str, payload: Value) -> anyhow::Result<Map<String, Value>> {
+    let mut result = Map::new();
+    result.insert("schema_version".into(), json!(XIRON_ADAPTER_SCHEMA_VERSION));
+    result.insert("engine".into(), json!(engine));
+    result.insert("action".into(), json!(action));
+    if let Value::Object(mut fields) = payload { result.append(&mut fields); }
+    Ok(result)
+}
+
+fn attach_idempotency_keys(plan: &mut ExecutionPlan, context: &XironExecutionContext) -> anyhow::Result<()> {
+    for (index, step) in plan.steps.iter_mut().enumerate() {
+        attach_operation_idempotency_key(step, context, index)?;
+    }
+    Ok(())
+}
+
+fn attach_operation_idempotency_key(
+    operation: &mut PlannedOperation,
+    context: &XironExecutionContext,
+    step_index: usize,
+) -> anyhow::Result<()> {
+    if !MUTATING_OPERATIONS.contains(&operation.request.kind) { return Ok(()); }
+    let expected = stable_idempotency_key(
+        &context.logical_operation_id, step_index, &operation.provider, operation.request.kind,
+    );
+    if let Some(supplied) = &operation.request.idempotency_key {
+        anyhow::ensure!(supplied == &expected,
+            "step {} supplies an idempotency key that does not match the Xiron logical operation identity",
+            step_index);
+    } else {
+        operation.request.idempotency_key = Some(expected);
+    }
+    Ok(())
+}
+
+/// Deterministic versioned key. Hex segments avoid delimiter ambiguity;
+/// attempt_id is deliberately excluded.
+pub fn stable_idempotency_key(
+    logical_operation_id: &str,
+    step_index: usize,
+    provider: &str,
+    operation: OperationKind,
+) -> String {
+    fn hex(value: &str) -> String {
+        use std::fmt::Write as _;
+        let mut encoded = String::with_capacity(value.len() * 2);
+        for byte in value.as_bytes() { let _ = write!(encoded, "{byte:02x}"); }
+        encoded
+    }
+    format!("xiron:v1:{}:{}:{}:{}",
+        hex(logical_operation_id), step_index, hex(provider), operation.as_str())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BroRequest {
+    schema_version: u32,
+    action: String,
+    #[serde(default)]
+    plan: Option<ExecutionPlan>,
+    #[serde(default)]
+    operation: Option<PlannedOperation>,
+    #[serde(default)]
+    step_index: Option<usize>,
+}
+
+/// Xiron's result/error response envelope with optional typed Bro failure data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct XironExecutorResponse {
+    pub result: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<ExecutionFailure>,
+}
+impl XironExecutorResponse {
+    fn success(result: Map<String, Value>) -> Self {
+        Self { result, error: None, failure: None }
+    }
+    fn failure(message: String, failure: Option<ExecutionFailure>) -> Self {
+        Self { result: Map::new(), error: Some(message), failure }
+    }
+    pub fn is_success(&self) -> bool { self.error.is_none() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use provider::{ExecutionPlanStepPreview, OperationRequest, ResourceDescriptor};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RecordingEngine {
+        execute_calls: AtomicUsize,
+        status_calls: AtomicUsize,
+        last_plan: std::sync::Mutex<Option<ExecutionPlan>>,
+    }
+    impl RecordingEngine {
+        fn new() -> Self {
+            Self { execute_calls: AtomicUsize::new(0), status_calls: AtomicUsize::new(0),
+                last_plan: std::sync::Mutex::new(None) }
+        }
+    }
+    impl ExecutionEngine for RecordingEngine {
+        fn id(&self) -> &str { "test.replaceable-engine" }
+        fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
+            plan.validate()?;
+            Ok(ExecutionPlanPreview {
+                version: plan.version,
+                steps: plan.steps.iter().enumerate().map(|(step_index, step)| ExecutionPlanStepPreview {
+                    step_index, provider: step.provider.clone(), operation: step.request.kind,
+                    inputs: step.request.inputs.clone(), parameters: step.request.parameters.clone(),
+                    idempotency_key: step.request.idempotency_key.clone(),
+                }).collect(),
+            })
+        }
+        fn execute(&self, plan: &ExecutionPlan) -> anyhow::Result<Vec<ExecutionStepResult>> {
+            self.execute_calls.fetch_add(1, Ordering::SeqCst);
+            *self.last_plan.lock().unwrap() = Some(plan.clone());
+            Ok(plan.steps.iter().enumerate().map(|(step_index, step)| ExecutionStepResult {
+                step_index, provider: step.provider.clone(), output: step.request.inputs.clone(),
+                payloads: Vec::new(), metadata: None,
+            }).collect())
+        }
+        fn operation_status(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderOperationStatus> {
+            self.status_calls.fetch_add(1, Ordering::SeqCst);
+            assert!(operation.request.idempotency_key.is_some());
+            Ok(ProviderOperationStatus::Unknown)
+        }
+    }
+    fn context(logical: &str, attempt: &str) -> XironExecutionContext {
+        XironExecutionContext {
+            execution_id: "exec-1".into(), correlation_id: "corr-1".into(),
+            attempt_id: attempt.into(), logical_operation_id: logical.into(), timeout_ms: Some(5_000),
+        }
+    }
+    fn params(action: &str, plan: Option<ExecutionPlan>, operation: Option<PlannedOperation>) -> Value {
+        let mut bro = json!({"schema_version":1,"action":action});
+        if let Some(plan) = plan { bro["plan"] = serde_json::to_value(plan).unwrap(); }
+        if let Some(operation) = operation { bro["operation"] = serde_json::to_value(operation).unwrap(); }
+        json!({"bro":bro})
+    }
+    fn create_plan() -> ExecutionPlan {
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation {
+            provider: "objects".into(),
+            request: OperationRequest::new(OperationKind::Write).with_inputs([
+                ResourceDescriptor::new("bucket/item", "object", Some("s3://bucket/item"))
+                    .unwrap().with_provider("objects")
+            ]),
+        });
+        plan
+    }
+    #[test]
+    fn retries_reuse_logical_operation_key() {
+        let key = stable_idempotency_key("logical-42", 0, "objects", OperationKind::Write);
+        assert_eq!(key, stable_idempotency_key("logical-42", 0, "objects", OperationKind::Write));
+        assert_ne!(key, stable_idempotency_key("logical-43", 0, "objects", OperationKind::Write));
+    }
+    #[test]
+    fn execute_attaches_stable_keys_and_uses_injected_engine() {
+        let engine = Arc::new(RecordingEngine::new());
+        let adapter = XironExecutorAdapter::new(engine.clone());
+        let response = adapter.execute(&context("logical-42", "attempt-1"),
+            &params("execute", Some(create_plan()), None));
+        assert!(response.is_success(), "{:?}", response.error);
+        assert_eq!(engine.execute_calls.load(Ordering::SeqCst), 1);
+        let plan = engine.last_plan.lock().unwrap().clone().unwrap();
+        let expected = stable_idempotency_key("logical-42", 0, "objects", OperationKind::Write);
+        assert_eq!(plan.steps[0].request.idempotency_key.as_deref(), Some(expected.as_str()));
+        assert_eq!(response.result["engine"], "test.replaceable-engine");
+    }
+    #[test]
+    fn status_uses_same_key_without_replaying() {
+        let engine = Arc::new(RecordingEngine::new());
+        let adapter = XironExecutorAdapter::new(engine.clone());
+        let operation = create_plan().steps.remove(0);
+        let response = adapter.execute(&context("logical-42", "attempt-2"),
+            &params("operation_status", None, Some(operation)));
+        assert!(response.is_success(), "{:?}", response.error);
+        assert_eq!(engine.status_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(engine.execute_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(response.result["status"]["status"], "unknown");
+    }
+    #[test]
+    fn rejects_attempt_scoped_or_conflicting_idempotency_keys() {
+        let mut plan = create_plan();
+        plan.steps[0].request.idempotency_key = Some("attempt-scoped-key".into());
+        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()));
+        let response = adapter.execute(&context("logical-42", "attempt-1"),
+            &params("execute", Some(plan), None));
+        assert!(!response.is_success());
+        assert!(response.error.unwrap().contains("does not match"));
+    }
+    #[test]
+    fn rejects_missing_logical_operation_identity_before_engine_calls() {
+        let engine = Arc::new(RecordingEngine::new());
+        let adapter = XironExecutorAdapter::new(engine.clone());
+        let response = adapter.execute(&context("", "attempt-1"), &params("execute", Some(create_plan()), None));
+        assert!(!response.is_success());
+        assert_eq!(engine.execute_calls.load(Ordering::SeqCst), 0);
+    }
+    #[test]
+    fn read_only_operations_do_not_receive_mutation_keys() {
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation { provider: "objects".into(), request: OperationRequest::new(OperationKind::Read) });
+        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()));
+        let response = adapter.execute(&context("logical-42", "attempt-1"), &params("preview", Some(plan), None));
+        assert!(response.is_success(), "{:?}", response.error);
+        assert!(response.result["preview"]["steps"][0]["idempotency_key"].is_null());
+    }
+    #[test]
+    fn rejects_unknown_actions_and_schema_versions() {
+        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()));
+        let unknown = adapter.execute(&context("logical-42", "attempt-1"),
+            &json!({"bro":{"schema_version":1,"action":"delete_everything"}}));
+        assert!(!unknown.is_success());
+        let future = adapter.execute(&context("logical-42", "attempt-1"),
+            &json!({"bro":{"schema_version":99,"action":"preview","plan":create_plan()}}));
+        assert!(!future.is_success());
+    }
+}

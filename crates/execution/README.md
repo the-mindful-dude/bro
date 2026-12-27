@@ -42,3 +42,8 @@ The built-in provider execution engine wraps failures in the public, serializabl
 ## Operation reconciliation
 
 ExecutionEngine::operation_status exposes provider-owned operation status lookup to hosts without replaying the operation. ProviderExecutionEngine delegates to ProviderRegistry, which requires an idempotency key, verifies provider registration and advertised idempotency, and calls the provider's read-only status method. Unsupported means the selected engine/provider cannot reconcile; Unknown means it can query but has no record. Neither result authorizes a blind retry. A Committed result includes the provider's original output so hosts can finish local orchestration from the actual committed result.
+
+
+## Optional Xiron adapter
+
+The separate integrations/xiron-executor crate bridges Xiron's stable logical operation identity to Bro provider idempotency and status reconciliation. It is not a dependency of this crate. The adapter accepts an injected ExecutionEngine, so Xiron integration does not lock a host to the built-in provider engine or filesystem provider. See [the Xiron integration boundary](../../docs/architecture/xiron-integration.md) and [Xiron](https://github.com/xiron-runtime/xiron).
