@@ -140,7 +140,7 @@ See [Xiron integration boundary](../docs/architecture/xiron-integration.md).
 - [ ] Extend Xiron's builder/language registration through its public integration seam.
 - [ ] Test a Bro-authored Assembly through Xiron's existing compiler, planner, and engine.
 - [x] Add an optional host-embeddable Xiron Executor adapter with a replaceable ExecutionEngine, versioned request envelope, stable logical-operation idempotency keys, timeout/cancellation propagation, preview/execute/status actions, and typed response failures.
-- [ ] Add a concrete Xiron Go SDK transport host that forwards the full gRPC execution context into the Rust adapter without losing LogicalOperationID.
+- [ ] Add a concrete Xiron Go SDK transport host that forwards the full gRPC execution context into the Rust adapter without losing LogicalOperationID. The host must implement Handler.Initialize from the adapter negotiation result, use ExecuteWithRequest, bridge the Go request context cancellation into CancellationToken, and must not use one-shot JSON mode for durable mutations.
 - [ ] Validate the adapter against a live Xiron Executor process and durable runtime, including retry/restart behavior with a provider that persists idempotency records.
 - [ ] Verify restart recovery through Xiron's durable runtime without adding a generic execution journal, scheduler, retry loop, or worker lifecycle to Bro.
 - [ ] Compare against an equivalent YAML- or TypeScript-authored Assembly.

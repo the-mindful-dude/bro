@@ -17,6 +17,28 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub const XIRON_ADAPTER_SCHEMA_VERSION: u32 = 1;
+/// Xiron's native gRPC Executor protocol. The one-shot JSON protocol is
+/// intentionally rejected for durable Bro mutations because it omits stable
+/// logical-operation and resume-delivery identities.
+pub const XIRON_EXECUTOR_PROTOCOL_VERSION: &str = "xiron/executor-v1";
+const XIRON_FEATURE_CANCELLATION: &str = "cancellation";
+const XIRON_FEATURE_SUSPEND: &str = "suspend";
+
+/// Transport-neutral projection of Xiron InitializeRequest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XironInitializeRequest {
+    pub protocol_version: String,
+    #[serde(default)]
+    pub metadata: BTreeMap<String, String>,
+}
+
+/// Transport-neutral projection of Xiron InitializeResponse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XironInitializeResponse {
+    pub protocol_version: String,
+    pub features: Vec<String>,
+    pub metadata: BTreeMap<String, String>,
+}
 const MUTATING_OPERATIONS: [OperationKind; 5] = [
     OperationKind::Create, OperationKind::Copy, OperationKind::Move,
     OperationKind::Delete, OperationKind::Write,
@@ -43,6 +65,7 @@ pub struct XironExecutionContext {
 /// dependency on generated protobuf or a particular SDK.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XironResumeContext {
+    pub delivery_id: String,
     pub cause: String,
     pub signal_name: String,
     /// Signal payload, preserved as protocol-native JSON values.
@@ -83,6 +106,7 @@ impl TryFrom<XironExecutorRequestContext> for XironExecutionContext {
                 anyhow::ensure!(matches!(resume.cause.as_str(), "signal" | "timer" | "deadline"),
                     "unsupported Xiron resume cause '{}'", resume.cause);
                 (Some(resume.delivery_id), Some(XironResumeContext {
+                    delivery_id: resume.delivery_id,
                     cause: resume.cause, signal_name: resume.signal_name,
                     payload: resume.payload,
                 }))
@@ -114,12 +138,18 @@ impl XironExecutionContext {
             anyhow::ensure!(delivery_id.len() <= 128, "Xiron delivery_id exceeds 128 bytes");
         }
         if let Some(resume) = &self.resume {
-            anyhow::ensure!(self.delivery_id.is_some(),
-                "Xiron resume context requires a delivery identity");
+            let delivery_id = self.delivery_id.as_deref()
+                .context("Xiron resume context requires a delivery identity")?;
+            anyhow::ensure!(delivery_id == resume.delivery_id,
+                "Xiron resume delivery identity is inconsistent");
             anyhow::ensure!(matches!(resume.cause.as_str(), "signal" | "timer" | "deadline"),
                 "unsupported Xiron resume cause '{}'", resume.cause);
             anyhow::ensure!(resume.cause != "signal" || !resume.signal_name.trim().is_empty(),
                 "Xiron signal resume requires signal_name");
+            anyhow::ensure!(
+                resume.cause == "signal" || resume.payload.is_empty(),
+                "Xiron timer and deadline resumes must not contain a payload",
+            );
         }
         if let Some(timeout) = self.timeout_ms {
             anyhow::ensure!(timeout > 0, "Xiron timeout_ms must be positive when supplied");
@@ -169,6 +199,27 @@ impl XironExecutorAdapter {
     }
 
     pub fn engine_id(&self) -> &str { self.engine.id() }
+
+    /// Negotiate the native Xiron gRPC Executor protocol before accepting
+    /// executions. Cancellation is exposed through execute_with_cancellation;
+    /// suspend is exposed as a validated response projection for the host.
+    pub fn initialize(&self, request: &XironInitializeRequest) -> anyhow::Result<XironInitializeResponse> {
+        anyhow::ensure!(
+            request.protocol_version == XIRON_EXECUTOR_PROTOCOL_VERSION,
+            "unsupported Xiron Executor protocol '{}'; expected '{}'",
+            request.protocol_version,
+            XIRON_EXECUTOR_PROTOCOL_VERSION,
+        );
+        let mut metadata = request.metadata.clone();
+        metadata.insert("bro.adapter.schema_version".into(), XIRON_ADAPTER_SCHEMA_VERSION.to_string());
+        metadata.insert("bro.execution_engine".into(), self.engine.id().to_owned());
+        metadata.insert("bro.operation_identity".into(), self.identity.id().to_owned());
+        Ok(XironInitializeResponse {
+            protocol_version: XIRON_EXECUTOR_PROTOCOL_VERSION.into(),
+            features: vec![XIRON_FEATURE_CANCELLATION.into(), XIRON_FEATURE_SUSPEND.into()],
+            metadata,
+        })
+    }
     pub fn identity_strategy_id(&self) -> &str { self.identity.id() }
 
     /// Handle the Xiron params map. The Bro request lives under params.bro.
@@ -490,6 +541,53 @@ mod tests {
         });
         plan
     }
+    #[test]
+    fn initialize_negotiates_protocol_and_advertises_supported_features() {
+        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()));
+        let response = adapter.initialize(&XironInitializeRequest {
+            protocol_version: XIRON_EXECUTOR_PROTOCOL_VERSION.into(),
+            metadata: BTreeMap::from([("host".into(), "xiron".into())]),
+        }).unwrap();
+        assert_eq!(response.protocol_version, XIRON_EXECUTOR_PROTOCOL_VERSION);
+        assert!(response.features.contains(&"cancellation".to_string()));
+        assert!(response.features.contains(&"suspend".to_string()));
+        assert_eq!(response.metadata["host"], "xiron");
+        assert_eq!(response.metadata["bro.adapter.schema_version"], "1");
+        assert_eq!(response.metadata["bro.execution_engine"], "test.replaceable-engine");
+        assert_eq!(response.metadata["bro.operation_identity"], "xiron.logical-delivery.v2");
+    }
+
+    #[test]
+    fn initialize_rejects_json_or_unknown_protocol_versions() {
+        let adapter = XironExecutorAdapter::new(Arc::new(RecordingEngine::new()));
+        for version in ["xiron/executor-v1-json", "xiron/executor-v2", ""] {
+            assert!(adapter.initialize(&XironInitializeRequest {
+                protocol_version: version.into(), metadata: BTreeMap::new(),
+            }).is_err());
+        }
+    }
+
+    #[test]
+    fn resume_context_requires_consistent_delivery_and_protocol_valid_payload() {
+        let mut context = context("logical", "attempt");
+        context.delivery_id = Some("delivery-a".into());
+        context.resume = Some(XironResumeContext {
+            delivery_id: "delivery-b".into(),
+            cause: "signal".into(),
+            signal_name: "approved".into(),
+            payload: BTreeMap::new(),
+        });
+        assert!(context.validate().is_err());
+
+        context.resume = Some(XironResumeContext {
+            delivery_id: "delivery-a".into(),
+            cause: "timer".into(),
+            signal_name: String::new(),
+            payload: BTreeMap::from([("unexpected".into(), json!(true))]),
+        });
+        assert!(context.validate().is_err());
+    }
+
     #[test]
     fn maps_native_xiron_execute_and_resume_context_without_sdk_dependency() {
         let initial = XironExecutionContext::try_from(XironExecutorRequestContext {

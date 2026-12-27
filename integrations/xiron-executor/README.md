@@ -70,3 +70,12 @@ Run cargo test -p xiron-executor.
 Xiron is actively developed and its public and internal contracts may change. Treat the `dev` links below as implementation references, not immutable dependencies; update only this integration crate when adapting to protocol changes. Bro core contracts must remain independent.
 
 Reference: [Xiron repository](https://github.com/xiron-runtime/xiron), [Xiron dev branch](https://github.com/xiron-runtime/xiron/tree/dev), [Executor protocol on dev](https://github.com/xiron-runtime/xiron/blob/dev/shared/protocol/executor/v1/executor.proto), [Go Executor SDK on dev](https://github.com/xiron-runtime/xiron/tree/dev/packages/executor-sdks/golang), [durable execution architecture on dev](https://github.com/xiron-runtime/xiron/blob/dev/docs/ARCHITECTURE.md).
+
+
+## Protocol negotiation and feature contract
+
+The native gRPC host must call the adapter's initialize method during Xiron's Initialize handshake before serving Execute requests. The adapter accepts only the native xiron/executor-v1 protocol; it deliberately rejects xiron/executor-v1-json because the one-shot transport does not carry the logical-operation and resume-delivery identities required for safe mutation idempotency.
+
+The response advertises cancellation and suspend. Cancellation is exposed through execute_with_cancellation; the host must bridge its request-scoped transport cancellation context into a Bro CancellationToken. The adapter does not create a polling thread or own transport cancellation. Suspend is a validated response projection only: Xiron Engine remains responsible for wait registration, delivery, and resumption. The handshake preserves host metadata and adds the adapter schema version, selected engine ID, and identity-strategy ID.
+
+Resume validation also enforces Xiron protocol constraints: delivery identity must match the preserved resume record, and timer/deadline resumes must not carry signal payloads. These checks occur before an engine call.
