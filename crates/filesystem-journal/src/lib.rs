@@ -4,7 +4,14 @@
 //! to persist those records as local JSON files.
 
 use anyhow::{Context, bail};
-use execution::{MoveJournalStore, ResourceMoveJournal};
+use execution::{
+    JournalBackupDescriptor, JournalBackupPruneReport as HostBackupPruneReport,
+    JournalBackupRetentionPolicy, JournalBackupRestoreReport as HostBackupRestoreReport,
+    JournalInspectionReport as HostInspectionReport, JournalMigrationBlock,
+    JournalMigrationPlan, JournalMigrationPreviewReport as HostMigrationPreviewReport,
+    JournalRecordInspection, JournalRecordState, MoveJournalMaintenance, MoveJournalStore,
+    ResourceMoveJournal,
+};
 use fs2::FileExt;
 use std::{
     fs::{self, File, OpenOptions},
@@ -710,6 +717,77 @@ impl MoveJournalStore for FilesystemMoveJournalStore {
             Ok(true)
         })();
         Self::finish(result, lock)
+    }
+}
+
+impl MoveJournalMaintenance for FilesystemMoveJournalStore {
+    fn inspect_records(&self) -> anyhow::Result<HostInspectionReport> {
+        let report = FilesystemMoveJournalStore::inspect_all(self)?;
+        Ok(HostInspectionReport {
+            records: report.entries.into_iter().map(|entry| JournalRecordInspection {
+                operation_id: entry.operation_id,
+                locator: entry.path.to_string_lossy().into_owned(),
+                schema_version: entry.schema_version,
+                state: match entry.state {
+                    JournalInspectionState::Current => JournalRecordState::Current,
+                    JournalInspectionState::NeedsMigration => JournalRecordState::NeedsMigration,
+                    JournalInspectionState::UnsupportedSchema => JournalRecordState::UnsupportedSchema,
+                    JournalInspectionState::Malformed => JournalRecordState::Malformed,
+                    JournalInspectionState::InvalidRecord => JournalRecordState::InvalidRecord,
+                },
+                size_bytes: entry.size_bytes,
+                modified_unix_ms: entry.modified_unix_ms,
+                detail: entry.detail,
+            }).collect(),
+        })
+    }
+
+    fn preview_migrations(&self) -> anyhow::Result<HostMigrationPreviewReport> {
+        let report = FilesystemMoveJournalStore::preview_migrations(self)?;
+        Ok(HostMigrationPreviewReport {
+            migratable: report.migratable.into_iter().map(|entry| JournalMigrationPlan {
+                operation_id: entry.operation_id,
+                from_version: entry.from_version,
+                to_version: entry.to_version,
+                steps: entry.steps,
+            }).collect(),
+            already_current: report.already_current,
+            blocked: report.blocked.into_iter().map(|entry| JournalMigrationBlock {
+                operation_id: entry.operation_id,
+                locator: entry.path.to_string_lossy().into_owned(),
+                detail: entry.detail,
+            }).collect(),
+        })
+    }
+
+    fn list_backups(&self) -> anyhow::Result<Vec<JournalBackupDescriptor>> {
+        Ok(FilesystemMoveJournalStore::list_backups(self)?.into_iter().map(|entry| JournalBackupDescriptor {
+            operation_id: entry.operation_id,
+            schema_version: entry.schema_version,
+            backup_id: entry.path.to_string_lossy().into_owned(),
+            size_bytes: entry.size_bytes,
+            modified_unix_ms: entry.modified_unix_ms,
+        }).collect())
+    }
+
+    fn restore_backup(&self, operation_id: &str, schema_version: u32) -> anyhow::Result<HostBackupRestoreReport> {
+        let report = FilesystemMoveJournalStore::restore_backup(self, operation_id, schema_version)?;
+        Ok(HostBackupRestoreReport {
+            operation_id: report.operation_id,
+            restored_schema_version: report.restored_schema_version,
+            backup_id: report.backup_path.to_string_lossy().into_owned(),
+            preserved_active_id: report.preserved_active_path.map(|path| path.to_string_lossy().into_owned()),
+        })
+    }
+
+    fn prune_backups(&self, policy: JournalBackupRetentionPolicy) -> anyhow::Result<HostBackupPruneReport> {
+        let report = FilesystemMoveJournalStore::prune_backups(self, policy.keep_per_operation, policy.minimum_age)?;
+        Ok(HostBackupPruneReport {
+            examined: report.examined,
+            removed: report.removed.into_iter().map(|path| path.to_string_lossy().into_owned()).collect(),
+            retained: report.retained.into_iter().map(|path| path.to_string_lossy().into_owned()).collect(),
+            skipped_unverified: report.skipped_unverified,
+        })
     }
 }
 
