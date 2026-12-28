@@ -335,7 +335,7 @@ mod tests {
             let mut next = journal("cross-process-one-winner");
             next.revision = 1;
             let won = store.compare_and_swap_pending("cross-process-one-winner", 0, Some(&next)).unwrap();
-            std::fs::write(result_path, if won { b"won" } else { b"lost" }).unwrap();
+            std::fs::write(result_path, if won { &b"won"[..] } else { &b"lost"[..] }).unwrap();
             return;
         }
 
