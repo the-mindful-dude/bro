@@ -10,6 +10,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufReader, Write},
     path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -83,6 +84,30 @@ pub struct JournalMigrationBatchReport {
     pub failed: Vec<JournalMigrationFailure>,
 }
 
+/// Classification of one active journal record during maintenance inspection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JournalInspectionState { Current, NeedsMigration, UnsupportedSchema, Malformed, InvalidRecord }
+/// Non-mutating inspection result for an active journal record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalInspectionEntry {
+    pub operation_id: Option<String>, pub path: PathBuf, pub schema_version: Option<u64>,
+    pub state: JournalInspectionState, pub size_bytes: u64, pub modified_unix_ms: Option<u128>, pub detail: Option<String>,
+}
+/// Aggregate read-only store inspection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalInspectionReport { pub entries: Vec<JournalInspectionEntry> }
+/// A migration preview; no journal or backup is modified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMigrationPreview { pub operation_id: String, pub from_version: u32, pub to_version: u32, pub steps: Vec<(u32, u32)> }
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalMigrationPreviewReport { pub migratable: Vec<JournalMigrationPreview>, pub already_current: Vec<String>, pub blocked: Vec<JournalMigrationFailure> }
+/// Metadata for a versioned original-record backup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalBackupInfo { pub operation_id: String, pub schema_version: u32, pub path: PathBuf, pub size_bytes: u64, pub modified_unix_ms: Option<u128> }
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalBackupPruneReport { pub examined: usize, pub removed: Vec<PathBuf>, pub retained: Vec<PathBuf>, pub skipped_unverified: Vec<String> }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalBackupRestoreReport { pub operation_id: String, pub restored_schema_version: u32, pub backup_path: PathBuf, pub preserved_active_path: Option<PathBuf> }
 fn decode_operation_id(encoded: &str) -> Option<String> {
     let chunks = encoded.as_bytes().chunks_exact(2);
     if !chunks.remainder().is_empty() { return None; }
@@ -234,6 +259,207 @@ impl FilesystemMoveJournalStore {
         Ok(journal)
     }
 
+    fn record_paths(&self) -> anyhow::Result<Vec<PathBuf>> {
+        let mut paths = Vec::new();
+        for entry in fs::read_dir(&self.directory)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() { continue; }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("move-") && name.ends_with(".json") { paths.push(entry.path()); }
+        }
+        paths.sort();
+        Ok(paths)
+    }
+
+    fn decode_record_path(path: &Path) -> Option<String> {
+        path.file_name()?.to_str()?.strip_prefix("move-")?.strip_suffix(".json").and_then(decode_operation_id)
+    }
+
+    fn modified_unix_ms(path: &Path) -> anyhow::Result<Option<u128>> {
+        let modified = fs::metadata(path)?.modified().ok();
+        Ok(modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|duration| duration.as_millis()))
+    }
+
+    /// Inspect active records without changing files or triggering migration.
+    pub fn inspect_all(&self) -> anyhow::Result<JournalInspectionReport> {
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<JournalInspectionReport> {
+            let mut report = JournalInspectionReport::default();
+            for path in self.record_paths()? {
+                let operation_id = Self::decode_record_path(&path);
+                let metadata = fs::metadata(&path)?;
+                let bytes = fs::read(&path)?;
+                let parsed = serde_json::from_slice::<serde_json::Value>(&bytes);
+                let (schema_version, state, detail) = match parsed {
+                    Err(error) => (None, JournalInspectionState::Malformed, Some(error.to_string())),
+                    Ok(value) => {
+                        let version = match value.get("schema_version") {
+                            None => Some(0),
+                            Some(raw) => raw.as_u64(),
+                        };
+                        match version {
+                            None => (None, JournalInspectionState::InvalidRecord, Some("schema_version must be an unsigned integer".into())),
+                            Some(version) if version > u64::from(CURRENT_JOURNAL_SCHEMA_VERSION) => (Some(version), JournalInspectionState::UnsupportedSchema, Some("record was written by a newer schema".into())),
+                            Some(version) if version == u64::from(CURRENT_JOURNAL_SCHEMA_VERSION) => match self.read_record(&path) {
+                                Ok(_) => (Some(version), JournalInspectionState::Current, None),
+                                Err(error) => (Some(version), JournalInspectionState::InvalidRecord, Some(format!("{error:#}"))),
+                            },
+                            Some(version) => {
+                                let dry_run = u32::try_from(version).ok().and_then(|v| self.migrations.migrate(value, v).ok())
+                                    .and_then(|(migrated, _)| serde_json::from_value::<ResourceMoveJournal>(migrated).ok())
+                                    .filter(|journal| operation_id.as_deref() == Some(journal.operation_id.as_str()));
+                                if dry_run.is_some() { (Some(version), JournalInspectionState::NeedsMigration, None) }
+                                else { (Some(version), JournalInspectionState::InvalidRecord, Some("record cannot be migrated and validated by this adapter".into())) }
+                            }
+                        }
+                    }
+                };
+                report.entries.push(JournalInspectionEntry { operation_id, path: path.clone(), schema_version, state,
+                    size_bytes: metadata.len(), modified_unix_ms: Self::modified_unix_ms(&path)?, detail });
+            }
+            Ok(report)
+        })();
+        Self::finish(result, lock)
+    }
+
+    /// Preview all migrations without writing backups or changing active records.
+    pub fn preview_migrations(&self) -> anyhow::Result<JournalMigrationPreviewReport> {
+        let inspection = self.inspect_all()?;
+        let mut report = JournalMigrationPreviewReport::default();
+        for entry in inspection.entries {
+            match entry.state {
+                JournalInspectionState::Current => if let Some(id) = entry.operation_id { report.already_current.push(id); },
+                JournalInspectionState::NeedsMigration => {
+                    let id = entry.operation_id.expect("migratable records have decoded identities");
+                    let version = entry.schema_version.expect("migratable records have a schema version") as u32;
+                    let steps = (version..CURRENT_JOURNAL_SCHEMA_VERSION).map(|from| (from, from + 1)).collect();
+                    report.migratable.push(JournalMigrationPreview { operation_id: id, from_version: version, to_version: CURRENT_JOURNAL_SCHEMA_VERSION, steps });
+                }
+                _ => report.blocked.push(JournalMigrationFailure { path: entry.path, operation_id: entry.operation_id, detail: entry.detail.unwrap_or_else(|| format!("record state: {:?}", entry.state)) }),
+            }
+        }
+        Ok(report)
+    }
+
+    /// Verify current records and dry-run legacy migrations; never mutate stored data.
+    pub fn verify_all(&self) -> anyhow::Result<JournalInspectionReport> { self.inspect_all() }
+
+    /// Enumerate versioned backups without loading or modifying active records.
+    pub fn list_backups(&self) -> anyhow::Result<Vec<JournalBackupInfo>> {
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<Vec<JournalBackupInfo>> {
+            let mut backups = Vec::new();
+            for entry in fs::read_dir(&self.directory)? {
+                let entry = entry?;
+                if !entry.file_type()?.is_file() { continue; }
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue; };
+                let Some(rest) = name.strip_prefix("move-") else { continue; };
+                let Some((encoded, version)) = rest.split_once(".json.v") else { continue; };
+                let Some(version) = version.strip_suffix(".bak").and_then(|v| v.parse::<u32>().ok()) else { continue; };
+                let Some(operation_id) = decode_operation_id(encoded) else { continue; };
+                let metadata = entry.metadata()?;
+                backups.push(JournalBackupInfo { operation_id, schema_version: version, path: path.clone(),
+                    size_bytes: metadata.len(), modified_unix_ms: Self::modified_unix_ms(&path)? });
+            }
+            backups.sort_by(|a, b| a.operation_id.cmp(&b.operation_id).then(a.schema_version.cmp(&b.schema_version)));
+            Ok(backups)
+        })();
+        Self::finish(result, lock)
+    }
+
+    /// Restore a versioned backup atomically. The current active bytes are preserved first.
+    /// A legacy backup is restored in its original schema and must be explicitly migrated afterward.
+    pub fn restore_backup(&self, operation_id: &str, schema_version: u32) -> anyhow::Result<JournalBackupRestoreReport> {
+        let target = self.record_path(operation_id)?;
+        let backup = target.with_extension(format!("json.v{schema_version}.bak"));
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<JournalBackupRestoreReport> {
+            let original = fs::read(&backup).with_context(|| format!("read journal backup '{}'", backup.display()))?;
+            let value: serde_json::Value = serde_json::from_slice(&original).context("parse journal backup")?;
+            let found = match value.get("schema_version") { None => 0, Some(raw) => raw.as_u64().context("backup schema_version must be an unsigned integer")? };
+            anyhow::ensure!(found == u64::from(schema_version), "backup schema version does not match requested version");
+            let (validated, _) = self.migrations.migrate(value, schema_version)?;
+            let journal: ResourceMoveJournal = serde_json::from_value(validated).context("validate restorable journal backup")?;
+            anyhow::ensure!(journal.operation_id == operation_id, "backup operation identity does not match requested operation");
+            let preserved_active_path = if target.exists() {
+                let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+                let path = target.with_extension(format!("json.pre-restore-{stamp}.bak"));
+                let mut file = OpenOptions::new().write(true).create_new(true).open(&path).context("create pre-restore safety copy")?;
+                file.write_all(&fs::read(&target)?).context("write pre-restore safety copy")?;
+                file.sync_all().context("synchronize pre-restore safety copy")?;
+                self.sync_directory()?;
+                Some(path)
+            } else { None };
+            let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let temporary = self.directory.join(format!(".restore-{}-{sequence}.tmp", std::process::id()));
+            let publish = (|| -> anyhow::Result<()> {
+                let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).context("create restore temporary file")?;
+                file.write_all(&original).context("write restored journal")?;
+                file.sync_all().context("synchronize restored journal")?;
+                fs::rename(&temporary, &target).context("atomically publish restored journal")?;
+                self.sync_directory()?;
+                Ok(())
+            })();
+            if publish.is_err() { let _ = fs::remove_file(&temporary); }
+            publish?;
+            Ok(JournalBackupRestoreReport { operation_id: operation_id.into(), restored_schema_version: schema_version, backup_path: backup.clone(), preserved_active_path })
+        })();
+        Self::finish(result, lock)
+    }
+
+    /// Prune old backups only when the active journal validates at the current schema.
+    /// At least one backup per operation is always retained; `minimum_age` is a deletion grace period.
+    pub fn prune_backups(&self, keep_per_operation: usize, minimum_age: Duration) -> anyhow::Result<JournalBackupPruneReport> {
+        anyhow::ensure!(keep_per_operation > 0, "at least one backup per operation must be retained");
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<JournalBackupPruneReport> {
+            let mut report = JournalBackupPruneReport::default();
+            let backups = self.list_backups_unlocked()?;
+            report.examined = backups.len();
+            let now = SystemTime::now();
+            let mut grouped: std::collections::BTreeMap<String, Vec<JournalBackupInfo>> = std::collections::BTreeMap::new();
+            for backup in backups { grouped.entry(backup.operation_id.clone()).or_default().push(backup); }
+            for (operation_id, mut entries) in grouped {
+                let active = self.record_path(&operation_id)?;
+                if self.read_record(&active).is_err() {
+                    report.skipped_unverified.push(operation_id);
+                    report.retained.extend(entries.into_iter().map(|entry| entry.path));
+                    continue;
+                }
+                entries.sort_by(|a, b| b.modified_unix_ms.cmp(&a.modified_unix_ms));
+                for (index, entry) in entries.into_iter().enumerate() {
+                    let age = fs::metadata(&entry.path)?.modified().ok().and_then(|modified| now.duration_since(modified).ok()).unwrap_or_default();
+                    if index >= keep_per_operation && age >= minimum_age {
+                        fs::remove_file(&entry.path).with_context(|| format!("remove expired journal backup '{}'", entry.path.display()))?;
+                        report.removed.push(entry.path);
+                    } else { report.retained.push(entry.path); }
+                }
+            }
+            if !report.removed.is_empty() { self.sync_directory()?; }
+            report.retained.sort(); report.removed.sort(); report.skipped_unverified.sort();
+            Ok(report)
+        })();
+        Self::finish(result, lock)
+    }
+
+    fn list_backups_unlocked(&self) -> anyhow::Result<Vec<JournalBackupInfo>> {
+        let mut backups = Vec::new();
+        for entry in fs::read_dir(&self.directory)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() { continue; }
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue; };
+            let Some(rest) = name.strip_prefix("move-") else { continue; };
+            let Some((encoded, version)) = rest.split_once(".json.v") else { continue; };
+            let Some(version) = version.strip_suffix(".bak").and_then(|v| v.parse::<u32>().ok()) else { continue; };
+            let Some(operation_id) = decode_operation_id(encoded) else { continue; };
+            let metadata = entry.metadata()?;
+            backups.push(JournalBackupInfo { operation_id, schema_version: version, path: path.clone(), size_bytes: metadata.len(), modified_unix_ms: Self::modified_unix_ms(&path)? });
+        }
+        Ok(backups)
+    }
     /// Migrate every journal record independently, continuing after per-record failures.
     ///
     /// The directory scan is performed under the store lock. Each record is then
