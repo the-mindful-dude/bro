@@ -61,6 +61,7 @@ func (b *SocketBridge) WithCancellation(enabled bool)*SocketBridge { b.SetCancel
 func (b *SocketBridge) SetCancellationEnabled(enabled bool) { b.EnableCancellation=enabled }
 
 func (b *SocketBridge) Initialize(ctx context.Context, request InitializeRequest)(InitializeResponse,error) {
+ if request.Metadata==nil { request.Metadata=map[string]string{} }
  requestID:=b.nextID("initialize")
  raw,err:=b.roundTrip(ctx,ipcRequest{ProtocolVersion:ipcProtocolVersion,RequestID:requestID,Operation:"initialize",Initialize:&request},requestID,"initialize",false)
  if err!=nil{return InitializeResponse{},err}

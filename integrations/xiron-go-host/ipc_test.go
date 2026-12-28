@@ -31,6 +31,7 @@ func TestSocketBridgeInitializeNegotiatesFeatures(t *testing.T){
  path:=filepath.Join(t.TempDir(),"bro.sock")
  serveIPCOnce(t,path,func(req ipcRequest,out *json.Encoder,_ *bufio.Reader){
   if req.Operation!="initialize"||req.Initialize.ProtocolVersion!=ProtocolV1{t.Errorf("request=%#v",req)}
+  if req.Initialize.Metadata==nil { t.Error("nil metadata was not normalized to an empty object") }
   _=out.Encode(map[string]any{"kind":"initialize","protocol_version":ipcProtocolVersion,"request_id":req.RequestID,"response":InitializeResponse{ProtocolVersion:ProtocolV1,Features:[]string{FeatureCancellation,FeatureSuspend}}})
  })
  bridge,_:=NewSocketBridge(path)

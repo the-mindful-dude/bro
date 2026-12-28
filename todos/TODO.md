@@ -241,3 +241,5 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Remove stale SDK readiness markers before Rust/Go startup so supervisors cannot mistake a previous worker generation for a ready process.
 - [x] Remove the readiness marker on every worker exit path.
 - [x] Extend deployment configuration tests and the native process test to seed a stale marker and assert the SDK publishes a fresh empty marker.
+
+- [x] Normalize nil Xiron Initialize metadata to an empty object at the Go/Rust IPC boundary; protobuf permits omitted metadata while the Rust typed request requires a map. Add transport regression coverage.
