@@ -1134,6 +1134,59 @@ mod tests {
     }
 
     #[test]
+    fn host_maintenance_service_uses_storage_neutral_contract_end_to_end() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let expected = journal("host-maintenance");
+        let mut legacy = serde_json::to_value(&expected).unwrap();
+        legacy.as_object_mut().unwrap().remove("schema_version");
+        legacy.as_object_mut().unwrap().remove("revision");
+        let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+        std::fs::write(store.record_path("host-maintenance").unwrap(), &legacy_bytes).unwrap();
+
+        let service = execution::MoveJournalMaintenanceService::new(&store);
+        let inspection = service.inspect().unwrap();
+        assert_eq!(inspection.records.len(), 1);
+        assert_eq!(inspection.records[0].state, execution::JournalRecordState::NeedsMigration);
+        assert!(inspection.records[0].locator.contains("move-"));
+        assert_eq!(service.verify().unwrap(), inspection);
+
+        let preview = service.preview_migrations().unwrap();
+        assert_eq!(preview.migratable.len(), 1);
+        assert_eq!(preview.migratable[0].steps, vec![(0, 1)]);
+        assert!(service.list_backups().unwrap().is_empty());
+        assert_eq!(std::fs::read(store.record_path("host-maintenance").unwrap()).unwrap(), legacy_bytes);
+
+        store.migrate_pending("host-maintenance").unwrap();
+        let backups = service.list_backups().unwrap();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].operation_id, "host-maintenance");
+        assert_eq!(backups[0].schema_version, 0);
+        let restored = service.restore_backup("host-maintenance", 0).unwrap();
+        assert_eq!(restored.restored_schema_version, 0);
+        assert!(restored.backup_id.contains(".bak"));
+        assert!(restored.preserved_active_id.unwrap().contains("pre-restore"));
+        assert_eq!(service.inspect().unwrap().records[0].state, execution::JournalRecordState::NeedsMigration);
+
+        store.migrate_pending("host-maintenance").unwrap();
+        let pruned = service.prune_backups(execution::JournalBackupRetentionPolicy {
+            keep_per_operation: 1,
+            minimum_age: Duration::ZERO,
+        }).unwrap();
+        assert_eq!(pruned.examined, 1);
+        assert_eq!(pruned.retained.len(), 1);
+        assert!(pruned.removed.is_empty());
+    }
+
+    #[test]
+    fn unsupported_host_maintenance_capabilities_fail_closed() {
+        let store = execution::InMemoryMoveJournalStore::default();
+        let service = execution::MoveJournalMaintenanceService::new(&store);
+        assert!(service.inspect().unwrap_err().to_string().contains("does not support"));
+        assert!(service.list_backups().unwrap_err().to_string().contains("does not support"));
+    }
+
+    #[test]
     fn batch_migration_continues_after_corrupt_record() {
         let directory = tempfile::tempdir().unwrap();
         let store = FilesystemMoveJournalStore::new(directory.path());
