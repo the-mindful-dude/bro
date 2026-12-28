@@ -644,7 +644,7 @@ mod tests {
         }
     }
 
-    fn migration_a(value: serde_json::Value) -> Result<serde_json::Value, String> { Ok(value) }
+    fn migration_a(mut value: serde_json::Value) -> Result<serde_json::Value, String> { value["schema_version"] = serde_json::Value::from(1); Ok(value) }
     fn migration_b(value: serde_json::Value) -> Result<serde_json::Value, String> { Err("must not replace registered migration".into()) }
 
     #[test]
