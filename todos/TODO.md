@@ -297,3 +297,13 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Exercise migration interruption after backup durability and after migrated-record rename; verify restart selects the original or migrated record while preserving the original backup.
 
 - [x] Add a store-wide batch migration operation with per-record success/current/failure reporting; continue migrating independent records when one record is corrupt or unsupported.
+
+
+### Filesystem journal maintenance
+
+- [x] Add read-only record inspection and verification with explicit current, migratable, unsupported, malformed, and invalid classifications.
+- [x] Add migration previews that dry-run registered transformations and report blocked records without writing.
+- [x] Enumerate versioned backups with operation identity, schema, size, and modification metadata.
+- [x] Restore a selected backup atomically while preserving the previous active bytes as a separate safety copy.
+- [x] Add conservative backup retention with minimum-age grace, a mandatory retained backup, active-record verification, and directory synchronization.
+- [x] Test read-only inspection, preview behavior, backup enumeration, restore-and-remigrate roundtrip, and retention refusal for unverified active records.

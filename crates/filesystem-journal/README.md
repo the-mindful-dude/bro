@@ -30,3 +30,12 @@ Migration crash tests terminate a child process after the original backup is syn
 
 
 For store-wide upgrades, `migrate_all` scans record files and returns a batch report with migrated records, records already at the current schema, and per-record failures. A malformed or unsupported record does not prevent independent records from migrating. The scan is protected by the store lock; each migration then reacquires the lock and evaluates the latest record state.
+
+
+## Journal maintenance operations
+
+The adapter exposes non-mutating inspection through `inspect_all` and `verify_all`, plus `preview_migrations` for validating and reporting proposed schema transitions without creating backups or changing records. `list_backups` enumerates versioned migration backups with schema, size, and modification metadata.
+
+`restore_backup` validates backup identity and schema, preserves the current active bytes in a separate pre-restore safety copy, and atomically restores the selected backup. A restored legacy record remains in its original schema until explicitly migrated.
+
+`prune_backups` is deliberately conservative: it requires at least one retained backup per operation, applies a minimum-age grace period, and removes backups only when the active journal validates against the current schema. Backups for missing, corrupt, or unsupported active records are retained and reported as skipped. Successful deletion is followed by directory synchronization.
