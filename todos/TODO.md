@@ -267,3 +267,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add bounded, configurable in-memory event history with defensive-copy inspection by execution ID and recent-event limit.
 - [x] Test failure metadata validation, inspection isolation, history eviction, and configuration bounds.
 - [ ] Add durable execution inspection through provider operation-status reconciliation and persisted move journals; keep process-local event history explicitly diagnostic only.
+
+- [x] Expose `Handler.InspectOperation` for read-only provider status reconciliation using the original Xiron logical-operation and resume-delivery identity; validate status envelopes and preserve `unknown` semantics without replaying mutations.
+- [x] Test status inspection dispatch, resume identity preservation, unknown status, malformed status, and invalid step indices.

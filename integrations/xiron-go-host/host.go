@@ -361,6 +361,49 @@ func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest
  return &executor.ExecutionResult{Result:cloneMap(response.Result),Error:response.Error},nil
 }
 
+// OperationInspection is the provider's read-only reconciliation result.
+// Unknown is intentionally preserved: it does not prove a mutation never committed.
+type OperationInspection struct {
+ Engine string `json:"engine"`
+ Action string `json:"action"`
+ StepIndex int `json:"step_index"`
+ Operation map[string]any `json:"operation"`
+ Status map[string]any `json:"status"`
+}
+
+// InspectOperation queries the configured execution engine's provider status
+// using the same Xiron logical-operation and resume-delivery identity used by
+// execution. It never replays the mutation.
+func (h *Handler) InspectOperation(ctx context.Context, request ExecutionRequest, operation map[string]any, stepIndex int) (OperationInspection,error) {
+ if stepIndex<0 { return OperationInspection{},errors.New("xiron host: inspection step_index cannot be negative") }
+ if len(operation)==0 { return OperationInspection{},errors.New("xiron host: inspection operation is required") }
+ request.Params=map[string]any{"bro":map[string]any{
+  "schema_version":1,"action":"operation_status","operation":cloneMap(operation),"step_index":stepIndex,
+ }}
+ result,err:=h.execute(ctx,toSDKExecutionRequest(request))
+ if err!=nil { return OperationInspection{},err }
+ if result==nil { return OperationInspection{},errors.New("xiron host: operation inspection returned no result") }
+ if result.Error!="" { return OperationInspection{},errors.New(result.Error) }
+ engine,_:=result.Result["engine"].(string)
+ action,_:=result.Result["action"].(string)
+ returnedStep,ok:=result.Result["step_index"].(float64)
+ if !ok || int(returnedStep)!=stepIndex { return OperationInspection{},errors.New("xiron host: operation inspection returned mismatched step_index") }
+ returnedOperation,ok:=result.Result["operation"].(map[string]any)
+ if !ok { return OperationInspection{},errors.New("xiron host: operation inspection omitted operation") }
+ status,ok:=result.Result["status"].(map[string]any)
+ if !ok { return OperationInspection{},errors.New("xiron host: operation inspection omitted provider status") }
+ state,_:=status["status"].(string)
+ switch state { case "unsupported","unknown","in_progress","committed","failed": default: return OperationInspection{},fmt.Errorf("xiron host: unsupported provider operation status %q",state) }
+ if action!="operation_status" { return OperationInspection{},fmt.Errorf("xiron host: unexpected inspection action %q",action) }
+ return OperationInspection{Engine:engine,Action:action,StepIndex:stepIndex,Operation:cloneMap(returnedOperation),Status:cloneMap(status)},nil
+}
+
+func toSDKExecutionRequest(request ExecutionRequest) executor.ExecutionRequest {
+ return executor.ExecutionRequest{ExecutionID:request.ExecutionID,CorrelationID:request.CorrelationID,
+  AttemptID:request.AttemptID,LogicalOperationID:request.LogicalOperationID,TimeoutMs:request.TimeoutMS,
+  Params:cloneMap(request.Params)}
+}
+
 func (h *Handler) health(ctx context.Context) error {
  h.mu.Lock();ready:=h.initialized&&!h.draining;h.mu.Unlock()
  if !ready { return errors.New("xiron host: not ready") }
