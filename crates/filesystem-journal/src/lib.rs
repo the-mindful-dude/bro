@@ -26,6 +26,60 @@ fn publication_crash_point(stage: &str) {
 
 /// Current on-disk move-journal schema understood by this adapter.
 pub const CURRENT_JOURNAL_SCHEMA_VERSION: u32 = 1;
+/// Schema migration failure with explicit source and destination versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMigrationError { pub from_version: u32, pub to_version: u32, pub detail: String }
+impl std::fmt::Display for JournalMigrationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "journal migration {} -> {} failed: {}", self.from_version, self.to_version, self.detail)
+    }
+}
+impl std::error::Error for JournalMigrationError {}
+
+/// Ordered migration functions keyed by their source schema version.
+#[derive(Debug, Clone, Default)]
+pub struct JournalMigrationRegistry {
+    migrations: std::collections::BTreeMap<u32, fn(serde_json::Value) -> Result<serde_json::Value, String>>,
+}
+impl JournalMigrationRegistry {
+    /// Register a migration from `version` to `version + 1`.
+    pub fn register(&mut self, version: u32, migration: fn(serde_json::Value) -> Result<serde_json::Value, String>) -> anyhow::Result<()> {
+        anyhow::ensure!(version < CURRENT_JOURNAL_SCHEMA_VERSION, "migration source version must be older than current schema");
+        anyhow::ensure!(self.migrations.insert(version, migration).is_none(), "migration from schema version {version} is already registered");
+        Ok(())
+    }
+    fn migrate(&self, mut value: serde_json::Value, mut version: u32) -> anyhow::Result<(serde_json::Value, Vec<(u32, u32)>)> {
+        let mut applied = Vec::new();
+        while version < CURRENT_JOURNAL_SCHEMA_VERSION {
+            let migration = self.migrations.get(&version).ok_or_else(|| anyhow::Error::new(JournalMigrationError { from_version: version, to_version: version + 1, detail: "no migration is registered".into() }))?;
+            value = migration(value).map_err(|detail| anyhow::Error::new(JournalMigrationError { from_version: version, to_version: version + 1, detail }))?;
+            version += 1;
+            let declared = value.get("schema_version").and_then(serde_json::Value::as_u64);
+            anyhow::ensure!(declared == Some(u64::from(version)), "migration did not write target schema version {version}");
+            applied.push((version - 1, version));
+        }
+        Ok((value, applied))
+    }
+}
+
+/// Result of an explicit on-disk schema migration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMigrationReport {
+    pub operation_id: String, pub original_version: u32, pub current_version: u32,
+    pub applied: Vec<(u32, u32)>, pub backup_path: Option<PathBuf>,
+}
+
+fn migrate_v0_to_v1(mut value: serde_json::Value) -> Result<serde_json::Value, String> {
+    let object = value.as_object_mut().ok_or("journal root must be a JSON object")?;
+    object.insert("schema_version".into(), serde_json::Value::from(1));
+    object.entry("revision").or_insert(serde_json::Value::from(0));
+    Ok(value)
+}
+fn default_migrations() -> JournalMigrationRegistry {
+    let mut registry = JournalMigrationRegistry::default();
+    registry.register(0, migrate_v0_to_v1).expect("built-in migration is unique");
+    registry
+}
 
 /// Classification for a journal record that cannot safely be loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,12 +120,19 @@ impl std::error::Error for JournalRecordError {}
 #[derive(Debug, Clone)]
 pub struct FilesystemMoveJournalStore {
     directory: PathBuf,
+    migrations: JournalMigrationRegistry,
 }
 
 impl FilesystemMoveJournalStore {
     /// Create a store rooted at `directory`. No filesystem access occurs yet.
     pub fn new(directory: impl Into<PathBuf>) -> Self {
-        Self { directory: directory.into() }
+        Self { directory: directory.into(), migrations: default_migrations() }
+    }
+
+    /// Replace the schema migration registry.
+    pub fn with_migrations(mut self, migrations: JournalMigrationRegistry) -> Self {
+        self.migrations = migrations;
+        self
     }
 
     /// Return the configured storage directory.
