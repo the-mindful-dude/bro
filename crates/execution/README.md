@@ -55,3 +55,8 @@ Recovery inspection is deliberately conservative. A provider's `Unknown` status 
 ## Host-facing recovery service
 
 `MoveRecoveryService` is the host-facing orchestration facade over an injected `ExecutionEngine` and `MoveJournalStore`. `inspect(operation_id)` and `inspect_all()` are read-only and do not replay mutations. `recover(operation_id)` targets exactly one journal, so an operator action cannot unintentionally recover unrelated moves. `recover_all()` returns `MoveRecoveryReport` with inspected, completed, still-pending, and journal-removal-failed counts alongside per-operation outcomes. The legacy `recover_pending_moves` function remains as a compatibility wrapper. The service does not own storage, scheduling, locking, or provider implementations; hosts choose those independently.
+
+
+## Revision-aware journal updates
+
+`ResourceMoveJournal` carries a monotonically increasing `revision` (legacy records deserialize with revision zero). `MoveJournalStore::compare_and_swap_pending` provides an atomic conditional replace/remove contract: callers must supply the revision they inspected; replacement records must increment it exactly once and preserve immutable move identity. Recovery now removes a journal only if the inspected revision is still current. A stale inspection therefore cannot delete a newer journal. Provider mutation retries continue to use the same durable idempotency key, while the journal CAS protects local recovery bookkeeping. Stores must implement this operation atomically across their advertised concurrency domain.

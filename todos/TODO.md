@@ -275,3 +275,7 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Add host-facing MoveRecoveryService with read-only single/all inspection, explicitly scoped single-operation recovery, and aggregate batch recovery reports while retaining the compatibility recovery function.
 - [x] Verify that targeted recovery leaves unrelated journals untouched and that aggregate counts match per-operation outcomes.
+
+- [x] Add monotonic revisions and atomic compare-and-swap replacement/removal to the host-owned move journal contract; reject stale cleanup and immutable identity changes.
+- [x] Implement revision-aware compare-and-swap in the in-memory and filesystem journal stores, including cross-process single-winner tests.
+- [x] Make recovery cleanup conditional on the exact journal revision inspected, preventing stale recovery decisions from deleting newer journal state.

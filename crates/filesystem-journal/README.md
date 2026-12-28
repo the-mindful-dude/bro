@@ -9,3 +9,6 @@ Records are versioned JSON files keyed by a hex-encoded operation ID. Writes use
 The store protects journal integrity and crash-safe replacement on filesystems that provide the expected rename and synchronization semantics. It does not provide encryption, replication, backup, multi-host shared-filesystem guarantees, or a distributed transaction with resource providers. Hosts must protect the journal directory and apply their own retention and operational policies.
 
 Verify with `cargo test -p filesystem-journal`.
+
+
+Journal records include a monotonic revision. The store implements compare-and-swap replacement/removal while holding the same cross-process lock used for reads and writes. Stale revisions are rejected without changing the record; replacements must increment exactly once and preserve immutable move identity. Atomic replacement retains the temporary-file, fsync, rename, and directory-sync publication sequence.
