@@ -742,7 +742,7 @@ mod tests {
         assert!(registry.register(0, migration_b).is_err());
         let value = serde_json::json!({"schema_version": 0});
         let (migrated, _) = registry.migrate(value, 0).unwrap();
-        assert_eq!(migrated["schema_version"], 0);
+        assert_eq!(migrated["schema_version"], 1);
     }
     #[test]
     fn batch_migration_continues_after_corrupt_record() {
@@ -786,6 +786,17 @@ mod tests {
         assert!(store.migrate_pending("legacy-v0").unwrap().is_none());
     }
 
+    #[test]
+    fn malformed_schema_version_is_not_treated_as_legacy() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let target = store.record_path("malformed-version").unwrap();
+        let original = br#"{"schema_version":"zero","operation_id":"malformed-version"}"#;
+        std::fs::write(&target, original).unwrap();
+        assert!(store.migrate_pending("malformed-version").is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), original);
+        assert!(!target.with_extension("json.v0.bak").exists());
+    }
     #[test]
     fn failed_migration_preserves_original_and_future_versions_are_not_downgraded() {
         let directory = tempfile::tempdir().unwrap();
