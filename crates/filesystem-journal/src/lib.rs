@@ -81,8 +81,12 @@ pub struct JournalMigrationBatchReport {
 }
 
 fn decode_operation_id(encoded: &str) -> Option<String> {
-    if encoded.len() % 2 != 0 { return None; }
-    let bytes = (0..encoded.len()).step_by(2).map(|index| u8::from_str_radix(&encoded[index..index + 2], 16).ok()).collect::<Option<Vec<_>>>()?;
+    let chunks = encoded.as_bytes().chunks_exact(2);
+    if !chunks.remainder().is_empty() { return None; }
+    let bytes = chunks.map(|pair| {
+        let pair = std::str::from_utf8(pair).ok()?;
+        u8::from_str_radix(pair, 16).ok()
+    }).collect::<Option<Vec<_>>>()?;
     String::from_utf8(bytes).ok().filter(|value| !value.trim().is_empty())
 }
 fn migrate_v0_to_v1(mut value: serde_json::Value) -> Result<serde_json::Value, String> {
