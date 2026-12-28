@@ -231,7 +231,9 @@ pub fn resume_resource_move(
     });
     preflight.push(PlannedOperation {
         provider: journal.source_provider.clone(),
-        request: OperationRequest::new(OperationKind::Delete).with_inputs([journal.source.clone()]),
+        request: OperationRequest::new(OperationKind::Delete)
+            .with_idempotency_key(format!("{}:source-delete", journal.operation_id))
+            .with_inputs([journal.source.clone()]),
     });
     if let Err(error) = engine.preview(&preflight).context("move recovery preflight failed") {
         return ResourceMoveOutcome::SourceRetained(ResourceMovePending { journal, reason: format!("{error:#}") });
@@ -451,8 +453,18 @@ pub fn inspect_resource_move_recovery(
         },
     };
     let (eligibility, reason) = match &status {
-        provider::ProviderOperationStatus::Committed(_) =>
-            (MoveRecoveryEligibility::SourceDeletionCommitted, None),
+        provider::ProviderOperationStatus::Committed(output) => {
+            let source_confirmed = output.resources.iter().any(|resource|
+                resource.id == journal.source.id
+                    && resource.provider.as_deref() == Some(journal.source_provider.as_str()));
+            if source_confirmed {
+                (MoveRecoveryEligibility::SourceDeletionCommitted, None)
+            } else {
+                (MoveRecoveryEligibility::Blocked, Some(
+                    "provider reported a committed operation without confirming the journaled source resource".into()
+                ))
+            }
+        },
         provider::ProviderOperationStatus::InProgress =>
             (MoveRecoveryEligibility::AwaitingProvider, Some("source deletion is still in progress".into())),
         provider::ProviderOperationStatus::Failed { retryable: true, message } =>
@@ -748,6 +760,48 @@ mod tests {
         assert_eq!(engine.delete_calls.load(Ordering::SeqCst), calls_before);
         assert!(!engine.has_resource("source-store", "source"));
         assert!(store.list_pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn recovery_preflight_uses_the_same_idempotency_key_as_the_delete() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![4, 5, 6]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let store = InMemoryMoveJournalStore::default();
+        let ManagedMoveOutcome::PendingPersisted(_) =
+            move_resource_content_managed(&engine, &store, "inspect-key", source, destination).unwrap()
+        else { panic!("expected persisted move") };
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let before = engine.observed_idempotency.lock().unwrap().len();
+        let _ = inspect_pending_moves(&engine, &store).unwrap();
+        let observed = engine.observed_idempotency.lock().unwrap();
+        let recovery_keys = &observed[before..];
+        assert!(recovery_keys.iter().any(|(kind, key)|
+            *kind == OperationKind::Delete && key.as_deref() == Some("inspect-key:source-delete")
+        ), "recovery preflight must validate the exact delete idempotency key: {recovery_keys:?}");
+    }
+
+    #[test]
+    fn committed_status_must_confirm_the_journaled_source_identity() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![7, 7, 7]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let store = InMemoryMoveJournalStore::default();
+        let ManagedMoveOutcome::PendingPersisted(_) =
+            move_resource_content_managed(&engine, &store, "inspect-wrong-commit", source, destination).unwrap()
+        else { panic!("expected persisted move") };
+        engine.set_status(provider::ProviderOperationStatus::Committed(
+            provider::ProviderExecutionOutput::default()
+        ));
+        let inspected = inspect_pending_moves(&engine, &store).unwrap();
+        assert_eq!(inspected[0].eligibility, MoveRecoveryEligibility::Blocked);
+        assert!(inspected[0].reason.as_deref().unwrap().contains("without confirming"));
+        let before = engine.delete_calls.load(Ordering::SeqCst);
+        let recovered = recover_pending_moves(&engine, &store).unwrap();
+        assert!(matches!(recovered[0].1, MoveRecoveryAttempt::StillPending(_)));
+        assert_eq!(engine.delete_calls.load(Ordering::SeqCst), before);
+        assert_eq!(store.list_pending().unwrap().len(), 1);
+        assert!(engine.has_resource("source-store", "source"));
     }
 
     #[test]
