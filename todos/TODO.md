@@ -282,3 +282,5 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Preserve source compatibility for third-party MoveJournalStore implementations with a fail-closed default CAS method; stores without atomic CAS cannot silently use a racy fallback.
 - [x] Enforce revision-zero initialization for new journal records in the in-memory and filesystem stores.
+
+- [x] Add a concurrent recovery test proving two hosts using the same inspected journal snapshot cannot both remove the record; verify only one completion is reported and the journal is removed once.
