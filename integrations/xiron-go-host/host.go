@@ -99,6 +99,7 @@ type Event struct {
  LogicalOperationID string `json:"logical_operation_id,omitempty"`
  AttemptID string `json:"attempt_id,omitempty"`
  Outcome string `json:"outcome"`
+ Failure *ExecutionFailure `json:"failure,omitempty"`
  Error string `json:"error,omitempty"`
 }
 type EventSink interface { Observe(Event) }
@@ -400,9 +401,14 @@ func (h *Handler) InspectOperation(ctx context.Context, request ExecutionRequest
 }
 
 func toSDKExecutionRequest(request ExecutionRequest) executor.ExecutionRequest {
- return executor.ExecutionRequest{ExecutionID:request.ExecutionID,CorrelationID:request.CorrelationID,
+ mapped:=executor.ExecutionRequest{ExecutionID:request.ExecutionID,CorrelationID:request.CorrelationID,
   AttemptID:request.AttemptID,LogicalOperationID:request.LogicalOperationID,TimeoutMs:request.TimeoutMS,
   Params:cloneMap(request.Params)}
+ if request.Resume!=nil {
+  mapped.Resume=&executor.ResumeInput{Cause:request.Resume.Cause,SignalName:request.Resume.SignalName,
+   DeliveryID:request.Resume.DeliveryID,Payload:cloneMap(request.Resume.Payload)}
+ }
+ return mapped
 }
 
 func (h *Handler) health(ctx context.Context) error {

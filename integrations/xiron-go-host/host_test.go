@@ -385,6 +385,6 @@ func TestInspectOperationPreservesUnknownAndRejectsMalformedStatus(t *testing.T)
  inspection,err:=h.InspectOperation(context.Background(),ExecutionRequest{ExecutionID:"exec-1",CorrelationID:"corr-1",AttemptID:"attempt-1",LogicalOperationID:"logical-1"},map[string]any{"provider":"objects"},0)
  if err!=nil { t.Fatal(err) };if inspection.Status["status"]!="unknown" { t.Fatalf("unknown status lost: %#v",inspection) }
  bridge.response.Result["status"]=map[string]any{"status":"maybe"}
- if _,err:=h.InspectOperation(context.Background(),validRequest(),map[string]any{"provider":"objects"},0);err==nil { t.Fatal("expected unknown status rejection") }
+ if _,err:=h.InspectOperation(context.Background(),ExecutionRequest{ExecutionID:"exec-1",CorrelationID:"corr-1",AttemptID:"attempt-1",LogicalOperationID:"logical-1"},map[string]any{"provider":"objects"},0);err==nil { t.Fatal("expected unknown status rejection") }
  if _,err:=h.InspectOperation(context.Background(),ExecutionRequest{ExecutionID:"exec-1",CorrelationID:"corr-1",AttemptID:"attempt-1",LogicalOperationID:"logical-1"},map[string]any{"provider":"objects"},-1);err==nil { t.Fatal("expected negative step rejection") }
 }
