@@ -1,7 +1,8 @@
 package main
 
 import (
-	"context"\n\t"encoding/json"
+	"context"
+\t"encoding/json"
 	"errors"
 	"fmt"
 	"os"
