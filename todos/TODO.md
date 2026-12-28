@@ -285,3 +285,5 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Enforce revision-zero initialization for new journal records in the in-memory and filesystem stores.
 
 - [x] Add a concurrent recovery test proving two hosts using the same inspected journal snapshot cannot both remove the record; verify only one completion is reported and the journal is removed once.
+
+- [x] Publish a reusable MoveJournalStore conformance harness covering persistence lifecycle, idempotent creation, collision rejection, revision CAS, immutable identity, and conditional removal; execute it against both built-in stores.

@@ -11,6 +11,7 @@ mod execution;
 mod failure;
 mod movement;
 mod transfer;
+pub mod testing;
 pub use control::*;
 pub use execution::*;
 pub use failure::*;

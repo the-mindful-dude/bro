@@ -63,3 +63,8 @@ Recovery inspection is deliberately conservative. A provider's `Unknown` status 
 
 
 Concurrent recovery uses optimistic journal revisions for local bookkeeping. Multiple hosts may observe the same provider operation, but every retry retains the same provider idempotency key and cleanup is conditional on the exact revision inspected. If another writer updates or removes the record, a stale recovery attempt leaves the newer state intact and returns a pending outcome for fresh inspection. This is not a distributed lock or lease: provider-side idempotency remains mandatory for safe duplicate mutation delivery, and workflow scheduling/leases remain the orchestration engine's responsibility.
+
+
+## Journal-store conformance
+
+The public execution::testing::run_move_journal_store_conformance harness verifies the host-owned MoveJournalStore contract against an injected implementation. It checks revision-zero creation, read/list consistency, idempotent saves, operation-ID collision rejection, stale-revision rejection, immutable identity enforcement, revision advancement, and conditional removal. Supply a unique namespace for each run; the harness checks that its test identities are unused and removes successful fixtures. Adapter authors can run the same suite against database, object-store, or custom journal implementations without depending on Bro's filesystem adapter.

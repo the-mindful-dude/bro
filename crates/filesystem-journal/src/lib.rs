@@ -257,6 +257,18 @@ mod tests {
     }
 
     #[test]
+    fn filesystem_store_passes_shared_journal_conformance_suite() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let report = execution::testing::run_move_journal_store_conformance(
+            &store,
+            "filesystem-conformance",
+        ).unwrap();
+        assert_eq!(report.cases.len(), 10);
+        assert!(store.list_pending().unwrap().is_empty());
+    }
+
+    #[test]
     fn journal_survives_store_reconstruction_and_round_trips_exactly() {
         let directory = tempfile::tempdir().unwrap();
         let first = FilesystemMoveJournalStore::new(directory.path());
