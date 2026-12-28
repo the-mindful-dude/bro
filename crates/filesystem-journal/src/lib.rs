@@ -36,10 +36,13 @@ impl std::fmt::Display for JournalMigrationError {
 }
 impl std::error::Error for JournalMigrationError {}
 
+type JournalMigrationFn = fn(serde_json::Value) -> Result<serde_json::Value, String>;
+type JournalMigrationMap = std::collections::BTreeMap<u32, JournalMigrationFn>;
+
 /// Ordered migration functions keyed by their source schema version.
 #[derive(Debug, Clone, Default)]
 pub struct JournalMigrationRegistry {
-    migrations: std::collections::BTreeMap<u32, fn(serde_json::Value) -> Result<serde_json::Value, String>>,
+    migrations: JournalMigrationMap,
 }
 impl JournalMigrationRegistry {
     /// Register a migration from `version` to `version + 1`.
@@ -703,7 +706,7 @@ mod tests {
     }
 
     fn migration_a(mut value: serde_json::Value) -> Result<serde_json::Value, String> { value["schema_version"] = serde_json::Value::from(1); Ok(value) }
-    fn migration_b(value: serde_json::Value) -> Result<serde_json::Value, String> { Err("must not replace registered migration".into()) }
+    fn migration_b(_value: serde_json::Value) -> Result<serde_json::Value, String> { Err("must not replace registered migration".into()) }
 
     #[test]
     fn interrupted_migration_recovers_original_or_published_record_with_backup() {
