@@ -83,7 +83,10 @@ func TestProcessSupervisorWaitHonorsContext(t *testing.T) {
 	if err := supervisor.Wait(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected wait deadline, got %v", err)
 	}
-	if err := supervisor.Terminate(); err == nil {
+	if err := supervisor.Terminate(); err != nil {
+		t.Fatalf("terminate process: %v", err)
+	}
+	if err := supervisor.Wait(context.Background()); err == nil {
 		t.Fatal("expected killed process exit status")
 	}
 }
