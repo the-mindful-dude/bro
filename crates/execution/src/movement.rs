@@ -869,7 +869,20 @@ mod tests {
     #[test]
     fn in_memory_journal_compare_and_swap_rejects_stale_revisions_and_identity_changes() {
         let store = InMemoryMoveJournalStore::default();
-        let original = journal("revision-cas");
+        let (source, destination) = resources();
+        let original = ResourceMoveJournal {
+            schema_version: 1,
+            revision: 0,
+            operation_id: "revision-cas".into(),
+            source,
+            destination,
+            source_provider: "source-store".into(),
+            destination_provider: "archive-store".into(),
+            bytes: 3,
+            media_type: Some("application/octet-stream".into()),
+            content_fingerprint: 0x1234,
+            state: ResourceMoveState::SourceDeletionPending,
+        };
         store.save_pending(&original).unwrap();
         let mut next = original.clone();
         next.revision = 1;
