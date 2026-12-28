@@ -74,6 +74,7 @@ go build -o bro-xiron-host ./cmd/bro-xiron-host
 ```
 
 Required environment:
+- `XIRON_EXECUTOR_SOCKET`: Xiron SDK gRPC worker socket (required; prevents accidental fallback to one-shot stdio mode).
 - `BRO_XIRON_RUST_HOST`: Rust IPC host executable.
 - `BRO_XIRON_IPC_SOCKET`: Unix socket served by that Rust host.
 
