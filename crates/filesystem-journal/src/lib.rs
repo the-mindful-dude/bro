@@ -45,7 +45,8 @@ impl JournalMigrationRegistry {
     /// Register a migration from `version` to `version + 1`.
     pub fn register(&mut self, version: u32, migration: fn(serde_json::Value) -> Result<serde_json::Value, String>) -> anyhow::Result<()> {
         anyhow::ensure!(version < CURRENT_JOURNAL_SCHEMA_VERSION, "migration source version must be older than current schema");
-        anyhow::ensure!(self.migrations.insert(version, migration).is_none(), "migration from schema version {version} is already registered");
+        anyhow::ensure!(!self.migrations.contains_key(&version), "migration from schema version {version} is already registered");
+        self.migrations.insert(version, migration);
         Ok(())
     }
     fn migrate(&self, mut value: serde_json::Value, mut version: u32) -> anyhow::Result<(serde_json::Value, Vec<(u32, u32)>)> {
@@ -221,7 +222,10 @@ impl FilesystemMoveJournalStore {
             let value: serde_json::Value = serde_json::from_slice(&original_bytes).map_err(|error| anyhow::Error::new(JournalRecordError {
                 path: target.clone(), kind: JournalRecordErrorKind::MalformedJson, detail: error.to_string(),
             }))?;
-            let version = value.get("schema_version").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let version = match value.get("schema_version") {
+                None => 0,
+                Some(raw) => raw.as_u64().context("journal schema_version must be an unsigned integer")?,
+            };
             anyhow::ensure!(version <= u64::from(CURRENT_JOURNAL_SCHEMA_VERSION), "refusing to downgrade future journal schema version {version}");
             let version = u32::try_from(version).context("journal schema version exceeds supported integer range")?;
             if version == CURRENT_JOURNAL_SCHEMA_VERSION { self.read_record(&target)?; return Ok(None); }
@@ -640,6 +644,18 @@ mod tests {
         }
     }
 
+    fn migration_a(value: serde_json::Value) -> Result<serde_json::Value, String> { Ok(value) }
+    fn migration_b(value: serde_json::Value) -> Result<serde_json::Value, String> { Err("must not replace registered migration".into()) }
+
+    #[test]
+    fn duplicate_migration_registration_does_not_replace_original() {
+        let mut registry = JournalMigrationRegistry::default();
+        registry.register(0, migration_a).unwrap();
+        assert!(registry.register(0, migration_b).is_err());
+        let value = serde_json::json!({"schema_version": 0});
+        let (migrated, _) = registry.migrate(value, 0).unwrap();
+        assert_eq!(migrated["schema_version"], 0);
+    }
     #[test]
     fn legacy_unversioned_record_migrates_with_exact_backup() {
         let directory = tempfile::tempdir().unwrap();
