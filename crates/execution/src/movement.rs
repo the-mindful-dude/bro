@@ -291,8 +291,10 @@ pub trait MoveJournalStore: Send + Sync {
     /// Atomically replace or remove a journal only when its current revision
     /// matches expected_revision. Replacement revisions must be exactly one
     /// greater and cannot alter immutable move identity. False means stale.
-    fn compare_and_swap_pending(&self, operation_id: &str, expected_revision: u64,
-        replacement: Option<&ResourceMoveJournal>) -> anyhow::Result<bool>;
+    fn compare_and_swap_pending(&self, _operation_id: &str, _expected_revision: u64,
+        _replacement: Option<&ResourceMoveJournal>) -> anyhow::Result<bool> {
+        anyhow::bail!("journal store does not implement atomic compare-and-swap")
+    }
 }
 
 /// Thread-safe in-memory journal store for tests and ephemeral hosts.
@@ -305,6 +307,7 @@ pub struct InMemoryMoveJournalStore {
 impl MoveJournalStore for InMemoryMoveJournalStore {
     fn save_pending(&self, journal: &ResourceMoveJournal) -> anyhow::Result<()> {
         anyhow::ensure!(!journal.operation_id.trim().is_empty(), "move journal operation id cannot be empty");
+        anyhow::ensure!(journal.revision == 0, "new move journals must start at revision zero");
         let mut records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
         if let Some(existing) = records.get(&journal.operation_id) {
             anyhow::ensure!(existing == journal, "operation id '{}' is already associated with a different move journal", journal.operation_id);
