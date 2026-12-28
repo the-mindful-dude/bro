@@ -81,6 +81,7 @@ Required environment:
 Optional environment:
 - `BRO_XIRON_RUST_ARGS`: JSON array of Rust host arguments.
 - `BRO_XIRON_STARTUP_TIMEOUT`: positive Go duration; defaults to `15s`.
+- `BRO_XIRON_SHUTDOWN_TIMEOUT`: positive Go duration for signal-driven graceful shutdown; defaults to `20s`.
 - `BRO_XIRON_MAX_CONCURRENT`: non-negative execution admission limit; `0` means unbounded.
 - `BRO_XIRON_CANCELLATION` and `BRO_XIRON_SUSPEND`: capability booleans, both default false.
 
