@@ -6,6 +6,7 @@ import (
  "fmt"
  "strings"
  "sync"
+ "time"
 
  executor "github.com/xiron-runtime/xiron/packages/executor-sdks/golang"
  v1 "github.com/xiron-runtime/xiron/shared/protocol/executor/v1"
@@ -54,14 +55,49 @@ type Bridge interface {
  Shutdown(context.Context) error
 }
 
+type Event struct {
+ Name string
+ At time.Time
+ Duration time.Duration
+ ExecutionID string
+ CorrelationID string
+ LogicalOperationID string
+ AttemptID string
+ Outcome string
+ Error string
+}
+type EventSink interface { Observe(Event) }
+type EventSinkFunc func(Event)
+func (f EventSinkFunc) Observe(event Event) { f(event) }
+
+type Snapshot struct {
+ State string
+ Initialized bool
+ Draining bool
+ ActiveExecutions int
+ MaxConcurrentExecutions int
+ AcceptedExecutions uint64
+ CompletedExecutions uint64
+ FailedExecutions uint64
+ RejectedExecutions uint64
+ StartedAt time.Time
+ LastEventAt time.Time
+ LastError string
+}
 type Options struct {
  MaxConcurrentExecutions int
+ EventSink EventSink
 }
 
 type Handler struct {
  bridge Bridge
  capabilities Capabilities
  maxConcurrent int
+ eventSink EventSink
+ startedAt time.Time
+ lastEventAt time.Time
+ lastError string
+ accepted, completed, failed, rejected uint64
  mu sync.Mutex
  initialized, initializing, draining bool
  initializedResult *executor.InitializeResult
@@ -83,11 +119,35 @@ func NewWithOptions(bridge Bridge, capabilities Capabilities, options Options) (
  if bridge == nil { return nil, errors.New("xiron host: bridge is required") }
  if options.MaxConcurrentExecutions < 0 { return nil, errors.New("xiron host: max concurrent executions cannot be negative") }
  drained := make(chan struct{}); close(drained)
- return &Handler{bridge:bridge, capabilities:capabilities, maxConcurrent:options.MaxConcurrentExecutions, drained:drained, features:make(map[string]struct{})}, nil
+ return &Handler{bridge:bridge, capabilities:capabilities, maxConcurrent:options.MaxConcurrentExecutions, eventSink:options.EventSink, startedAt:time.Now().UTC(), drained:drained, features:make(map[string]struct{})}, nil
 }
 
 // SDKHandler returns native SDK callbacks. The SDK owns gRPC serving,
 // Unix socket setup, readiness signaling, and process transport.
+func (h *Handler) Snapshot() Snapshot {
+ h.mu.Lock()
+ defer h.mu.Unlock()
+ state := "starting"
+ if h.draining { state = "draining" } else if h.initialized { state = "ready" }
+ if h.shutdownComplete { state = "stopped" }
+ if h.lastError != "" && !h.initialized && !h.initializing { state = "failed" }
+ return Snapshot{State:state, Initialized:h.initialized, Draining:h.draining,
+  ActiveExecutions:h.active, MaxConcurrentExecutions:h.maxConcurrent,
+  AcceptedExecutions:h.accepted, CompletedExecutions:h.completed,
+  FailedExecutions:h.failed, RejectedExecutions:h.rejected,
+  StartedAt:h.startedAt, LastEventAt:h.lastEventAt, LastError:h.lastError}
+}
+func (h *Handler) emit(event Event) {
+ event.At = time.Now().UTC()
+ h.mu.Lock()
+ h.lastEventAt = event.At
+ if event.Error != "" { h.lastError = event.Error }
+ sink := h.eventSink
+ h.mu.Unlock()
+ if sink != nil {
+  func() { defer func(){ _ = recover() }(); sink.Observe(event) }()
+ }
+}
 func (h *Handler) SDKHandler() executor.Handler {
  return executor.Handler{Initialize:h.initialize, ExecuteWithRequest:h.execute, Health:h.health, Shutdown:h.shutdown}
 }
@@ -150,17 +210,30 @@ func (h *Handler) initialize(ctx context.Context, protocol string, metadata map[
  }
 }
 
-func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest) (*executor.ExecutionResult,error) {
+func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest) (result *executor.ExecutionResult, returnedErr error) {
+ startedAt := time.Now()
+ event := Event{Name:"execution", ExecutionID:request.ExecutionID, CorrelationID:request.CorrelationID,
+  LogicalOperationID:request.LogicalOperationID, AttemptID:request.AttemptID}
+ defer func(){
+  event.Duration = time.Since(startedAt)
+  if returnedErr != nil { event.Outcome="failed"; event.Error=returnedErr.Error() } else if result != nil && result.Error != "" { event.Outcome="rejected"; event.Error=result.Error } else { event.Outcome="completed" }
+  h.mu.Lock()
+  if event.Outcome=="completed" { h.completed++ } else if event.Outcome=="failed" { h.failed++ }
+  h.mu.Unlock()
+  h.emit(event)
+ }()
  if err:=validateRequest(request); err!=nil { return nil,err }
  h.mu.Lock()
  if !h.initialized { h.mu.Unlock(); return nil,errors.New("xiron host: execute called before initialize") }
  if h.draining { h.mu.Unlock(); return nil,errors.New("xiron host: handler is shutting down") }
  if h.maxConcurrent>0 && h.active>=h.maxConcurrent {
+  h.rejected++
   h.mu.Unlock()
   return nil,fmt.Errorf("xiron host: execution capacity exhausted (limit %d)",h.maxConcurrent)
  }
  if h.active==0 { h.drained=make(chan struct{}) }
  h.active++
+ h.accepted++
  h.mu.Unlock()
  defer h.releaseExecution()
  if err:=ctx.Err(); err!=nil { return nil,err }
@@ -192,7 +265,9 @@ func (h *Handler) health(ctx context.Context) error {
  h.mu.Lock();ready:=h.initialized&&!h.draining;h.mu.Unlock()
  if !ready { return errors.New("xiron host: not ready") }
  if err:=ctx.Err();err!=nil { return err }
- return h.bridge.Health(ctx)
+ err:=h.bridge.Health(ctx)
+ if err!=nil { h.emit(Event{Name:"health",Outcome:"failed",Error:err.Error()}) }
+ return err
 }
 
 func (h *Handler) shutdown(ctx context.Context) error {
@@ -206,6 +281,7 @@ func (h *Handler) shutdown(ctx context.Context) error {
    select { case <-done: continue; case <-ctx.Done(): return fmt.Errorf("xiron host: waiting for shutdown: %w",ctx.Err()) }
   }
   h.shutdownRunning=true
+  shutdownStarted:=time.Now()
   h.shutdownDone=make(chan struct{})
   done:=h.shutdownDone
   initializeDone:=h.initializeDone
@@ -228,6 +304,9 @@ func (h *Handler) shutdown(ctx context.Context) error {
   h.shutdownComplete=err==nil
   close(done)
   h.mu.Unlock()
+  event:=Event{Name:"shutdown",Duration:time.Since(shutdownStarted),Outcome:"completed"}
+  if err!=nil { event.Outcome="failed"; event.Error=err.Error() }
+  h.emit(event)
   return err
  }
 }
