@@ -380,6 +380,7 @@ impl FilesystemMoveJournalStore {
             let value: serde_json::Value = serde_json::from_slice(&original).context("parse journal backup")?;
             let found = match value.get("schema_version") { None => 0, Some(raw) => raw.as_u64().context("backup schema_version must be an unsigned integer")? };
             anyhow::ensure!(found == u64::from(schema_version), "backup schema version does not match requested version");
+            anyhow::ensure!(schema_version <= CURRENT_JOURNAL_SCHEMA_VERSION, "cannot restore a backup from a schema newer than this adapter");
             let (validated, _) = self.migrations.migrate(value, schema_version)?;
             let journal: ResourceMoveJournal = serde_json::from_value(validated).context("validate restorable journal backup")?;
             anyhow::ensure!(journal.operation_id == operation_id, "backup operation identity does not match requested operation");
@@ -977,6 +978,77 @@ mod tests {
         let (migrated, _) = registry.migrate(value, 0).unwrap();
         assert_eq!(migrated["schema_version"], 1);
     }
+    #[test]
+    fn inspection_and_migration_preview_are_read_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let mut legacy = serde_json::to_value(journal("inspect-legacy")).unwrap();
+        legacy.as_object_mut().unwrap().remove("schema_version");
+        legacy.as_object_mut().unwrap().remove("revision");
+        let legacy_path = store.record_path("inspect-legacy").unwrap();
+        let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+        std::fs::write(&legacy_path, &legacy_bytes).unwrap();
+        store.save_pending(&journal("inspect-current")).unwrap();
+        std::fs::write(store.record_path("inspect-corrupt").unwrap(), b"{bad").unwrap();
+        let inspection = store.inspect_all().unwrap();
+        assert_eq!(inspection.entries.len(), 3);
+        assert_eq!(inspection.entries.iter().filter(|entry| entry.state == JournalInspectionState::NeedsMigration).count(), 1);
+        assert_eq!(inspection.entries.iter().filter(|entry| entry.state == JournalInspectionState::Current).count(), 1);
+        assert_eq!(inspection.entries.iter().filter(|entry| entry.state == JournalInspectionState::Malformed).count(), 1);
+        let preview = store.preview_migrations().unwrap();
+        assert_eq!(preview.migratable.len(), 1);
+        assert_eq!(preview.already_current, vec!["inspect-current"]);
+        assert_eq!(preview.blocked.len(), 1);
+        assert_eq!(std::fs::read(&legacy_path).unwrap(), legacy_bytes);
+        assert!(store.list_backups().unwrap().is_empty());
+    }
+
+    #[test]
+    fn backup_restore_preserves_active_record_and_can_be_migrated_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let expected = journal("restore-roundtrip");
+        let mut legacy = serde_json::to_value(&expected).unwrap();
+        legacy.as_object_mut().unwrap().remove("schema_version");
+        legacy.as_object_mut().unwrap().remove("revision");
+        let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+        std::fs::write(store.record_path("restore-roundtrip").unwrap(), &legacy_bytes).unwrap();
+        store.migrate_pending("restore-roundtrip").unwrap();
+        let current_bytes = std::fs::read(store.record_path("restore-roundtrip").unwrap()).unwrap();
+        let backups = store.list_backups().unwrap();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].schema_version, 0);
+        let restored = store.restore_backup("restore-roundtrip", 0).unwrap();
+        assert_eq!(restored.restored_schema_version, 0);
+        let preserved = restored.preserved_active_path.unwrap();
+        assert_eq!(std::fs::read(preserved).unwrap(), current_bytes);
+        assert_eq!(std::fs::read(restored.backup_path).unwrap(), legacy_bytes);
+        assert!(store.load_pending("restore-roundtrip").is_err());
+        store.migrate_pending("restore-roundtrip").unwrap();
+        assert_eq!(store.load_pending("restore-roundtrip").unwrap().unwrap(), expected);
+    }
+
+    #[test]
+    fn backup_retention_keeps_one_and_skips_unverified_active_records() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let expected = journal("retention-safe");
+        store.save_pending(&expected).unwrap();
+        let active = store.record_path("retention-safe").unwrap();
+        let bytes = std::fs::read(&active).unwrap();
+        std::fs::write(active.with_extension("json.v0.bak"), &bytes).unwrap();
+        std::fs::write(active.with_extension("json.v1.bak"), &bytes).unwrap();
+        let pruned = store.prune_backups(1, Duration::ZERO).unwrap();
+        assert_eq!(pruned.examined, 2);
+        assert_eq!(pruned.removed.len(), 1);
+        assert_eq!(store.list_backups().unwrap().len(), 1);
+        std::fs::write(&active, b"{corrupt").unwrap();
+        std::fs::write(active.with_extension("json.v2.bak"), &bytes).unwrap();
+        let skipped = store.prune_backups(1, Duration::ZERO).unwrap();
+        assert_eq!(skipped.skipped_unverified, vec!["retention-safe"]);
+        assert_eq!(store.list_backups().unwrap().len(), 2);
+    }
+
     #[test]
     fn batch_migration_continues_after_corrupt_record() {
         let directory = tempfile::tempdir().unwrap();
