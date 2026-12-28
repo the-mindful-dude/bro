@@ -30,6 +30,7 @@ type configuration struct {
 	startupTimeout time.Duration
 	shutdownTimeout time.Duration
 	maxConcurrent  int
+	eventBuffer int
 	capabilities   xironhost.Capabilities
 }
 
