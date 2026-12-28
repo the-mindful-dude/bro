@@ -211,6 +211,50 @@ impl FilesystemMoveJournalStore {
         Ok(journal)
     }
 
+    /// Explicitly migrate one record, preserving exact original bytes before publication.
+    pub fn migrate_pending(&self, operation_id: &str) -> anyhow::Result<Option<JournalMigrationReport>> {
+        let target = self.record_path(operation_id)?;
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<Option<JournalMigrationReport>> {
+            if !target.exists() { return Ok(None); }
+            let original_bytes = fs::read(&target).context("read journal for migration")?;
+            let value: serde_json::Value = serde_json::from_slice(&original_bytes).map_err(|error| anyhow::Error::new(JournalRecordError {
+                path: target.clone(), kind: JournalRecordErrorKind::MalformedJson, detail: error.to_string(),
+            }))?;
+            let version = value.get("schema_version").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            anyhow::ensure!(version <= u64::from(CURRENT_JOURNAL_SCHEMA_VERSION), "refusing to downgrade future journal schema version {version}");
+            let version = u32::try_from(version).context("journal schema version exceeds supported integer range")?;
+            if version == CURRENT_JOURNAL_SCHEMA_VERSION { self.read_record(&target)?; return Ok(None); }
+            let (migrated, applied) = self.migrations.migrate(value, version)?;
+            let journal: ResourceMoveJournal = serde_json::from_value(migrated).context("validate migrated journal")?;
+            anyhow::ensure!(journal.operation_id == operation_id, "migration changed journal operation identity");
+            let backup = target.with_extension(format!("json.v{version}.bak"));
+            if backup.exists() {
+                anyhow::ensure!(fs::read(&backup)? == original_bytes, "existing migration backup differs from original journal");
+            } else {
+                let mut file = OpenOptions::new().write(true).create_new(true).open(&backup).context("create journal migration backup")?;
+                file.write_all(&original_bytes).context("write journal migration backup")?;
+                file.sync_all().context("synchronize journal migration backup")?;
+                self.sync_directory()?;
+            }
+            let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let temporary = self.directory.join(format!(".migration-{}-{sequence}.tmp", std::process::id()));
+            let publish = (|| -> anyhow::Result<()> {
+                let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).context("create migrated journal temporary file")?;
+                serde_json::to_writer(&mut file, &journal).context("serialize migrated journal")?;
+                file.write_all(b"\n").context("terminate migrated journal")?;
+                file.sync_all().context("synchronize migrated journal")?;
+                fs::rename(&temporary, &target).context("atomically publish migrated journal")?;
+                self.sync_directory()?;
+                Ok(())
+            })();
+            if publish.is_err() { let _ = fs::remove_file(&temporary); }
+            publish?;
+            Ok(Some(JournalMigrationReport { operation_id: operation_id.into(), original_version: version,
+                current_version: CURRENT_JOURNAL_SCHEMA_VERSION, applied, backup_path: Some(backup) }))
+        })();
+        Self::finish(result, lock)
+    }
     fn release(lock: File) -> anyhow::Result<()> {
         FileExt::unlock(&lock).context("unlock move journal store")
     }
