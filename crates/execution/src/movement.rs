@@ -409,13 +409,12 @@ pub fn inspect_resource_move_recovery(
     journal: ResourceMoveJournal,
 ) -> MoveRecoveryInspection {
     let operation_id = journal.operation_id.clone();
-    let invalid = |reason: String| MoveRecoveryInspection {
-        operation_id: operation_id.clone(), journal: journal.clone(),
-        destination_verified: false, deletion_status: None,
-        eligibility: MoveRecoveryEligibility::InvalidJournal, reason: Some(reason),
-    };
     if let Err(error) = validate_journal(&journal) {
-        return invalid(format!("invalid move recovery journal: {error:#}"));
+        return MoveRecoveryInspection {
+            operation_id, journal, destination_verified: false, deletion_status: None,
+            eligibility: MoveRecoveryEligibility::InvalidJournal,
+            reason: Some(format!("invalid move recovery journal: {error:#}")),
+        };
     }
 
     let delete = source_delete_operation(&journal);
@@ -426,7 +425,11 @@ pub fn inspect_resource_move_recovery(
     });
     preflight.push(delete.clone());
     if let Err(error) = engine.preview(&preflight) {
-        return invalid(format!("recovery preflight rejected: {error:#}"));
+        return MoveRecoveryInspection {
+            operation_id, journal, destination_verified: false, deletion_status: None,
+            eligibility: MoveRecoveryEligibility::InvalidJournal,
+            reason: Some(format!("recovery preflight rejected: {error:#}")),
+        };
     }
 
     if let Err(error) = verify_destination(engine, &journal) {
