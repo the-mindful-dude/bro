@@ -15,6 +15,15 @@ use std::{
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// Test-only process crash injection at durable publication boundaries.
+/// Activated only by an explicit child-process environment setting.
+fn publication_crash_point(stage: &str) {
+    if std::env::var("BRO_JOURNAL_CRASH_AT").as_deref() == Ok(stage) {
+        std::process::abort();
+    }
+}
+
+
 /// Current on-disk move-journal schema understood by this adapter.
 pub const CURRENT_JOURNAL_SCHEMA_VERSION: u32 = 1;
 
@@ -182,9 +191,11 @@ impl MoveJournalStore for FilesystemMoveJournalStore {
             serde_json::to_writer(&mut file, journal).context("serialize move journal")?;
             file.write_all(b"\n").context("finish move journal record")?;
             file.sync_all().context("synchronize temporary move journal")?;
+            publication_crash_point("after_temp_sync");
             fs::rename(&temporary, &target).with_context(|| format!(
                 "atomically publish move journal '{}'", target.display()
             ))?;
+            publication_crash_point("after_rename");
             self.sync_directory()?;
             Ok(())
         })();
@@ -281,9 +292,11 @@ impl MoveJournalStore for FilesystemMoveJournalStore {
                         serde_json::to_writer(&mut file, next).context("serialize replacement move journal")?;
                         file.write_all(b"\n").context("finish replacement move journal")?;
                         file.sync_all().context("synchronize replacement move journal")?;
+                        publication_crash_point("after_temp_sync");
                         fs::rename(&temporary, &target).with_context(|| format!(
                             "atomically replace move journal '{}'", target.display()
                         ))?;
+                        publication_crash_point("after_rename");
                         self.sync_directory()?;
                         Ok(())
                     })();
@@ -481,6 +494,45 @@ mod tests {
         for handle in handles { handle.join().unwrap(); }
         let store = FilesystemMoveJournalStore::new(directory.path());
         assert_eq!(store.list_pending().unwrap(), vec![expected]);
+    }
+
+    #[test]
+    fn process_crash_at_publication_boundaries_preserves_recoverable_state() {
+        if let (Ok(directory), Ok(stage)) = (
+            std::env::var("BRO_JOURNAL_CRASH_CHILD_DIRECTORY"),
+            std::env::var("BRO_JOURNAL_CRASH_CHILD_STAGE"),
+        ) {
+            let store = FilesystemMoveJournalStore::new(directory);
+            store.save_pending(&journal("crash-publication")).unwrap();
+            panic!("configured crash point was not reached: {stage}");
+        }
+
+        for (stage, expect_published) in [
+            ("after_temp_sync", false),
+            ("after_rename", true),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let executable = std::env::current_exe().unwrap();
+            let status = std::process::Command::new(&executable)
+                .arg("--exact")
+                .arg("tests::process_crash_at_publication_boundaries_preserves_recoverable_state")
+                .arg("--nocapture")
+                .env("BRO_JOURNAL_CRASH_CHILD_DIRECTORY", directory.path())
+                .env("BRO_JOURNAL_CRASH_CHILD_STAGE", stage)
+                .env("BRO_JOURNAL_CRASH_AT", stage)
+                .status()
+                .unwrap();
+            assert!(!status.success(), "child must terminate at injected crash point");
+
+            let restarted = FilesystemMoveJournalStore::new(directory.path());
+            let recovered = restarted.load_pending("crash-publication").unwrap();
+            assert_eq!(recovered.is_some(), expect_published,
+                "unexpected recovery state after crash at {stage}");
+            if let Some(record) = recovered {
+                assert_eq!(record.operation_id, "crash-publication");
+            }
+            assert_eq!(restarted.list_pending().unwrap().len(), usize::from(expect_published));
+        }
     }
 
     #[test]

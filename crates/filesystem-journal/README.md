@@ -17,3 +17,6 @@ Journal records include a monotonic revision. The store implements compare-and-s
 ## Schema compatibility and corruption policy
 
 The current on-disk schema is version 1. Every record is decoded through an explicit schema gate before deserialization. Missing, malformed, or unsupported schema versions produce a typed `JournalRecordError` with the record path and classification (`MalformedJson`, `UnsupportedSchema`, `IdentityMismatch`, or `InvalidRecord`). The adapter does not rewrite, delete, or downgrade a record it cannot understand. This is intentional: an older binary must not destroy state written by a newer binary. A future schema upgrade must add an explicit, tested migration path and publish the migrated record atomically while preserving a recoverable original until publication is durable.
+
+
+Publication crash testing exercises process termination after the temporary record is synchronized and after atomic rename but before directory synchronization. Restart checks establish the intended visibility boundary: an unpublished temporary record is ignored, while a renamed record is readable and enumerated. The crash injection is activated only by an explicit test-process environment variable and is not enabled in normal operation.
