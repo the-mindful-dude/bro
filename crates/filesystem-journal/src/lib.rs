@@ -89,6 +89,7 @@ impl FilesystemMoveJournalStore {
 
 impl MoveJournalStore for FilesystemMoveJournalStore {
     fn save_pending(&self, journal: &ResourceMoveJournal) -> anyhow::Result<()> {
+        anyhow::ensure!(journal.revision == 0, "new move journals must start at revision zero");
         let target = self.record_path(&journal.operation_id)?;
         let lock = self.lock()?;
         if target.exists() {
