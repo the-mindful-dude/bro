@@ -11,4 +11,4 @@ The store protects journal integrity and crash-safe replacement on filesystems t
 Verify with `cargo test -p filesystem-journal`.
 
 
-Journal records include a monotonic revision. The store implements compare-and-swap replacement/removal while holding the same cross-process lock used for reads and writes. Stale revisions are rejected without changing the record; replacements must increment exactly once and preserve immutable move identity. Atomic replacement retains the temporary-file, fsync, rename, and directory-sync publication sequence.
+Journal records include a monotonic revision. The store implements compare-and-swap replacement/removal while holding the same cross-process lock used for reads and writes. Stale revisions are rejected without changing the record; replacements must increment exactly once and preserve immutable move identity. New records are required to start at revision zero. Atomic replacement retains the temporary-file, fsync, rename, and directory-sync publication sequence.
