@@ -69,7 +69,22 @@ pub struct JournalMigrationReport {
     pub operation_id: String, pub original_version: u32, pub current_version: u32,
     pub applied: Vec<(u32, u32)>, pub backup_path: Option<PathBuf>,
 }
+/// A per-record failure returned by a batch migration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMigrationFailure { pub path: PathBuf, pub operation_id: Option<String>, pub detail: String }
+/// Aggregate result of scanning and migrating all records in a store.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalMigrationBatchReport {
+    pub migrated: Vec<JournalMigrationReport>,
+    pub already_current: Vec<String>,
+    pub failed: Vec<JournalMigrationFailure>,
+}
 
+fn decode_operation_id(encoded: &str) -> Option<String> {
+    if encoded.len() % 2 != 0 { return None; }
+    let bytes = (0..encoded.len()).step_by(2).map(|index| u8::from_str_radix(&encoded[index..index + 2], 16).ok()).collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok().filter(|value| !value.trim().is_empty())
+}
 fn migrate_v0_to_v1(mut value: serde_json::Value) -> Result<serde_json::Value, String> {
     let object = value.as_object_mut().ok_or("journal root must be a JSON object")?;
     object.insert("schema_version".into(), serde_json::Value::from(1));
@@ -212,6 +227,43 @@ impl FilesystemMoveJournalStore {
         Ok(journal)
     }
 
+    /// Migrate every journal record independently, continuing after per-record failures.
+    ///
+    /// The directory scan is performed under the store lock. Each record is then
+    /// migrated under its own lock acquisition so a failure does not block unrelated
+    /// records and concurrent writers are reconciled against the latest on-disk state.
+    pub fn migrate_all(&self) -> anyhow::Result<JournalMigrationBatchReport> {
+        let lock = self.lock()?;
+        let paths = (|| -> anyhow::Result<Vec<PathBuf>> {
+            let mut paths = Vec::new();
+            for entry in fs::read_dir(&self.directory)? {
+                let entry = entry?;
+                if !entry.file_type()?.is_file() { continue; }
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("move-") && name.ends_with(".json") { paths.push(entry.path()); }
+            }
+            paths.sort();
+            Ok(paths)
+        })();
+        let paths = Self::finish(paths, lock)?;
+        let mut report = JournalMigrationBatchReport::default();
+        for path in paths {
+            let operation_id = path.file_name().and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("move-")).and_then(|name| name.strip_suffix(".json"))
+                .and_then(decode_operation_id);
+            let Some(operation_id) = operation_id else {
+                report.failed.push(JournalMigrationFailure { path, operation_id: None, detail: "record filename is not a valid encoded operation id".into() });
+                continue;
+            };
+            match self.migrate_pending(&operation_id) {
+                Ok(Some(migration)) => report.migrated.push(migration),
+                Ok(None) => report.already_current.push(operation_id),
+                Err(error) => report.failed.push(JournalMigrationFailure { path, operation_id: Some(operation_id), detail: format!("{error:#}") }),
+            }
+        }
+        Ok(report)
+    }
     /// Explicitly migrate one record, preserving exact original bytes before publication.
     pub fn migrate_pending(&self, operation_id: &str) -> anyhow::Result<Option<JournalMigrationReport>> {
         let target = self.record_path(operation_id)?;
@@ -691,6 +743,26 @@ mod tests {
         let value = serde_json::json!({"schema_version": 0});
         let (migrated, _) = registry.migrate(value, 0).unwrap();
         assert_eq!(migrated["schema_version"], 0);
+    }
+    #[test]
+    fn batch_migration_continues_after_corrupt_record() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let legacy = journal("batch-legacy");
+        let mut value = serde_json::to_value(legacy).unwrap();
+        value.as_object_mut().unwrap().remove("schema_version");
+        value.as_object_mut().unwrap().remove("revision");
+        std::fs::write(store.record_path("batch-legacy").unwrap(), serde_json::to_vec(&value).unwrap()).unwrap();
+        store.save_pending(&journal("batch-current")).unwrap();
+        std::fs::write(store.record_path("batch-corrupt").unwrap(), b"{bad-json").unwrap();
+        let report = store.migrate_all().unwrap();
+        assert_eq!(report.migrated.len(), 1);
+        assert_eq!(report.migrated[0].operation_id, "batch-legacy");
+        assert_eq!(report.already_current, vec!["batch-current"]);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].operation_id.as_deref(), Some("batch-corrupt"));
+        assert_eq!(store.load_pending("batch-legacy").unwrap().unwrap().schema_version, 1);
+        assert!(store.record_path("batch-corrupt").unwrap().exists());
     }
     #[test]
     fn legacy_unversioned_record_migrates_with_exact_backup() {
