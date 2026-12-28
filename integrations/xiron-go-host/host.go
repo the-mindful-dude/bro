@@ -152,7 +152,13 @@ func (h *Handler) SDKHandler() executor.Handler {
  return executor.Handler{Initialize:h.initialize, ExecuteWithRequest:h.execute, Health:h.health, Shutdown:h.shutdown}
 }
 
-func (h *Handler) initialize(ctx context.Context, protocol string, metadata map[string]string) (*executor.InitializeResult, error) {
+func (h *Handler) initialize(ctx context.Context, protocol string, metadata map[string]string) (result *executor.InitializeResult, returnedErr error) {
+ startedAt:=time.Now()
+ defer func(){
+  event:=Event{Name:"initialize",Duration:time.Since(startedAt),Outcome:"completed"}
+  if returnedErr!=nil { event.Outcome="failed";event.Error=returnedErr.Error() }
+  h.emit(event)
+ }()
  if protocol != ProtocolV1 { return nil, fmt.Errorf("xiron host: unsupported protocol %q", protocol) }
  for {
   h.mu.Lock()
@@ -266,7 +272,9 @@ func (h *Handler) health(ctx context.Context) error {
  if !ready { return errors.New("xiron host: not ready") }
  if err:=ctx.Err();err!=nil { return err }
  err:=h.bridge.Health(ctx)
- if err!=nil { h.emit(Event{Name:"health",Outcome:"failed",Error:err.Error()}) }
+ event:=Event{Name:"health",Outcome:"completed"}
+ if err!=nil { event.Outcome="failed";event.Error=err.Error() }
+ h.emit(event)
  return err
 }
 
