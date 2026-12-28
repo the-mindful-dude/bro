@@ -26,6 +26,7 @@ type configuration struct {
 	rustArgs       []string
 	ipcSocket      string
 	grpcSocket     string
+	readyFile      string
 	startupTimeout time.Duration
 	shutdownTimeout time.Duration
 	maxConcurrent  int
@@ -37,6 +38,7 @@ func loadConfiguration(getenv func(string) string) (configuration, error) {
 		rustBinary: strings.TrimSpace(getenv("BRO_XIRON_RUST_HOST")),
 		ipcSocket: strings.TrimSpace(getenv("BRO_XIRON_IPC_SOCKET")),
 		grpcSocket: strings.TrimSpace(getenv("XIRON_EXECUTOR_SOCKET")),
+		readyFile: strings.TrimSpace(getenv("XIRON_EXECUTOR_READY")),
 		startupTimeout: 15 * time.Second,
 		shutdownTimeout: 20 * time.Second,
 	}
@@ -68,6 +70,10 @@ func loadConfiguration(getenv func(string) string) (configuration, error) {
 func run() error {
 	cfg, err := loadConfiguration(os.Getenv)
 	if err != nil { return err }
+	if cfg.readyFile != "" {
+		if err := os.Remove(cfg.readyFile); err != nil && !errors.Is(err, os.ErrNotExist) { return fmt.Errorf("remove stale Xiron readiness file: %w", err) }
+		defer os.Remove(cfg.readyFile)
+	}
 	command := exec.Command(cfg.rustBinary, cfg.rustArgs...)
 	handler, process, err := xironhost.NewSupervisedUnixHandler(
 		context.Background(), command, cfg.ipcSocket, cfg.capabilities,

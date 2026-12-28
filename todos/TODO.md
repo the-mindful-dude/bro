@@ -234,3 +234,10 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Exercise SIGTERM against the production Go worker after native gRPC initialization; assert clean worker exit and removal of the Rust IPC socket.
 
 - [x] Corrected the process fixture launch contract: pass its required Rust IPC socket positional argument through `BRO_XIRON_RUST_ARGS`, matching the fixture's production-style host invocation.
+
+
+### Xiron worker readiness lifecycle
+
+- [x] Remove stale SDK readiness markers before Rust/Go startup so supervisors cannot mistake a previous worker generation for a ready process.
+- [x] Remove the readiness marker on every worker exit path.
+- [x] Extend deployment configuration tests and the native process test to seed a stale marker and assert the SDK publishes a fresh empty marker.

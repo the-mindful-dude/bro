@@ -25,6 +25,7 @@ func TestLoadConfigurationParsesDeploymentSettings(t *testing.T) {
 		"BRO_XIRON_RUST_ARGS": `["--config","/etc/bro/host.toml"]`,
 		"BRO_XIRON_IPC_SOCKET": "/run/bro/rust.sock",
 		"XIRON_EXECUTOR_SOCKET": "/run/bro/worker.sock",
+		"XIRON_EXECUTOR_READY": "/run/bro/worker.ready",
 		"BRO_XIRON_STARTUP_TIMEOUT": "23s",
 		"BRO_XIRON_SHUTDOWN_TIMEOUT": "31s",
 		"BRO_XIRON_MAX_CONCURRENT": "12",
@@ -34,7 +35,7 @@ func TestLoadConfigurationParsesDeploymentSettings(t *testing.T) {
 	cfg, err := loadConfiguration(func(key string) string { return values[key] })
 	if err != nil { t.Fatal(err) }
 	if cfg.rustBinary != "/opt/bro/xiron-host" || len(cfg.rustArgs) != 2 || cfg.ipcSocket != "/run/bro/rust.sock" ||
-		cfg.grpcSocket != "/run/bro/worker.sock" || cfg.startupTimeout != 23*time.Second || cfg.shutdownTimeout != 31*time.Second ||
+		cfg.grpcSocket != "/run/bro/worker.sock" || cfg.readyFile != "/run/bro/worker.ready" || cfg.startupTimeout != 23*time.Second || cfg.shutdownTimeout != 31*time.Second ||
 		cfg.maxConcurrent != 12 || !cfg.capabilities.Cancellation || !cfg.capabilities.Suspend { t.Fatalf("unexpected configuration: %#v", cfg) }
 }
 

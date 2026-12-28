@@ -87,7 +87,9 @@ Optional environment:
 
 The Xiron SDK selects its external gRPC worker socket and readiness file using
 its own `XIRON_EXECUTOR_SOCKET` and `XIRON_EXECUTOR_READY` environment
-variables. These are distinct from `BRO_XIRON_IPC_SOCKET`, which connects
+variables. The worker removes a stale readiness marker before starting and
+removes the current marker on exit, preventing a prior process generation from
+being mistaken for a ready worker. These are distinct from `BRO_XIRON_IPC_SOCKET`, which connects
 the Go worker to the Rust host. The Rust executable receives provider and
 engine configuration through its own arguments/environment; this entry point
 does not silently install a provider.

@@ -28,6 +28,7 @@ func TestNativeXironGRPCWorkerSIGTERMDrainsAndReapsRustHost(t *testing.T) {
 	dir := t.TempDir()
 	grpcSocket := filepath.Join(dir, "xiron-worker.sock")
 	readyFile := filepath.Join(dir, "xiron-worker.ready")
+	if err := os.WriteFile(readyFile, []byte("stale-readiness"), 0o600); err != nil { t.Fatal(err) }
 	rustSocket := filepath.Join(dir, "bro-rust.sock")
 	cmd := exec.Command(worker)
 	cmd.Env = append(os.Environ(),
@@ -109,7 +110,8 @@ func TestNativeXironGRPCWorkerLifecycle(t *testing.T) {
 
 	startupDeadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, err := os.Stat(readyFile); err == nil {
+		if info, err := os.Stat(readyFile); err == nil {
+			if info.Size() != 0 { t.Fatalf("worker reused stale readiness marker (size %d)", info.Size()) }
 			break
 		}
 		select {
