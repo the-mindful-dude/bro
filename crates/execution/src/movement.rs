@@ -19,6 +19,9 @@ pub struct ResourceMoveJournal {
     /// Caller-generated stable identifier used to correlate retries and logs.
     #[serde(default = "default_move_journal_version")]
     pub schema_version: u32,
+    /// Monotonically increasing store revision used for compare-and-swap updates.
+    #[serde(default)]
+    pub revision: u64,
     pub operation_id: String,
     pub source: ResourceDescriptor,
     pub destination: ResourceDescriptor,
@@ -181,6 +184,7 @@ pub fn move_resource_content(
 
     let journal = ResourceMoveJournal {
         schema_version: 1,
+        revision: 0,
         operation_id,
         source,
         destination,
@@ -283,6 +287,12 @@ pub trait MoveJournalStore: Send + Sync {
     fn load_pending(&self, operation_id: &str) -> anyhow::Result<Option<ResourceMoveJournal>>;
     fn list_pending(&self) -> anyhow::Result<Vec<ResourceMoveJournal>>;
     fn remove_pending(&self, operation_id: &str) -> anyhow::Result<bool>;
+
+    /// Atomically replace or remove a journal only when its current revision
+    /// matches expected_revision. Replacement revisions must be exactly one
+    /// greater and cannot alter immutable move identity. False means stale.
+    fn compare_and_swap_pending(&self, operation_id: &str, expected_revision: u64,
+        replacement: Option<&ResourceMoveJournal>) -> anyhow::Result<bool>;
 }
 
 /// Thread-safe in-memory journal store for tests and ephemeral hosts.
@@ -317,6 +327,26 @@ impl MoveJournalStore for InMemoryMoveJournalStore {
     fn remove_pending(&self, operation_id: &str) -> anyhow::Result<bool> {
         let mut records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
         Ok(records.remove(operation_id).is_some())
+    }
+
+    fn compare_and_swap_pending(&self, operation_id: &str, expected_revision: u64,
+        replacement: Option<&ResourceMoveJournal>) -> anyhow::Result<bool> {
+        let mut records = self.records.lock().map_err(|_| anyhow::anyhow!("move journal store lock poisoned"))?;
+        let Some(current) = records.get(operation_id) else { return Ok(false) };
+        if current.revision != expected_revision { return Ok(false); }
+        match replacement {
+            Some(next) => {
+                anyhow::ensure!(next.operation_id == operation_id, "replacement operation id mismatch");
+                anyhow::ensure!(next.revision == expected_revision.checked_add(1).context("journal revision overflow")?,
+                    "replacement journal revision must increment exactly once");
+                let mut expected = current.clone();
+                expected.revision = next.revision;
+                anyhow::ensure!(expected == *next, "journal compare-and-swap cannot alter immutable move data");
+                records.insert(operation_id.to_owned(), next.clone());
+            }
+            None => { records.remove(operation_id); }
+        }
+        Ok(true)
     }
 }
 
@@ -500,22 +530,28 @@ fn reconcile_move_inspection(
         MoveRecoveryEligibility::SourceDeletionCommitted => {
             let journal = inspection.journal;
             let receipt = ResourceMoveReceipt {
-                operation_id: journal.operation_id.clone(),
-                source: journal.source,
-                destination: journal.destination,
-                bytes_moved: journal.bytes,
-                media_type: journal.media_type,
+                operation_id: journal.operation_id.clone(), source: journal.source.clone(),
+                destination: journal.destination.clone(), bytes_moved: journal.bytes,
+                media_type: journal.media_type.clone(),
             };
-            match store.remove_pending(&operation_id) {
-                Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
+            match store.compare_and_swap_pending(&operation_id, journal.revision, None) {
+                Ok(true) => MoveRecoveryAttempt::Completed { receipt, journal_removed: true },
+                Ok(false) => MoveRecoveryAttempt::StillPending(ResourceMovePending {
+                    journal, reason: "move journal changed during provider reconciliation; inspect again".into()
+                }),
                 Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
             }
         }
         MoveRecoveryEligibility::SafeToResume => {
-            match resume_resource_move(engine, inspection.journal) {
+            let journal = inspection.journal;
+            let revision = journal.revision;
+            match resume_resource_move(engine, journal.clone()) {
                 ResourceMoveOutcome::SourceRetained(pending) => MoveRecoveryAttempt::StillPending(pending),
-                ResourceMoveOutcome::Completed(receipt) => match store.remove_pending(&operation_id) {
-                    Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
+                ResourceMoveOutcome::Completed(receipt) => match store.compare_and_swap_pending(&operation_id, revision, None) {
+                    Ok(true) => MoveRecoveryAttempt::Completed { receipt, journal_removed: true },
+                    Ok(false) => MoveRecoveryAttempt::StillPending(ResourceMovePending {
+                        journal, reason: "move journal changed during recovery; inspect again before cleanup".into()
+                    }),
                     Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
                 },
             }
@@ -825,6 +861,41 @@ mod tests {
         assert_eq!(engine.delete_calls.load(Ordering::SeqCst), calls_before);
         assert!(!engine.has_resource("source-store", "source"));
         assert!(store.list_pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn in_memory_journal_compare_and_swap_rejects_stale_revisions_and_identity_changes() {
+        let store = InMemoryMoveJournalStore::default();
+        let original = journal("revision-cas");
+        store.save_pending(&original).unwrap();
+        let mut next = original.clone();
+        next.revision = 1;
+        assert!(store.compare_and_swap_pending("revision-cas", 0, Some(&next)).unwrap());
+        assert!(!store.compare_and_swap_pending("revision-cas", 0, None).unwrap());
+        let mut tampered = next.clone();
+        tampered.bytes += 1;
+        tampered.revision = 2;
+        assert!(store.compare_and_swap_pending("revision-cas", 1, Some(&tampered)).is_err());
+        assert_eq!(store.load_pending("revision-cas").unwrap(), Some(next));
+    }
+
+    #[test]
+    fn recovery_does_not_remove_a_journal_that_changed_after_inspection() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![5, 6, 7]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let store = InMemoryMoveJournalStore::default();
+        let ManagedMoveOutcome::PendingPersisted(_) =
+            move_resource_content_managed(&engine, &store, "stale-cleanup", source, destination).unwrap()
+        else { panic!("expected persisted move") };
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let inspection = inspect_pending_moves(&engine, &store).unwrap().remove(0);
+        let mut replacement = inspection.journal.clone();
+        replacement.revision += 1;
+        assert!(store.compare_and_swap_pending("stale-cleanup", inspection.journal.revision, Some(&replacement)).unwrap());
+        let (_, attempt) = reconcile_move_inspection(&engine, &store, inspection);
+        assert!(matches!(attempt, MoveRecoveryAttempt::StillPending(_)));
+        assert_eq!(store.load_pending("stale-cleanup").unwrap(), Some(replacement));
     }
 
     #[test]
