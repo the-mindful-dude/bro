@@ -490,51 +490,116 @@ pub fn inspect_pending_moves(
         .collect())
 }
 
-/// Retry only journals whose destination is verified and whose provider
-/// contract makes replay safe. A provider-confirmed committed deletion only
-/// requires journal cleanup; in-progress and blocked records remain pending.
+fn reconcile_move_inspection(
+    engine: &dyn ExecutionEngine,
+    store: &dyn MoveJournalStore,
+    inspection: MoveRecoveryInspection,
+) -> (String, MoveRecoveryAttempt) {
+    let operation_id = inspection.operation_id.clone();
+    let attempt = match inspection.eligibility {
+        MoveRecoveryEligibility::SourceDeletionCommitted => {
+            let journal = inspection.journal;
+            let receipt = ResourceMoveReceipt {
+                operation_id: journal.operation_id.clone(),
+                source: journal.source,
+                destination: journal.destination,
+                bytes_moved: journal.bytes,
+                media_type: journal.media_type,
+            };
+            match store.remove_pending(&operation_id) {
+                Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
+                Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
+            }
+        }
+        MoveRecoveryEligibility::SafeToResume => {
+            match resume_resource_move(engine, inspection.journal) {
+                ResourceMoveOutcome::SourceRetained(pending) => MoveRecoveryAttempt::StillPending(pending),
+                ResourceMoveOutcome::Completed(receipt) => match store.remove_pending(&operation_id) {
+                    Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
+                    Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
+                },
+            }
+        }
+        _ => MoveRecoveryAttempt::StillPending(ResourceMovePending {
+            journal: inspection.journal,
+            reason: inspection.reason.unwrap_or_else(|| format!(
+                "move recovery is not currently eligible: {:?}", inspection.eligibility
+            )),
+        }),
+    };
+    (operation_id, attempt)
+}
+
+/// Summary of an explicitly requested recovery batch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveRecoveryReport {
+    pub inspected: usize,
+    pub completed: usize,
+    pub still_pending: usize,
+    pub journal_removal_failed: usize,
+    pub attempts: Vec<(String, MoveRecoveryAttempt)>,
+}
+
+impl MoveRecoveryReport {
+    fn from_attempts(attempts: Vec<(String, MoveRecoveryAttempt)>) -> Self {
+        let completed = attempts.iter().filter(|(_, attempt)|
+            matches!(attempt, MoveRecoveryAttempt::Completed { .. })
+        ).count();
+        let journal_removal_failed = attempts.iter().filter(|(_, attempt)|
+            matches!(attempt, MoveRecoveryAttempt::JournalRemovalFailed { .. })
+        ).count();
+        let still_pending = attempts.len() - completed - journal_removal_failed;
+        Self { inspected: attempts.len(), completed, still_pending, journal_removal_failed, attempts }
+    }
+}
+
+/// Host-facing recovery service. It owns no persistence or provider state;
+/// both remain injected contracts. Single-operation methods support operator
+/// workflows without accidentally recovering unrelated journals.
+pub struct MoveRecoveryService<'a> {
+    engine: &'a dyn ExecutionEngine,
+    store: &'a dyn MoveJournalStore,
+}
+
+impl<'a> MoveRecoveryService<'a> {
+    pub fn new(engine: &'a dyn ExecutionEngine, store: &'a dyn MoveJournalStore) -> Self {
+        Self { engine, store }
+    }
+
+    /// Inspect one operation. None means no pending journal exists.
+    pub fn inspect(&self, operation_id: &str) -> anyhow::Result<Option<MoveRecoveryInspection>> {
+        let Some(journal) = self.store.load_pending(operation_id)? else { return Ok(None) };
+        Ok(Some(inspect_resource_move_recovery(self.engine, journal)))
+    }
+
+    /// Inspect all pending move journals without executing mutations.
+    pub fn inspect_all(&self) -> anyhow::Result<Vec<MoveRecoveryInspection>> {
+        inspect_pending_moves(self.engine, self.store)
+    }
+
+    /// Recover exactly one operation. Missing operations are not errors.
+    pub fn recover(&self, operation_id: &str) -> anyhow::Result<Option<(String, MoveRecoveryAttempt)>> {
+        let Some(inspection) = self.inspect(operation_id)? else { return Ok(None) };
+        Ok(Some(reconcile_move_inspection(self.engine, self.store, inspection)))
+    }
+
+    /// Recover all currently pending operations and return an aggregate report.
+    pub fn recover_all(&self) -> anyhow::Result<MoveRecoveryReport> {
+        let inspections = self.inspect_all()?;
+        let attempts = inspections.into_iter()
+            .map(|inspection| reconcile_move_inspection(self.engine, self.store, inspection))
+            .collect();
+        Ok(MoveRecoveryReport::from_attempts(attempts))
+    }
+}
+
+/// Backward-compatible batch recovery API. Prefer MoveRecoveryService when
+/// a host needs per-operation control or an aggregate operational report.
 pub fn recover_pending_moves(
     engine: &dyn ExecutionEngine,
     store: &dyn MoveJournalStore,
 ) -> anyhow::Result<Vec<(String, MoveRecoveryAttempt)>> {
-    let inspections = inspect_pending_moves(engine, store)?;
-    let mut attempts = Vec::with_capacity(inspections.len());
-    for inspection in inspections {
-        let operation_id = inspection.operation_id.clone();
-        let attempt = match inspection.eligibility {
-            MoveRecoveryEligibility::SourceDeletionCommitted => {
-                let journal = inspection.journal;
-                let receipt = ResourceMoveReceipt {
-                    operation_id: journal.operation_id.clone(),
-                    source: journal.source,
-                    destination: journal.destination,
-                    bytes_moved: journal.bytes,
-                    media_type: journal.media_type,
-                };
-                match store.remove_pending(&operation_id) {
-                    Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
-                    Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
-                }
-            }
-            MoveRecoveryEligibility::SafeToResume => {
-                match resume_resource_move(engine, inspection.journal) {
-                    ResourceMoveOutcome::SourceRetained(pending) => MoveRecoveryAttempt::StillPending(pending),
-                    ResourceMoveOutcome::Completed(receipt) => match store.remove_pending(&operation_id) {
-                        Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
-                        Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
-                    },
-                }
-            }
-            _ => MoveRecoveryAttempt::StillPending(ResourceMovePending {
-                journal: inspection.journal,
-                reason: inspection.reason.unwrap_or_else(|| format!(
-                    "move recovery is not currently eligible: {:?}", inspection.eligibility
-                )),
-            }),
-        };
-        attempts.push((operation_id, attempt));
-    }
-    Ok(attempts)
+    Ok(MoveRecoveryService::new(engine, store).recover_all()?.attempts)
 }
 
 #[cfg(test)]
@@ -759,6 +824,35 @@ mod tests {
         assert!(matches!(recovered[0].1, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
         assert_eq!(engine.delete_calls.load(Ordering::SeqCst), calls_before);
         assert!(!engine.has_resource("source-store", "source"));
+        assert!(store.list_pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn recovery_service_targets_one_operation_and_reports_batch_totals() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![2, 4, 6]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let store = InMemoryMoveJournalStore::default();
+        for id in ["service-one", "service-two"] {
+            let ManagedMoveOutcome::PendingPersisted(_) =
+                move_resource_content_managed(&engine, &store, id, source.clone(), destination.clone()).unwrap()
+            else { panic!("expected persisted move") };
+        }
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let service = MoveRecoveryService::new(&engine, &store);
+        assert!(service.inspect("missing").unwrap().is_none());
+        let inspected = service.inspect("service-one").unwrap().unwrap();
+        assert_eq!(inspected.operation_id, "service-one");
+        let recovered = service.recover("service-one").unwrap().unwrap();
+        assert!(matches!(recovered.1, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
+        assert!(store.load_pending("service-one").unwrap().is_none());
+        assert!(store.load_pending("service-two").unwrap().is_some());
+        let report = service.recover_all().unwrap();
+        assert_eq!(report.inspected, 1);
+        assert_eq!(report.completed, 1);
+        assert_eq!(report.still_pending, 0);
+        assert_eq!(report.journal_removal_failed, 0);
+        assert_eq!(report.attempts.len(), 1);
         assert!(store.list_pending().unwrap().is_empty());
     }
 
