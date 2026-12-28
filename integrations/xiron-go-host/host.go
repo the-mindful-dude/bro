@@ -315,7 +315,7 @@ func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest
  defer func(){
   event.Failure=typedFailure
   event.Duration = time.Since(startedAt)
-  if returnedErr != nil { event.Outcome="failed"; event.Error=returnedErr.Error() } else if result != nil && result.Error != "" { event.Outcome="rejected"; event.Error=result.Error } else { event.Outcome="completed" }
+  if returnedErr != nil { event.Outcome="failed"; event.Error=returnedErr.Error() } else if result != nil && result.Error != "" { event.Outcome="rejected"; event.Error=result.Error; if typedFailure!=nil { event.Error=typedFailure.Message } } else { event.Outcome="completed" }
   h.mu.Lock()
   if event.Outcome=="completed" { h.completed++ } else if event.Outcome=="failed" { h.failed++ }
   h.mu.Unlock()
