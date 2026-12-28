@@ -44,6 +44,40 @@ type ExecutionResponse struct {
  Error string `json:"error,omitempty"`
  Metadata map[string]string `json:"metadata,omitempty"`
  Suspend *Suspend `json:"suspend,omitempty"`
+ Failure *ExecutionFailure `json:"-"`
+}
+
+const ExecutionFailureMetadataKey = "bro.execution_failure.v1"
+
+type ExecutionFailure struct {
+ Kind string `json:"kind"`
+ Retry string `json:"retry"`
+ StepIndex *int `json:"step_index,omitempty"`
+ Provider *string `json:"provider,omitempty"`
+ CompletedSteps int `json:"completed_steps"`
+ Message string `json:"message"`
+ Cause *string `json:"cause,omitempty"`
+}
+
+func (f *ExecutionFailure) Validate() error {
+ if f==nil { return nil }
+ switch f.Kind { case "cancelled","deadline_exceeded","plan_rejected","provider_execution","provider_output_rejected","engine_execution": default: return fmt.Errorf("xiron host: unsupported execution failure kind %q",f.Kind) }
+ switch f.Retry { case "never","after_backoff","reconcile_before_retry": default: return fmt.Errorf("xiron host: unsupported retry disposition %q",f.Retry) }
+ if f.CompletedSteps<0 { return errors.New("xiron host: execution failure completed_steps cannot be negative") }
+ if f.StepIndex!=nil && *f.StepIndex<0 { return errors.New("xiron host: execution failure step_index cannot be negative") }
+ if strings.TrimSpace(f.Message)=="" { return errors.New("xiron host: execution failure message is required") }
+ return nil
+}
+
+func (r *ExecutionResponse) DecodeFailureMetadata() error {
+ if r==nil || r.Metadata==nil { return nil }
+ encoded,ok:=r.Metadata[ExecutionFailureMetadataKey]
+ if !ok { return nil }
+ var failure ExecutionFailure
+ if err:=json.Unmarshal([]byte(encoded),&failure);err!=nil { return fmt.Errorf("xiron host: decode execution failure metadata: %w",err) }
+ if err:=failure.Validate();err!=nil { return err }
+ r.Failure=&failure
+ return nil
 }
 
 // Bridge is the stable seam to Bro's replaceable Rust adapter. Implementations
@@ -84,11 +118,13 @@ type Snapshot struct {
  LastEventAt time.Time
  LastError string
  DroppedEvents uint64
+ EventHistoryCapacity int
 }
 type Options struct {
  MaxConcurrentExecutions int
  EventSink EventSink
  EventBuffer int
+ EventHistory int
 }
 
 type Handler struct {
@@ -103,6 +139,8 @@ type Handler struct {
  events chan Event
  eventDone chan struct{}
  eventsClosed bool
+ eventHistory []Event
+ eventHistoryCapacity int
  mu sync.Mutex
  initialized, initializing, draining bool
  initializedResult *executor.InitializeResult
@@ -124,8 +162,9 @@ func NewWithOptions(bridge Bridge, capabilities Capabilities, options Options) (
  if bridge == nil { return nil, errors.New("xiron host: bridge is required") }
  if options.MaxConcurrentExecutions < 0 { return nil, errors.New("xiron host: max concurrent executions cannot be negative") }
  if options.EventBuffer < 0 { return nil, errors.New("xiron host: event buffer cannot be negative") }
+ if options.EventHistory < 0 { return nil, errors.New("xiron host: event history cannot be negative") }
  drained := make(chan struct{}); close(drained)
- handler:=&Handler{bridge:bridge, capabilities:capabilities, maxConcurrent:options.MaxConcurrentExecutions, eventSink:options.EventSink, startedAt:time.Now().UTC(), drained:drained, features:make(map[string]struct{})}
+ handler:=&Handler{bridge:bridge, capabilities:capabilities, maxConcurrent:options.MaxConcurrentExecutions, eventSink:options.EventSink, startedAt:time.Now().UTC(), drained:drained, features:make(map[string]struct{}), eventHistoryCapacity:options.EventHistory}
  if options.EventSink!=nil {
   capacity:=options.EventBuffer
   if capacity==0 { capacity=256 }
@@ -149,18 +188,48 @@ func (h *Handler) Snapshot() Snapshot {
   ActiveExecutions:h.active, MaxConcurrentExecutions:h.maxConcurrent,
   AcceptedExecutions:h.accepted, CompletedExecutions:h.completed,
   FailedExecutions:h.failed, RejectedExecutions:h.rejected,
-  StartedAt:h.startedAt, LastEventAt:h.lastEventAt, LastError:h.lastError, DroppedEvents:h.droppedEvents}
+  StartedAt:h.startedAt, LastEventAt:h.lastEventAt, LastError:h.lastError, DroppedEvents:h.droppedEvents, EventHistoryCapacity:h.eventHistoryCapacity}
 }
 func (h *Handler) emit(event Event) {
  event.At=time.Now().UTC()
  h.mu.Lock()
  h.lastEventAt=event.At
  if event.Error!="" { h.lastError=event.Error }
+ if h.eventHistoryCapacity>0 {
+  if len(h.eventHistory)==h.eventHistoryCapacity { copy(h.eventHistory,h.eventHistory[1:]);h.eventHistory[len(h.eventHistory)-1]=cloneEvent(event) } else { h.eventHistory=append(h.eventHistory,cloneEvent(event)) }
+ }
  if h.events!=nil && !h.eventsClosed {
   select { case h.events<-event: default: h.droppedEvents++ }
  }
  h.mu.Unlock()
 }
+// RecentEvents returns a defensive copy of the bounded in-memory lifecycle history.
+// A non-positive limit returns all retained events, oldest first.
+func (h *Handler) RecentEvents(limit int) []Event {
+ h.mu.Lock();defer h.mu.Unlock()
+ start:=0
+ if limit>0 && len(h.eventHistory)>limit { start=len(h.eventHistory)-limit }
+ out:=make([]Event,0,len(h.eventHistory)-start)
+ for _,event:=range h.eventHistory[start:] { out=append(out,cloneEvent(event)) }
+ return out
+}
+
+// InspectExecution returns retained events for one Xiron execution identity.
+func (h *Handler) InspectExecution(executionID string) []Event {
+ if strings.TrimSpace(executionID)=="" { return nil }
+ h.mu.Lock();defer h.mu.Unlock()
+ out:=make([]Event,0)
+ for _,event:=range h.eventHistory { if event.ExecutionID==executionID { out=append(out,cloneEvent(event)) } }
+ return out
+}
+
+func cloneEvent(event Event) Event {
+ if event.Failure!=nil { failure:=*event.Failure;failure.StepIndex=cloneInt(event.Failure.StepIndex);failure.Provider=cloneString(event.Failure.Provider);failure.Cause=cloneString(event.Failure.Cause);event.Failure=&failure }
+ return event
+}
+func cloneInt(value *int)*int { if value==nil{return nil};copy:=*value;return &copy }
+func cloneString(value *string)*string { if value==nil{return nil};copy:=*value;return &copy }
+
 func (h *Handler) dispatchEvents() {
  defer close(h.eventDone)
  for event:=range h.events {
@@ -273,6 +342,8 @@ func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest
  }
  response,err:=h.bridge.Execute(ctx,mapped)
  if err!=nil { return nil,fmt.Errorf("xiron host: execute bridge: %w",err) }
+ if err:=response.DecodeFailureMetadata();err!=nil { return nil,err }
+ if response.Failure!=nil { eventFailure:=cloneEvent(Event{Failure:response.Failure}).Failure; h.mu.Lock();h.lastError=response.Failure.Message;h.mu.Unlock(); _=eventFailure }
  if response.Suspend!=nil {
   h.mu.Lock(); _,negotiated:=h.features[FeatureSuspend]; h.mu.Unlock()
   if !negotiated { return &executor.ExecutionResult{Error:"unsupported_suspend_outcome: suspend was not negotiated"},nil }
@@ -284,6 +355,7 @@ func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest
    PayloadSchema:response.Suspend.PayloadSchema,
   }},nil
  }
+ if response.Failure!=nil { h.mu.Lock();h.lastError=response.Failure.Message;h.mu.Unlock() }
  return &executor.ExecutionResult{Result:cloneMap(response.Result),Error:response.Error},nil
 }
 

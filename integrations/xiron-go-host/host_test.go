@@ -5,6 +5,7 @@ import (
  "context"
  "encoding/json"
  "errors"
+ "fmt"
  "os"
  "os/exec"
  "strings"
@@ -312,4 +313,46 @@ func TestNewWithOptionsRejectsNegativeEventBuffer(t *testing.T) {
  if _,err:=NewWithOptions(&fakeBridge{},Capabilities{},Options{EventBuffer:-1});err==nil {
   t.Fatal("expected negative event buffer rejection")
  }
+}
+
+func TestTypedFailureMetadataAndExecutionInspection(t *testing.T) {
+ step,provider,cause:=2,"remote-store","connection closed after request submission"
+ bridge:=&fakeBridge{response:ExecutionResponse{
+  Error:"provider execution failed",
+  Metadata:map[string]string{ExecutionFailureMetadataKey:`{"kind":"provider_execution","retry":"reconcile_before_retry","step_index":2,"provider":"remote-store","completed_steps":2,"message":"provider operation failed","cause":"connection closed after request submission"}`},
+ }}
+ h,err:=NewWithOptions(bridge,Capabilities{},Options{EventHistory:8})
+ if err!=nil { t.Fatal(err) };initHandler(t,h)
+ request:=validRequest()
+ if _,err:=h.execute(context.Background(),request);err!=nil { t.Fatal(err) }
+ events:=h.InspectExecution(request.ExecutionID)
+ if len(events)!=1 { t.Fatalf("execution events=%#v",events) }
+ failure:=events[0].Failure
+ if failure==nil||failure.Kind!="provider_execution"||failure.Retry!="reconcile_before_retry"||failure.StepIndex==nil||*failure.StepIndex!=step||failure.Provider==nil||*failure.Provider!=provider||failure.CompletedSteps!=2||failure.Cause==nil||*failure.Cause!=cause {
+  t.Fatalf("typed failure not retained: %#v",events[0])
+ }
+ if snapshot:=h.Snapshot();snapshot.LastError!="provider operation failed" { t.Fatalf("snapshot last error=%q",snapshot.LastError) }
+ // Returned diagnostic values must not alias the handler's retained history.
+ *events[0].Failure.Provider="mutated"
+ if got:=h.InspectExecution(request.ExecutionID)[0].Failure.Provider;got==nil||*got!="remote-store" { t.Fatalf("history was mutated through inspection: %v",got) }
+}
+
+func TestExecutionHistoryIsBoundedAndFilterable(t *testing.T) {
+ bridge:=&fakeBridge{response:ExecutionResponse{Result:map[string]any{"ok":true}}}
+ h,err:=NewWithOptions(bridge,Capabilities{},Options{EventHistory:2})
+ if err!=nil { t.Fatal(err) };initHandler(t,h)
+ for i:=0;i<4;i++ { request:=validRequest();request.ExecutionID=fmt.Sprintf("execution-%d",i);if _,err:=h.execute(context.Background(),request);err!=nil { t.Fatal(err) } }
+ recent:=h.RecentEvents(0)
+ if len(recent)!=2||recent[0].ExecutionID!="execution-2"||recent[1].ExecutionID!="execution-3" { t.Fatalf("bounded history=%#v",recent) }
+ if got:=h.RecentEvents(1);len(got)!=1||got[0].ExecutionID!="execution-3" { t.Fatalf("limited history=%#v",got) }
+ if got:=h.InspectExecution("execution-0");len(got)!=0 { t.Fatalf("evicted execution unexpectedly retained: %#v",got) }
+}
+
+func TestTypedFailureMetadataRejectsUnknownRetryDisposition(t *testing.T) {
+ response:=ExecutionResponse{Metadata:map[string]string{ExecutionFailureMetadataKey:`{"kind":"provider_execution","retry":"guess","completed_steps":0,"message":"failed"}`}}
+ if err:=response.DecodeFailureMetadata();err==nil { t.Fatal("expected invalid retry disposition rejection") }
+}
+
+func TestNewWithOptionsRejectsNegativeEventHistory(t *testing.T) {
+ if _,err:=NewWithOptions(&fakeBridge{},Capabilities{},Options{EventHistory:-1});err==nil { t.Fatal("expected negative event history rejection") }
 }

@@ -258,3 +258,12 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Add a concurrency-safe JSON-lines event sink and wire it into the production Go worker on stderr; make event buffer capacity configurable with `BRO_XIRON_EVENT_BUFFER` and validate its value.
 - [x] Test structured event serialization, correlation fields, duration units, and writer error reporting.
+
+
+### Xiron execution diagnostics
+
+- [x] Decode and validate Bro's versioned typed execution-failure metadata at the Go host boundary.
+- [x] Retain failure kind, retry disposition, provider/step identity, completed-step count, message, and cause in execution lifecycle events.
+- [x] Add bounded, configurable in-memory event history with defensive-copy inspection by execution ID and recent-event limit.
+- [x] Test failure metadata validation, inspection isolation, history eviction, and configuration bounds.
+- [ ] Add durable execution inspection through provider operation-status reconciliation and persisted move journals; keep process-local event history explicitly diagnostic only.
