@@ -847,13 +847,15 @@ mod tests {
         assert!(matches!(recovered.1, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
         assert!(store.load_pending("service-one").unwrap().is_none());
         assert!(store.load_pending("service-two").unwrap().is_some());
+        engine.set_status(provider::ProviderOperationStatus::InProgress);
         let report = service.recover_all().unwrap();
         assert_eq!(report.inspected, 1);
-        assert_eq!(report.completed, 1);
-        assert_eq!(report.still_pending, 0);
+        assert_eq!(report.completed, 0);
+        assert_eq!(report.still_pending, 1);
         assert_eq!(report.journal_removal_failed, 0);
         assert_eq!(report.attempts.len(), 1);
-        assert!(store.list_pending().unwrap().is_empty());
+        assert!(matches!(report.attempts[0].1, MoveRecoveryAttempt::StillPending(_)));
+        assert_eq!(store.list_pending().unwrap().len(), 1);
     }
 
     #[test]
