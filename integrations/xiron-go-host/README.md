@@ -98,3 +98,8 @@ The process starts Rust and verifies IPC readiness before calling
 `executor.Serve`. On normal SDK shutdown, the handler drains executions,
 shuts down the Rust IPC session, and waits for the Rust process. If SDK serving
 fails, the entry point terminates and reaps the Rust child before exiting.
+
+
+## Operational observability
+
+Hosts can provide an optional `EventSink` through `NewWithOptions`. It receives lifecycle events for initialization, executions, health checks, and shutdown, including duration and Xiron execution/correlation/logical-operation/attempt identifiers. Request payloads and parameter values are excluded. Observer panics are isolated from worker execution. The handler also exposes `Snapshot()`, a lock-consistent view of readiness, draining/stopped state, active and configured concurrency, accepted/completed/failed/rejected counts, startup time, last event time, and the most recent error. Snapshot is local process state; bridge health remains the dependency check.

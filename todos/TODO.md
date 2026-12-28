@@ -243,3 +243,12 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Extend deployment configuration tests and the native process test to seed a stale marker and assert the SDK publishes a fresh empty marker.
 
 - [x] Normalize nil Xiron Initialize metadata to an empty object at the Go/Rust IPC boundary; protobuf permits omitted metadata while the Rust typed request requires a map. Add transport regression coverage.
+
+
+### Xiron operational observability
+
+- [x] Add a replaceable host-owned lifecycle event sink for initialization, execution outcomes, durations, health checks, and shutdown.
+- [x] Propagate Xiron execution, correlation, logical-operation, and attempt identifiers without recording request payloads.
+- [x] Add a lock-consistent runtime snapshot for readiness, draining/stopped state, active capacity, accepted/completed/failed/rejected counters, and last error.
+- [x] Isolate observer panics so telemetry cannot break execution or shutdown.
+- [x] Add snapshot/event, observer isolation, and admission counter tests; document the host API.
