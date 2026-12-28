@@ -123,6 +123,8 @@ pub trait MoveJournalMaintenance: MoveJournalStore {
     }
 }
 
+impl MoveJournalMaintenance for crate::InMemoryMoveJournalStore {}
+
 /// Host-facing maintenance facade over an injected journal implementation.
 ///
 /// This facade deliberately has no filesystem, database, or serialization
