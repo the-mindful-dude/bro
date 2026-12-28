@@ -291,3 +291,5 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add an explicit filesystem journal schema gate and typed diagnostics for malformed JSON, unsupported versions, identity mismatch, and invalid records; preserve unrecognized records for forward compatibility.
 
 - [x] Add subprocess crash injection at temporary-file synchronization and post-rename publication boundaries; verify restart visibility and that uncommitted temporary records are not enumerated.
+
+- [x] Add an explicit consecutive schema migration registry, migrate legacy unversioned journal records from schema zero to one, preserve and synchronize exact original bytes before atomic publication, and reject future-version downgrade attempts.

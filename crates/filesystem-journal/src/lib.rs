@@ -641,6 +641,50 @@ mod tests {
     }
 
     #[test]
+    fn legacy_unversioned_record_migrates_with_exact_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let expected = journal("legacy-v0");
+        let mut value = serde_json::to_value(&expected).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("schema_version");
+        object.remove("revision");
+        let original = serde_json::to_vec(&value).unwrap();
+        let target = store.record_path("legacy-v0").unwrap();
+        std::fs::write(&target, &original).unwrap();
+        let report = store.migrate_pending("legacy-v0").unwrap().unwrap();
+        assert_eq!(report.applied, vec![(0, 1)]);
+        assert_eq!(std::fs::read(report.backup_path.unwrap()).unwrap(), original);
+        let migrated = store.load_pending("legacy-v0").unwrap().unwrap();
+        assert_eq!(migrated.schema_version, 1);
+        assert_eq!(migrated.revision, 0);
+        assert_eq!(migrated.operation_id, "legacy-v0");
+        assert!(store.migrate_pending("legacy-v0").unwrap().is_none());
+    }
+
+    #[test]
+    fn failed_migration_preserves_original_and_future_versions_are_not_downgraded() {
+        let directory = tempfile::tempdir().unwrap();
+        let target_store = FilesystemMoveJournalStore::new(directory.path());
+        let expected = journal("legacy-failure");
+        let mut value = serde_json::to_value(&expected).unwrap();
+        value.as_object_mut().unwrap().remove("schema_version");
+        let original = serde_json::to_vec(&value).unwrap();
+        let target = target_store.record_path("legacy-failure").unwrap();
+        std::fs::write(&target, &original).unwrap();
+        let mut migrations = JournalMigrationRegistry::default();
+        migrations.register(0, |_| Err("intentional failure".into())).unwrap();
+        let failing = FilesystemMoveJournalStore::new(directory.path()).with_migrations(migrations);
+        assert!(failing.migrate_pending("legacy-failure").is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), original);
+        assert!(!target.with_extension("json.v0.bak").exists());
+        let future = target_store.record_path("future-migration").unwrap();
+        let future_bytes = br#"{"schema_version":88,"operation_id":"future-migration"}"#;
+        std::fs::write(&future, future_bytes).unwrap();
+        assert!(target_store.migrate_pending("future-migration").is_err());
+        assert_eq!(std::fs::read(&future).unwrap(), future_bytes);
+    }
+    #[test]
     fn unsupported_schema_is_classified_and_preserved() {
         let directory = tempfile::tempdir().unwrap();
         let store = FilesystemMoveJournalStore::new(directory.path());

@@ -20,3 +20,8 @@ The current on-disk schema is version 1. Every record is decoded through an expl
 
 
 Publication crash testing exercises process termination after the temporary record is synchronized and after atomic rename but before directory synchronization. Restart checks establish the intended visibility boundary: an unpublished temporary record is ignored, while a renamed record is readable and enumerated. The crash injection is activated only by an explicit test-process environment variable and is not enabled in normal operation.
+
+
+## Explicit schema migration
+
+Schema migrations are registered as consecutive JSON-value transformations. The built-in migration upgrades legacy unversioned schema-zero records to schema one by adding the schema and revision fields. Migration is explicit through `FilesystemMoveJournalStore::migrate_pending`; normal reads never mutate records. Before publication, the adapter writes and synchronizes a versioned backup containing the exact original bytes, then publishes the migrated record using a same-directory temporary file, file synchronization, atomic rename, and directory synchronization. A failed migration leaves the original record unchanged. Future schema versions are never downgraded.
