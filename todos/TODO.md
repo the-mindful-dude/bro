@@ -266,7 +266,9 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Retain failure kind, retry disposition, provider/step identity, completed-step count, message, and cause in execution lifecycle events.
 - [x] Add bounded, configurable in-memory event history with defensive-copy inspection by execution ID and recent-event limit.
 - [x] Test failure metadata validation, inspection isolation, history eviction, and configuration bounds.
-- [ ] Add durable execution inspection through provider operation-status reconciliation and persisted move journals; keep process-local event history explicitly diagnostic only.
+- [x] Add read-only recovery inspection over persisted move journals and provider operation status; distinguish safe retry, provider-confirmed commit, in-progress, blocked, invalid, and destination-mismatch states. Gate recovery replay on destination verification and the original idempotency contract; never replay in-progress/blocked work, and remove committed journals without repeating deletion. Process-local event history remains diagnostic only.
 
 - [x] Expose `Handler.InspectOperation` for read-only provider status reconciliation using the original Xiron logical-operation and resume-delivery identity; validate status envelopes and preserve `unknown` semantics without replaying mutations.
 - [x] Test status inspection dispatch, resume identity preservation, unknown status, malformed status, and invalid step indices.
+
+- [x] Test read-only inspection, in-progress suppression, provider-confirmed committed deletion without replay, and destination mismatch blocking recovery.
