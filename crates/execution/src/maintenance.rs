@@ -61,6 +61,32 @@ pub struct JournalMigrationPreviewReport {
     pub blocked: Vec<JournalMigrationBlock>,
 }
 
+/// Result of migrating one persisted journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMigrationResult {
+    pub operation_id: String,
+    pub original_version: u32,
+    pub current_version: u32,
+    pub applied: Vec<(u32, u32)>,
+    pub backup_id: Option<String>,
+}
+
+/// Per-record failure from a batch migration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMigrationFailure {
+    pub operation_id: Option<String>,
+    pub locator: String,
+    pub detail: String,
+}
+
+/// Aggregate result from a store-wide migration.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalMigrationBatchReport {
+    pub migrated: Vec<JournalMigrationResult>,
+    pub already_current: Vec<String>,
+    pub failed: Vec<JournalMigrationFailure>,
+}
+
 /// Adapter-neutral description of a backup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalBackupDescriptor {
@@ -106,6 +132,14 @@ pub trait MoveJournalMaintenance: MoveJournalStore {
         anyhow::bail!("journal store does not support maintenance inspection")
     }
 
+    fn migrate_operation(&self, _operation_id: &str) -> Result<JournalMigrationResult> {
+        anyhow::bail!("journal store does not support schema migration")
+    }
+
+    fn migrate_all(&self) -> Result<JournalMigrationBatchReport> {
+        anyhow::bail!("journal store does not support batch schema migration")
+    }
+
     fn preview_migrations(&self) -> Result<JournalMigrationPreviewReport> {
         anyhow::bail!("journal store does not support migration previews")
     }
@@ -145,6 +179,14 @@ impl<'a> MoveJournalMaintenanceService<'a> {
 
     pub fn verify(&self) -> Result<JournalInspectionReport> {
         self.store.inspect_records()
+    }
+
+    pub fn migrate(&self, operation_id: &str) -> Result<JournalMigrationResult> {
+        self.store.migrate_operation(operation_id)
+    }
+
+    pub fn migrate_all(&self) -> Result<JournalMigrationBatchReport> {
+        self.store.migrate_all()
     }
 
     pub fn preview_migrations(&self) -> Result<JournalMigrationPreviewReport> {
