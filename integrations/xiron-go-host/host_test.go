@@ -286,3 +286,30 @@ func TestNewWithOptionsRejectsNegativeConcurrency(t *testing.T) {
   t.Fatal("expected negative concurrency limit rejection")
  }
 }
+
+func TestEventSinkIsBufferedAndSlowObserversCannotBlockExecution(t *testing.T) {
+ entered:=make(chan struct{})
+ release:=make(chan struct{})
+ var once sync.Once
+ sink:=EventSinkFunc(func(event Event){
+  if event.Name=="execution" { once.Do(func(){close(entered)}); <-release }
+ })
+ bridge:=&fakeBridge{response:ExecutionResponse{Result:map[string]any{"ok":true}}}
+ h,err:=NewWithOptions(bridge,Capabilities{},Options{EventSink:sink,EventBuffer:1})
+ if err!=nil { t.Fatal(err) }
+ initHandler(t,h)
+ if _,err:=h.execute(context.Background(),validRequest());err!=nil { t.Fatal(err) }
+ <-entered
+ if _,err:=h.execute(context.Background(),validRequest());err!=nil { t.Fatalf("buffered observer blocked second execution: %v",err) }
+ if _,err:=h.execute(context.Background(),validRequest());err!=nil { t.Fatalf("full observer queue blocked third execution: %v",err) }
+ if dropped:=h.Snapshot().DroppedEvents;dropped==0 { t.Fatal("expected bounded telemetry queue to report dropped events") }
+ close(release)
+ ctx,cancel:=context.WithTimeout(context.Background(),time.Second);defer cancel()
+ if err:=h.shutdown(ctx);err!=nil { t.Fatal(err) }
+}
+
+func TestNewWithOptionsRejectsNegativeEventBuffer(t *testing.T) {
+ if _,err:=NewWithOptions(&fakeBridge{},Capabilities{},Options{EventBuffer:-1});err==nil {
+  t.Fatal("expected negative event buffer rejection")
+ }
+}

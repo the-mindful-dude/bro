@@ -252,3 +252,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add a lock-consistent runtime snapshot for readiness, draining/stopped state, active capacity, accepted/completed/failed/rejected counters, and last error.
 - [x] Isolate observer panics so telemetry cannot break execution or shutdown.
 - [x] Add snapshot/event, observer isolation, and admission counter tests; document the host API.
+
+- [x] Move lifecycle telemetry to a bounded asynchronous dispatcher so slow observability sinks cannot block execution; count dropped events under backpressure and drain within shutdown context.
+- [x] Test queue saturation, non-blocking execution, shutdown draining, and invalid telemetry buffer configuration.
