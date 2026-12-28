@@ -2,6 +2,7 @@ package xironhost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -31,7 +32,7 @@ func TestNativeXironGRPCWorkerSIGTERMDrainsAndReapsRustHost(t *testing.T) {
 	cmd := exec.Command(worker)
 	cmd.Env = append(os.Environ(),
 		"XIRON_EXECUTOR_SOCKET="+grpcSocket, "XIRON_EXECUTOR_READY="+readyFile,
-		"BRO_XIRON_RUST_HOST="+rustHost, "BRO_XIRON_IPC_SOCKET="+rustSocket,
+		"BRO_XIRON_RUST_HOST="+rustHost, "BRO_XIRON_RUST_ARGS="+mustJSONArgs(rustSocket), "BRO_XIRON_IPC_SOCKET="+rustSocket,
 		"BRO_XIRON_STARTUP_TIMEOUT=10s", "BRO_XIRON_SHUTDOWN_TIMEOUT=8s",
 		"BRO_XIRON_CANCELLATION=true", "BRO_XIRON_SUSPEND=true",
 	)
@@ -84,6 +85,7 @@ func TestNativeXironGRPCWorkerLifecycle(t *testing.T) {
 		"XIRON_EXECUTOR_SOCKET="+grpcSocket,
 		"XIRON_EXECUTOR_READY="+readyFile,
 		"BRO_XIRON_RUST_HOST="+rustHost,
+		"BRO_XIRON_RUST_ARGS="+mustJSONArgs(rustSocket),
 		"BRO_XIRON_IPC_SOCKET="+rustSocket,
 		"BRO_XIRON_STARTUP_TIMEOUT=10s",
 		"BRO_XIRON_MAX_CONCURRENT=4",
@@ -307,4 +309,10 @@ func grpcValueToGo(value *v1.Value) any {
 	default:
 		return nil
 	}
+}
+
+func mustJSONArgs(socket string) string {
+	encoded, err := json.Marshal([]string{socket})
+	if err != nil { panic(err) }
+	return string(encoded)
 }

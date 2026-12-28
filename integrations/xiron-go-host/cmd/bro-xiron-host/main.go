@@ -75,10 +75,10 @@ func run() error {
 	)
 	if err != nil { return err }
 
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- executor.Serve(handler.SDKHandler()) }()
 	signals, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- executor.Serve(handler.SDKHandler()) }()
 
 	select {
 	case serveErr := <-serveDone:

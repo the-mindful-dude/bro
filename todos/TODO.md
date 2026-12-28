@@ -232,3 +232,5 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add process-level SIGTERM integration coverage and verify graceful exit of both worker and Rust child in CI.
 
 - [x] Exercise SIGTERM against the production Go worker after native gRPC initialization; assert clean worker exit and removal of the Rust IPC socket.
+
+- [x] Corrected the process fixture launch contract: pass its required Rust IPC socket positional argument through `BRO_XIRON_RUST_ARGS`, matching the fixture's production-style host invocation.
