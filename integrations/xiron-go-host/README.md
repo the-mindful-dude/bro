@@ -41,3 +41,22 @@ CI builds the Rust `xiron-ipc-test-host` example and starts it as a separate pro
 ## Admission and lifecycle controls
 
 Use `NewWithOptions(bridge, capabilities, Options{MaxConcurrentExecutions: n})` to apply a host-local concurrency ceiling. The limit is enforced before a request enters the bridge, so rejected work has no provider side effects. The default `New` constructor preserves the previous unbounded behavior. Initialization and shutdown are single-flight operations: concurrent callers share the in-progress lifecycle transition, and successful bridge shutdown is not repeated.
+
+
+## Supervised production process composition
+
+Use `NewSupervisedUnixHandler` when the Go SDK worker must own the lifetime
+of a separately configured Rust Bro host process. Supply an `exec.Cmd`
+whose arguments/environment configure the Rust host's engine and providers,
+the IPC socket path, startup timeout, host capabilities, and optional Go
+admission limit. The constructor starts the Rust process and waits for the
+Unix socket to accept connections before returning the SDK handler.
+
+The handler's Shutdown callback drains active Go executions, sends the IPC
+shutdown request, and waits for the Rust child to exit. The returned
+`ProcessSupervisor` remains available to the embedding application's
+top-level lifecycle code. If `executor.Serve` exits abnormally without
+invoking Shutdown, call `Terminate` to avoid leaving an orphan process.
+Startup failure, early child exit, and startup cancellation are surfaced
+rather than treated as readiness. Provider configuration and the Rust
+engine remain external host policy; Bro does not silently select a provider.

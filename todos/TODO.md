@@ -194,6 +194,13 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Verify initialize/feature negotiation, health, mutating execution/idempotency-key propagation, graceful shutdown, and process exit.
 
 
+## Supervised Go/Rust production process lifecycle
+- [x] Add a Go process supervisor that starts the configured Rust IPC host and waits for its Unix socket readiness.
+- [x] Compose the supervisor with the native Xiron SDK handler so graceful SDK shutdown drains the bridge and waits for the Rust process to exit.
+- [x] Expose explicit child termination for abnormal SDK-host exits; keep provider/engine configuration in the supplied Rust command.
+- [x] Test socket readiness, early process exit, startup cancellation, bounded waits, and child reaping.
+
+
 ## Production Xiron host composition
 - [x] Add an injectable host builder that composes registered resource providers into ProviderExecutionEngine or accepts a custom ExecutionEngine.
 - [x] Reject missing/ambiguous engine configuration and duplicate provider identities before opening the IPC socket.
