@@ -1188,7 +1188,9 @@ mod tests {
         assert!(service.list_backups().unwrap().is_empty());
         assert_eq!(std::fs::read(store.record_path("host-maintenance").unwrap()).unwrap(), legacy_bytes);
 
-        store.migrate_pending("host-maintenance").unwrap();
+        let migrated = service.migrate("host-maintenance").unwrap();
+        assert_eq!(migrated.applied, vec![(0, 1)]);
+        assert!(migrated.backup_id.as_deref().unwrap().contains(".bak"));
         let backups = service.list_backups().unwrap();
         assert_eq!(backups.len(), 1);
         assert_eq!(backups[0].operation_id, "host-maintenance");
@@ -1199,7 +1201,7 @@ mod tests {
         assert!(restored.preserved_active_id.unwrap().contains("pre-restore"));
         assert_eq!(service.inspect().unwrap().records[0].state, execution::JournalRecordState::NeedsMigration);
 
-        store.migrate_pending("host-maintenance").unwrap();
+        service.migrate("host-maintenance").unwrap();
         let pruned = service.prune_backups(execution::JournalBackupRetentionPolicy {
             keep_per_operation: 1,
             minimum_age: Duration::ZERO,
@@ -1207,6 +1209,29 @@ mod tests {
         assert_eq!(pruned.examined, 1);
         assert_eq!(pruned.retained.len(), 1);
         assert!(pruned.removed.is_empty());
+    }
+
+    #[test]
+    fn host_maintenance_batch_migration_reports_success_current_and_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let mut legacy = serde_json::to_value(journal("batch-legacy")).unwrap();
+        legacy.as_object_mut().unwrap().remove("schema_version");
+        legacy.as_object_mut().unwrap().remove("revision");
+        std::fs::write(store.record_path("batch-legacy").unwrap(), serde_json::to_vec(&legacy).unwrap()).unwrap();
+        store.save_pending(&journal("batch-current")).unwrap();
+        std::fs::write(store.record_path("batch-corrupt").unwrap(), b"{broken").unwrap();
+
+        let service = execution::MoveJournalMaintenanceService::new(&store);
+        let report = service.migrate_all().unwrap();
+        assert_eq!(report.migrated.len(), 1);
+        assert_eq!(report.migrated[0].operation_id, "batch-legacy");
+        assert_eq!(report.migrated[0].applied, vec![(0, 1)]);
+        assert_eq!(report.already_current, vec!["batch-current"]);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].operation_id.as_deref(), Some("batch-corrupt"));
+        assert!(store.load_pending("batch-legacy").unwrap().is_some());
+        assert!(store.record_path("batch-corrupt").unwrap().exists());
     }
 
     #[test]
