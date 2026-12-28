@@ -326,6 +326,54 @@ mod tests {
     }
 
     #[test]
+    fn cross_process_compare_and_swap_has_exactly_one_winner() {
+        if let (Ok(directory), Ok(result_path)) = (
+            std::env::var("BRO_JOURNAL_CAS_CHILD_DIRECTORY"),
+            std::env::var("BRO_JOURNAL_CAS_CHILD_RESULT"),
+        ) {
+            let store = FilesystemMoveJournalStore::new(directory);
+            let mut next = journal("cross-process-one-winner");
+            next.revision = 1;
+            let won = store.compare_and_swap_pending("cross-process-one-winner", 0, Some(&next)).unwrap();
+            std::fs::write(result_path, if won { b"won" } else { b"lost" }).unwrap();
+            return;
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let initial = FilesystemMoveJournalStore::new(directory.path());
+        initial.save_pending(&journal("cross-process-one-winner")).unwrap();
+
+        let executable = std::env::current_exe().unwrap();
+        let mut children = Vec::new();
+        let mut result_paths = Vec::new();
+        for index in 0..8 {
+            let result_path = directory.path().join(format!("child-{index}.result"));
+            let child = std::process::Command::new(&executable)
+                .arg("--exact")
+                .arg("tests::cross_process_compare_and_swap_has_exactly_one_winner")
+                .arg("--nocapture")
+                .env("BRO_JOURNAL_CAS_CHILD_DIRECTORY", directory.path())
+                .env("BRO_JOURNAL_CAS_CHILD_RESULT", &result_path)
+                .spawn()
+                .unwrap();
+            children.push(child);
+            result_paths.push(result_path);
+        }
+
+        for mut child in children {
+            assert!(child.wait().unwrap().success(), "CAS child process failed");
+        }
+        let winners = result_paths.iter()
+            .filter(|path| std::fs::read(path).unwrap().as_slice() == b"won")
+            .count();
+        assert_eq!(winners, 1, "exactly one independent process must win the revision transition");
+        assert_eq!(
+            initial.load_pending("cross-process-one-winner").unwrap().unwrap().revision,
+            1
+        );
+    }
+
+    #[test]
     fn operation_ids_cannot_escape_the_store_directory() {
         let directory = tempfile::tempdir().unwrap();
         let store = FilesystemMoveJournalStore::new(directory.path());
