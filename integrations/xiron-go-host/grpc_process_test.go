@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"syscall"
 
 	v1 "github.com/xiron-runtime/xiron/shared/protocol/executor/v1"
 	"google.golang.org/grpc"
@@ -18,6 +19,55 @@ import (
 // This test crosses the actual Xiron SDK gRPC boundary, starts the production
 // worker executable, and lets that worker supervise a separate Rust process.
 // It intentionally does not call Handler callbacks directly.
+
+func TestNativeXironGRPCWorkerSIGTERMDrainsAndReapsRustHost(t *testing.T) {
+	worker := os.Getenv("BRO_XIRON_TEST_WORKER_BIN")
+	rustHost := os.Getenv("BRO_XIRON_TEST_HOST_BIN")
+	if worker == "" || rustHost == "" { t.Skip("BRO_XIRON_TEST_WORKER_BIN and BRO_XIRON_TEST_HOST_BIN are set by CI") }
+	dir := t.TempDir()
+	grpcSocket := filepath.Join(dir, "xiron-worker.sock")
+	readyFile := filepath.Join(dir, "xiron-worker.ready")
+	rustSocket := filepath.Join(dir, "bro-rust.sock")
+	cmd := exec.Command(worker)
+	cmd.Env = append(os.Environ(),
+		"XIRON_EXECUTOR_SOCKET="+grpcSocket, "XIRON_EXECUTOR_READY="+readyFile,
+		"BRO_XIRON_RUST_HOST="+rustHost, "BRO_XIRON_IPC_SOCKET="+rustSocket,
+		"BRO_XIRON_STARTUP_TIMEOUT=10s", "BRO_XIRON_SHUTDOWN_TIMEOUT=8s",
+		"BRO_XIRON_CANCELLATION=true", "BRO_XIRON_SUSPEND=true",
+	)
+	if err := cmd.Start(); err != nil { t.Fatalf("start production worker: %v", err) }
+	processDone := make(chan struct{})
+	var processErr error
+	go func() { processErr = cmd.Wait(); close(processDone) }()
+	defer func() { select { case <-processDone: default: _ = cmd.Process.Kill(); <-processDone } }()
+	deadline := time.Now().Add(10*time.Second)
+	for {
+		if _,err:=os.Stat(readyFile);err==nil { break }
+		select { case <-processDone: t.Fatalf("worker exited before readiness: %v",processErr); default: }
+		if time.Now().After(deadline) { t.Fatal("worker did not publish readiness") }
+		time.Sleep(10*time.Millisecond)
+	}
+	ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second);defer cancel()
+	conn,err:=grpc.DialContext(ctx,"unix://"+grpcSocket,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context,_ string)(net.Conn,error){return (&net.Dialer{}).DialContext(ctx,"unix",grpcSocket)}),
+		grpc.WithBlock(),
+	)
+	if err!=nil { t.Fatalf("connect to worker: %v",err) }
+	client:=v1.NewExecutorServiceClient(conn)
+	if _,err:=client.Initialize(ctx,&v1.InitializeRequest{ProtocolVersion:ProtocolV1});err!=nil { _=conn.Close();t.Fatalf("initialize worker: %v",err) }
+	if err:=cmd.Process.Signal(syscall.SIGTERM);err!=nil { _=conn.Close();t.Fatalf("send SIGTERM: %v",err) }
+	select {
+	case <-processDone:
+		if processErr!=nil { _=conn.Close();t.Fatalf("worker exited after SIGTERM: %v",processErr) }
+	case <-time.After(12*time.Second):
+		_ = conn.Close()
+		t.Fatal("worker did not complete graceful SIGTERM shutdown")
+	}
+	_ = conn.Close()
+	if _,err:=os.Stat(rustSocket);!os.IsNotExist(err) { t.Fatalf("Rust IPC socket remains after worker shutdown: %v",err) }
+}
+
 func TestNativeXironGRPCWorkerLifecycle(t *testing.T) {
 	worker := os.Getenv("BRO_XIRON_TEST_WORKER_BIN")
 	rustHost := os.Getenv("BRO_XIRON_TEST_HOST_BIN")

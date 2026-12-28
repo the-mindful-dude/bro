@@ -229,4 +229,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Handle SIGTERM and interrupt in the production Go worker without bypassing the SDK lifecycle.
 - [x] Route operating-system termination through the SDK gRPC Shutdown RPC so active executions drain, the Rust IPC session shuts down, and the SDK gRPC server stops gracefully.
 - [x] Add a configurable bounded shutdown timeout and forceful child termination/reaping fallback when graceful shutdown fails.
-- [ ] Add process-level SIGTERM integration coverage and verify graceful exit of both worker and Rust child in CI.
+- [x] Add process-level SIGTERM integration coverage and verify graceful exit of both worker and Rust child in CI.
+
+- [x] Exercise SIGTERM against the production Go worker after native gRPC initialization; assert clean worker exit and removal of the Rust IPC socket.
