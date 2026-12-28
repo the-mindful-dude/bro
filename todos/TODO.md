@@ -272,3 +272,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Test status inspection dispatch, resume identity preservation, unknown status, malformed status, and invalid step indices.
 
 - [x] Test read-only inspection, in-progress suppression, provider-confirmed committed deletion without replay, and destination mismatch blocking recovery.
+
+- [x] Add host-facing MoveRecoveryService with read-only single/all inspection, explicitly scoped single-operation recovery, and aggregate batch recovery reports while retaining the compatibility recovery function.
+- [x] Verify that targeted recovery leaves unrelated journals untouched and that aggregate counts match per-operation outcomes.

@@ -50,3 +50,8 @@ The separate integrations/xiron-executor crate bridges Xiron's stable logical op
 
 
 Recovery inspection is deliberately conservative. A provider's `Unknown` status is not evidence that a mutation did not commit; retry is permitted only after the same idempotency key passes provider preflight. `InProgress`, non-retryable failures, invalid ownership, and destination content mismatches remain pending for later inspection or operator action. A provider-confirmed committed delete is reconciled by verifying the destination and removing the journal, without issuing another delete.
+
+
+## Host-facing recovery service
+
+`MoveRecoveryService` is the host-facing orchestration facade over an injected `ExecutionEngine` and `MoveJournalStore`. `inspect(operation_id)` and `inspect_all()` are read-only and do not replay mutations. `recover(operation_id)` targets exactly one journal, so an operator action cannot unintentionally recover unrelated moves. `recover_all()` returns `MoveRecoveryReport` with inspected, completed, still-pending, and journal-removal-failed counts alongside per-operation outcomes. The legacy `recover_pending_moves` function remains as a compatibility wrapper. The service does not own storage, scheduling, locking, or provider implementations; hosts choose those independently.
