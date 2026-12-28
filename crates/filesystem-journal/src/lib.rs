@@ -431,8 +431,10 @@ impl FilesystemMoveJournalStore {
                 }
                 entries.sort_by(|a, b| b.modified_unix_ms.cmp(&a.modified_unix_ms));
                 for (index, entry) in entries.into_iter().enumerate() {
-                    let age = fs::metadata(&entry.path)?.modified().ok().and_then(|modified| now.duration_since(modified).ok()).unwrap_or_default();
-                    if index >= keep_per_operation && age >= minimum_age {
+                    let old_enough = fs::metadata(&entry.path)?.modified().ok()
+                        .and_then(|modified| now.duration_since(modified).ok())
+                        .is_some_and(|age| age >= minimum_age);
+                    if index >= keep_per_operation && old_enough {
                         fs::remove_file(&entry.path).with_context(|| format!("remove expired journal backup '{}'", entry.path.display()))?;
                         report.removed.push(entry.path);
                     } else { report.retained.push(entry.path); }
@@ -521,6 +523,10 @@ impl FilesystemMoveJournalStore {
             let backup = target.with_extension(format!("json.v{version}.bak"));
             if backup.exists() {
                 anyhow::ensure!(fs::read(&backup)? == original_bytes, "existing migration backup differs from original journal");
+                OpenOptions::new().read(true).write(true).open(&backup)
+                    .context("open existing journal migration backup")?
+                    .sync_all().context("re-synchronize existing journal migration backup")?;
+                self.sync_directory()?;
             } else {
                 let mut file = OpenOptions::new().write(true).create_new(true).open(&backup).context("create journal migration backup")?;
                 file.write_all(&original_bytes).context("write journal migration backup")?;
