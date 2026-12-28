@@ -211,7 +211,7 @@ impl MoveJournalStore for FilesystemMoveJournalStore {
                         let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)
                             .with_context(|| format!("create temporary move journal '{}'", temporary.display()))?;
                         serde_json::to_writer(&mut file, next).context("serialize replacement move journal")?;
-                        file.write_all(b"\\n").context("finish replacement move journal")?;
+                        file.write_all(b"\n").context("finish replacement move journal")?;
                         file.sync_all().context("synchronize replacement move journal")?;
                         fs::rename(&temporary, &target).with_context(|| format!(
                             "atomically replace move journal '{}'", target.display()
@@ -291,6 +291,10 @@ mod tests {
         let mut next = original.clone();
         next.revision = 1;
         assert!(store.compare_and_swap_pending("revision-cas", 0, Some(&next)).unwrap());
+        let record_path = store.record_path("revision-cas").unwrap();
+        let persisted = std::fs::read(&record_path).unwrap();
+        assert!(persisted.ends_with(b"\n"));
+        assert!(!persisted.ends_with(b"\\n"));
         assert!(!store.compare_and_swap_pending("revision-cas", 0, None).unwrap());
         let reopened = FilesystemMoveJournalStore::new(directory.path());
         assert_eq!(reopened.load_pending("revision-cas").unwrap(), Some(next.clone()));
