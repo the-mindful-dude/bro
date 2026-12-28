@@ -883,6 +883,40 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_recovery_from_the_same_snapshot_has_one_cleanup_winner() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let (source, destination) = resources();
+        let engine = Arc::new(SagaEngine::new(source.clone(), destination.clone(), vec![1, 3, 5]));
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let store = Arc::new(InMemoryMoveJournalStore::default());
+        let ManagedMoveOutcome::PendingPersisted(_) =
+            move_resource_content_managed(engine.as_ref(), store.as_ref(), "concurrent-recovery",
+                source, destination).unwrap()
+        else { panic!("expected persisted move") };
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let snapshot = inspect_pending_moves(engine.as_ref(), store.as_ref()).unwrap().remove(0);
+        let barrier = Arc::new(Barrier::new(2));
+        let workers = (0..2).map(|_| {
+            let engine = engine.clone();
+            let store = store.clone();
+            let barrier = barrier.clone();
+            let inspection = snapshot.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                reconcile_move_inspection(engine.as_ref(), store.as_ref(), inspection)
+            })
+        }).collect::<Vec<_>>();
+        let attempts = workers.into_iter().map(|worker| worker.join().unwrap().1).collect::<Vec<_>>();
+        assert_eq!(attempts.iter().filter(|attempt|
+            matches!(attempt, MoveRecoveryAttempt::Completed { journal_removed: true, .. })
+        ).count(), 1);
+        assert!(store.load_pending("concurrent-recovery").unwrap().is_none());
+        assert_eq!(engine.delete_calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
     fn recovery_does_not_remove_a_journal_that_changed_after_inspection() {
         let (source, destination) = resources();
         let engine = SagaEngine::new(source.clone(), destination.clone(), vec![5, 6, 7]);
