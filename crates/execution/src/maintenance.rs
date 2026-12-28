@@ -3,9 +3,7 @@
 //! Concrete adapters own their locators and persistence format. Hosts interact
 //! with these types without depending on filesystem paths or JSON records.
 
-use crate::{
-    JournalMigrationPreviewReport, MoveJournalStore,
-};
+use crate::MoveJournalStore;
 use anyhow::Result;
 use std::time::Duration;
 
@@ -36,6 +34,31 @@ pub struct JournalRecordInspection {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JournalInspectionReport {
     pub records: Vec<JournalRecordInspection>,
+}
+
+/// One validated migration path for a persisted record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMigrationPlan {
+    pub operation_id: String,
+    pub from_version: u32,
+    pub to_version: u32,
+    pub steps: Vec<(u32, u32)>,
+}
+
+/// A record that cannot be safely migrated by the selected adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMigrationBlock {
+    pub operation_id: Option<String>,
+    pub locator: String,
+    pub detail: String,
+}
+
+/// Read-only preview of the migrations available to this store.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalMigrationPreviewReport {
+    pub migratable: Vec<JournalMigrationPlan>,
+    pub already_current: Vec<String>,
+    pub blocked: Vec<JournalMigrationBlock>,
 }
 
 /// Adapter-neutral description of a backup.
