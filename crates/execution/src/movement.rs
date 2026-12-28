@@ -360,24 +360,160 @@ pub fn move_resource_content_managed(
     }
 }
 
-/// Retry every stored move journal once and remove only successfully completed records.
-///
-/// Failed recovery attempts remain in the store. A journal-removal failure is
-/// reported separately because the resource move itself has already completed.
+/// Recovery eligibility derived without replaying the source mutation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveRecoveryEligibility {
+    /// Destination content is verified and the same idempotency key can safely be retried.
+    SafeToResume,
+    /// Provider confirms source deletion committed; only journal cleanup remains.
+    SourceDeletionCommitted,
+    /// Provider reports an in-flight deletion; wait for its terminal status.
+    AwaitingProvider,
+    /// Destination verification failed; source must remain untouched.
+    DestinationNotVerified,
+    /// Provider confirmed a non-retryable failure.
+    Blocked,
+    /// The journal failed structural or ownership validation.
+    InvalidJournal,
+}
+
+/// Read-only inspection of a persisted cross-provider move.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveRecoveryInspection {
+    pub operation_id: String,
+    pub journal: ResourceMoveJournal,
+    pub destination_verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion_status: Option<provider::ProviderOperationStatus>,
+    pub eligibility: MoveRecoveryEligibility,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+fn source_delete_operation(journal: &ResourceMoveJournal) -> PlannedOperation {
+    PlannedOperation {
+        provider: journal.source_provider.clone(),
+        request: OperationRequest::new(OperationKind::Delete)
+            .with_idempotency_key(format!("{}:source-delete", journal.operation_id))
+            .with_inputs([journal.source.clone()]),
+    }
+}
+
+/// Inspect one move without mutating resources. Destination verification is a
+/// read; deletion status is queried through the engine's read-only status API.
+/// The delete plan is previewed first to prove the provider accepts the same
+/// idempotency key that recovery would reuse.
+pub fn inspect_resource_move_recovery(
+    engine: &dyn ExecutionEngine,
+    journal: ResourceMoveJournal,
+) -> MoveRecoveryInspection {
+    let operation_id = journal.operation_id.clone();
+    let invalid = |reason: String| MoveRecoveryInspection {
+        operation_id: operation_id.clone(), journal: journal.clone(),
+        destination_verified: false, deletion_status: None,
+        eligibility: MoveRecoveryEligibility::InvalidJournal, reason: Some(reason),
+    };
+    if let Err(error) = validate_journal(&journal) {
+        return invalid(format!("invalid move recovery journal: {error:#}"));
+    }
+
+    let delete = source_delete_operation(&journal);
+    let mut preflight = ExecutionPlan::new();
+    preflight.push(PlannedOperation {
+        provider: journal.destination_provider.clone(),
+        request: OperationRequest::new(OperationKind::Read).with_inputs([journal.destination.clone()]),
+    });
+    preflight.push(delete.clone());
+    if let Err(error) = engine.preview(&preflight) {
+        return invalid(format!("recovery preflight rejected: {error:#}"));
+    }
+
+    if let Err(error) = verify_destination(engine, &journal) {
+        return MoveRecoveryInspection {
+            operation_id, journal, destination_verified: false, deletion_status: None,
+            eligibility: MoveRecoveryEligibility::DestinationNotVerified,
+            reason: Some(format!("destination is not verified; source was retained: {error:#}")),
+        };
+    }
+
+    let status = match engine.operation_status(&delete) {
+        Ok(status) => status,
+        Err(error) => return MoveRecoveryInspection {
+            operation_id, journal, destination_verified: true, deletion_status: None,
+            eligibility: MoveRecoveryEligibility::Blocked,
+            reason: Some(format!("provider operation status lookup failed: {error:#}")),
+        },
+    };
+    let (eligibility, reason) = match &status {
+        provider::ProviderOperationStatus::Committed(_) =>
+            (MoveRecoveryEligibility::SourceDeletionCommitted, None),
+        provider::ProviderOperationStatus::InProgress =>
+            (MoveRecoveryEligibility::AwaitingProvider, Some("source deletion is still in progress".into())),
+        provider::ProviderOperationStatus::Failed { retryable: true, message } =>
+            (MoveRecoveryEligibility::SafeToResume, Some(format!("provider confirmed a retryable failure: {message}"))),
+        provider::ProviderOperationStatus::Failed { retryable: false, message } =>
+            (MoveRecoveryEligibility::Blocked, Some(format!("provider confirmed a non-retryable failure: {message}"))),
+        provider::ProviderOperationStatus::Unknown =>
+            (MoveRecoveryEligibility::SafeToResume, Some("provider has no status record; retry is safe only because the original idempotency key is retained".into())),
+        provider::ProviderOperationStatus::Unsupported =>
+            (MoveRecoveryEligibility::SafeToResume, Some("provider status lookup is unsupported; retry is safe only because preflight confirmed idempotency for the original key".into())),
+    };
+    MoveRecoveryInspection { operation_id, journal, destination_verified: true,
+        deletion_status: Some(status), eligibility, reason }
+}
+
+/// Inspect every pending journal without replaying any mutation.
+pub fn inspect_pending_moves(
+    engine: &dyn ExecutionEngine,
+    store: &dyn MoveJournalStore,
+) -> anyhow::Result<Vec<MoveRecoveryInspection>> {
+    Ok(store.list_pending()?.into_iter()
+        .map(|journal| inspect_resource_move_recovery(engine, journal))
+        .collect())
+}
+
+/// Retry only journals whose destination is verified and whose provider
+/// contract makes replay safe. A provider-confirmed committed deletion only
+/// requires journal cleanup; in-progress and blocked records remain pending.
 pub fn recover_pending_moves(
     engine: &dyn ExecutionEngine,
     store: &dyn MoveJournalStore,
 ) -> anyhow::Result<Vec<(String, MoveRecoveryAttempt)>> {
-    let journals = store.list_pending()?;
-    let mut attempts = Vec::with_capacity(journals.len());
-    for journal in journals {
-        let operation_id = journal.operation_id.clone();
-        let attempt = match resume_resource_move(engine, journal) {
-            ResourceMoveOutcome::SourceRetained(pending) => MoveRecoveryAttempt::StillPending(pending),
-            ResourceMoveOutcome::Completed(receipt) => match store.remove_pending(&operation_id) {
-                Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
-                Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
-            },
+    let inspections = inspect_pending_moves(engine, store)?;
+    let mut attempts = Vec::with_capacity(inspections.len());
+    for inspection in inspections {
+        let operation_id = inspection.operation_id.clone();
+        let attempt = match inspection.eligibility {
+            MoveRecoveryEligibility::SourceDeletionCommitted => {
+                let journal = inspection.journal;
+                let receipt = ResourceMoveReceipt {
+                    operation_id: journal.operation_id.clone(),
+                    source: journal.source,
+                    destination: journal.destination,
+                    bytes_moved: journal.bytes,
+                    media_type: journal.media_type,
+                };
+                match store.remove_pending(&operation_id) {
+                    Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
+                    Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
+                }
+            }
+            MoveRecoveryEligibility::SafeToResume => {
+                match resume_resource_move(engine, inspection.journal) {
+                    ResourceMoveOutcome::SourceRetained(pending) => MoveRecoveryAttempt::StillPending(pending),
+                    ResourceMoveOutcome::Completed(receipt) => match store.remove_pending(&operation_id) {
+                        Ok(journal_removed) => MoveRecoveryAttempt::Completed { receipt, journal_removed },
+                        Err(error) => MoveRecoveryAttempt::JournalRemovalFailed { receipt, error: format!("{error:#}") },
+                    },
+                }
+            }
+            _ => MoveRecoveryAttempt::StillPending(ResourceMovePending {
+                journal: inspection.journal,
+                reason: inspection.reason.unwrap_or_else(|| format!(
+                    "move recovery is not currently eligible: {:?}", inspection.eligibility
+                )),
+            }),
         };
         attempts.push((operation_id, attempt));
     }
