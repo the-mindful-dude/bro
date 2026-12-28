@@ -56,15 +56,15 @@ type Bridge interface {
 }
 
 type Event struct {
- Name string
- At time.Time
- Duration time.Duration
- ExecutionID string
- CorrelationID string
- LogicalOperationID string
- AttemptID string
- Outcome string
- Error string
+ Name string `json:"name"`
+ At time.Time `json:"timestamp"`
+ Duration time.Duration `json:"duration_ns"`
+ ExecutionID string `json:"execution_id,omitempty"`
+ CorrelationID string `json:"correlation_id,omitempty"`
+ LogicalOperationID string `json:"logical_operation_id,omitempty"`
+ AttemptID string `json:"attempt_id,omitempty"`
+ Outcome string `json:"outcome"`
+ Error string `json:"error,omitempty"`
 }
 type EventSink interface { Observe(Event) }
 type EventSinkFunc func(Event)

@@ -29,6 +29,7 @@ func TestLoadConfigurationParsesDeploymentSettings(t *testing.T) {
 		"BRO_XIRON_STARTUP_TIMEOUT": "23s",
 		"BRO_XIRON_SHUTDOWN_TIMEOUT": "31s",
 		"BRO_XIRON_MAX_CONCURRENT": "12",
+		"BRO_XIRON_EVENT_BUFFER": "48",
 		"BRO_XIRON_CANCELLATION": "true",
 		"BRO_XIRON_SUSPEND": "true",
 	}
@@ -36,7 +37,7 @@ func TestLoadConfigurationParsesDeploymentSettings(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if cfg.rustBinary != "/opt/bro/xiron-host" || len(cfg.rustArgs) != 2 || cfg.ipcSocket != "/run/bro/rust.sock" ||
 		cfg.grpcSocket != "/run/bro/worker.sock" || cfg.readyFile != "/run/bro/worker.ready" || cfg.startupTimeout != 23*time.Second || cfg.shutdownTimeout != 31*time.Second ||
-		cfg.maxConcurrent != 12 || !cfg.capabilities.Cancellation || !cfg.capabilities.Suspend { t.Fatalf("unexpected configuration: %#v", cfg) }
+		cfg.maxConcurrent != 12 || cfg.eventBuffer != 48 || !cfg.capabilities.Cancellation || !cfg.capabilities.Suspend { t.Fatalf("unexpected configuration: %#v", cfg) }
 }
 
 func TestLoadConfigurationRejectsMalformedSettings(t *testing.T) {
@@ -46,6 +47,7 @@ func TestLoadConfigurationRejectsMalformedSettings(t *testing.T) {
 		"BRO_XIRON_STARTUP_TIMEOUT": "0s",
 		"BRO_XIRON_SHUTDOWN_TIMEOUT": "-1s",
 		"BRO_XIRON_MAX_CONCURRENT": "-1",
+		"BRO_XIRON_EVENT_BUFFER": "-2",
 		"BRO_XIRON_CANCELLATION": "sometimes",
 	} {
 		t.Run(key, func(t *testing.T) {

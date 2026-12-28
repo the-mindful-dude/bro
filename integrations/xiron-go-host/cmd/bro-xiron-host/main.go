@@ -54,7 +54,10 @@ func loadConfiguration(getenv func(string) string) (configuration, error) {
 	if raw := strings.TrimSpace(getenv("BRO_XIRON_SHUTDOWN_TIMEOUT")); raw != "" {
 		value, err := time.ParseDuration(raw); if err != nil || value <= 0 { return cfg, errors.New("BRO_XIRON_SHUTDOWN_TIMEOUT must be a positive duration") }; cfg.shutdownTimeout = value
 	}
-	if raw := strings.TrimSpace(getenv("BRO_XIRON_MAX_CONCURRENT")); raw != "" {
+	if raw := strings.TrimSpace(getenv("BRO_XIRON_EVENT_BUFFER")); raw != "" {
+  value, err := strconv.Atoi(raw); if err != nil || value < 0 { return cfg, errors.New("BRO_XIRON_EVENT_BUFFER must be a non-negative integer") }; cfg.eventBuffer=value
+ }
+ if raw := strings.TrimSpace(getenv("BRO_XIRON_MAX_CONCURRENT")); raw != "" {
 		value, err := strconv.Atoi(raw); if err != nil || value < 0 { return cfg, errors.New("BRO_XIRON_MAX_CONCURRENT must be a non-negative integer") }; cfg.maxConcurrent = value
 	}
 	parseBool := func(key string) (bool, error) {
@@ -77,7 +80,7 @@ func run() error {
 	command := exec.Command(cfg.rustBinary, cfg.rustArgs...)
 	handler, process, err := xironhost.NewSupervisedUnixHandler(
 		context.Background(), command, cfg.ipcSocket, cfg.capabilities,
-		xironhost.Options{MaxConcurrentExecutions: cfg.maxConcurrent}, cfg.startupTimeout,
+		xironhost.Options{MaxConcurrentExecutions: cfg.maxConcurrent, EventSink: xironhost.NewJSONLineEventSink(os.Stderr), EventBuffer: cfg.eventBuffer}, cfg.startupTimeout,
 	)
 	if err != nil { return err }
 

@@ -255,3 +255,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Move lifecycle telemetry to a bounded asynchronous dispatcher so slow observability sinks cannot block execution; count dropped events under backpressure and drain within shutdown context.
 - [x] Test queue saturation, non-blocking execution, shutdown draining, and invalid telemetry buffer configuration.
+
+- [x] Add a concurrency-safe JSON-lines event sink and wire it into the production Go worker on stderr; make event buffer capacity configurable with `BRO_XIRON_EVENT_BUFFER` and validate its value.
+- [x] Test structured event serialization, correlation fields, duration units, and writer error reporting.
