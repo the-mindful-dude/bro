@@ -60,3 +60,37 @@ invoking Shutdown, call `Terminate` to avoid leaving an orphan process.
 Startup failure, early child exit, and startup cancellation are surfaced
 rather than treated as readiness. Provider configuration and the Rust
 engine remain external host policy; Bro does not silently select a provider.
+
+
+## Runnable supervised worker
+
+The module includes `cmd/bro-xiron-host`, a deployable process entry point
+that runs the official Xiron Go SDK server and supervises a separately
+configured Rust Bro host. Build it with:
+
+```sh
+cd integrations/xiron-go-host
+go build -o bro-xiron-host ./cmd/bro-xiron-host
+```
+
+Required environment:
+- `BRO_XIRON_RUST_HOST`: Rust IPC host executable.
+- `BRO_XIRON_IPC_SOCKET`: Unix socket served by that Rust host.
+
+Optional environment:
+- `BRO_XIRON_RUST_ARGS`: JSON array of Rust host arguments.
+- `BRO_XIRON_STARTUP_TIMEOUT`: positive Go duration; defaults to `15s`.
+- `BRO_XIRON_MAX_CONCURRENT`: non-negative execution admission limit; `0` means unbounded.
+- `BRO_XIRON_CANCELLATION` and `BRO_XIRON_SUSPEND`: capability booleans, both default false.
+
+The Xiron SDK selects its external gRPC worker socket and readiness file using
+its own `XIRON_EXECUTOR_SOCKET` and `XIRON_EXECUTOR_READY` environment
+variables. These are distinct from `BRO_XIRON_IPC_SOCKET`, which connects
+the Go worker to the Rust host. The Rust executable receives provider and
+engine configuration through its own arguments/environment; this entry point
+does not silently install a provider.
+
+The process starts Rust and verifies IPC readiness before calling
+`executor.Serve`. On normal SDK shutdown, the handler drains executions,
+shuts down the Rust IPC session, and waits for the Rust process. If SDK serving
+fails, the entry point terminates and reaps the Rust child before exiting.

@@ -207,3 +207,11 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Keep provider selection host-owned; do not install a filesystem backend or persistence by default.
 - [x] Upgrade cross-language process test to execute a real MemoryProvider mutation and reconcile its committed idempotency status.
 - [x] Harden the native Go host lifecycle with single-flight initialization/shutdown, retryable timed-out drains, and configurable execution admission limits; verify overload rejection occurs before bridge dispatch.
+
+
+## Runnable Xiron SDK worker composition
+- [x] Add a deployable Go executable that serves the pinned native Xiron SDK contract and supervises the Rust Bro IPC host.
+- [x] Separate Xiron's SDK gRPC socket/readiness environment from Bro's Go-to-Rust IPC socket.
+- [x] Expose deployment configuration for Rust arguments, startup timeout, concurrency admission, cancellation, and suspend negotiation.
+- [x] Validate deployment configuration and build the executable in CI.
+- [ ] Add a full process-level SDK gRPC client test covering initialize, execute, health, and graceful shutdown against the composed worker.
