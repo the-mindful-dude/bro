@@ -315,7 +315,7 @@ mod tests {
                 store.compare_and_swap_pending("one-winner", 0, Some(&next)).unwrap()
             })
         }).collect::<Vec<_>>();
-        let winners = handles.into_iter().filter(|handle| handle.join().unwrap()).count();
+        let winners = handles.into_iter().map(|handle| handle.join().unwrap()).filter(|won| *won).count();
         assert_eq!(winners, 1);
         assert_eq!(initial.load_pending("one-winner").unwrap().unwrap().revision, 1);
     }
