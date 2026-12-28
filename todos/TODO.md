@@ -140,7 +140,7 @@ See [Xiron integration boundary](../docs/architecture/xiron-integration.md).
 - [ ] Extend Xiron's builder/language registration through its public integration seam.
 - [ ] Test a Bro-authored Assembly through Xiron's existing compiler, planner, and engine.
 - [x] Add an optional host-embeddable Xiron Executor adapter with a replaceable ExecutionEngine, versioned request envelope, stable logical-operation idempotency keys, timeout/cancellation propagation, preview/execute/status actions, and typed response failures.
-- [ ] Add a concrete Xiron Go SDK transport host that forwards the full gRPC execution context into the Rust adapter without losing LogicalOperationID. The host must implement Handler.Initialize from the adapter negotiation result, use ExecuteWithRequest, bridge the Go request context cancellation into CancellationToken, and must not use one-shot JSON mode for durable mutations.
+- [x] Add a concrete Xiron Go SDK transport host that forwards the full gRPC execution context into the Rust adapter without losing LogicalOperationID. The host implements Handler.Initialize from adapter negotiation, uses ExecuteWithRequest, bridges request-context cancellation into CancellationToken, and rejects one-shot JSON mode for durable mutations.
 - [ ] Validate the adapter against a live Xiron Executor process and durable runtime, including retry/restart behavior with a provider that persists idempotency records.
 - [ ] Verify restart recovery through Xiron's durable runtime without adding a generic execution journal, scheduler, retry loop, or worker lifecycle to Bro.
 - [ ] Compare against an equivalent YAML- or TypeScript-authored Assembly.
@@ -178,7 +178,7 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add a Rust process-lifetime bootstrap that composes the injected ExecutionEngine, replaceable identity strategy, capability policy, Xiron session, and Unix IPC server.
 - [x] Add readiness probing, bounded graceful shutdown, serving-thread ownership, and safe handling of active/stale socket paths.
 - [x] Add a Go SDK handler factory that constructs the Unix SocketBridge with matching cancellation configuration.
-- [ ] Add end-to-end Go SDK to Rust host process tests in CI (separate host processes, real Unix socket, initialize/execute/health/shutdown).
+- [x] Add end-to-end Go SDK to Rust host process tests in CI (separate host processes, real Unix socket, initialize/execute/health/shutdown).
 
 
 ## Xiron IPC operational hardening
@@ -214,4 +214,11 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Separate Xiron's SDK gRPC socket/readiness environment from Bro's Go-to-Rust IPC socket.
 - [x] Expose deployment configuration for Rust arguments, startup timeout, concurrency admission, cancellation, and suspend negotiation.
 - [x] Validate deployment configuration and build the executable in CI.
-- [ ] Add a full process-level SDK gRPC client test covering initialize, execute, health, and graceful shutdown against the composed worker.
+- [x] Add a full process-level SDK gRPC client test covering initialize, execute, health, provider operation-status reconciliation, and graceful shutdown against the composed worker. CI also verifies the worker and supervised Rust process exit.
+
+
+### Native Xiron gRPC worker process verification
+
+- [x] Start the production `bro-xiron-host` executable as a separate process with its supervised Rust host.
+- [x] Drive Initialize, feature negotiation, Health, real provider Create, committed operation-status reconciliation, and Shutdown through the pinned Xiron protobuf gRPC client.
+- [x] Verify graceful exit of both the SDK worker and supervised Rust child in CI.

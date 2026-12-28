@@ -43,8 +43,9 @@ func TestNativeXironGRPCWorkerLifecycle(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start production worker: %v", err)
 	}
-	processDone := make(chan error, 1)
-	go func() { processDone <- cmd.Wait() }()
+	processDone := make(chan struct{})
+	var processErr error
+	go func() { processErr = cmd.Wait(); close(processDone) }()
 	defer func() {
 		select {
 		case <-processDone:
@@ -60,8 +61,8 @@ func TestNativeXironGRPCWorkerLifecycle(t *testing.T) {
 			break
 		}
 		select {
-		case err := <-processDone:
-			t.Fatalf("worker exited before readiness: %v", err)
+		case <-processDone:
+			t.Fatalf("worker exited before readiness: %v", processErr)
 		default:
 		}
 		if time.Now().After(startupDeadline) {
@@ -174,9 +175,9 @@ func TestNativeXironGRPCWorkerLifecycle(t *testing.T) {
 		t.Fatalf("Xiron Shutdown RPC: %v", err)
 	}
 	select {
-	case err := <-processDone:
-		if err != nil {
-			t.Fatalf("worker/Rust supervised process exit: %v", err)
+	case <-processDone:
+		if processErr != nil {
+			t.Fatalf("worker/Rust supervised process exit: %v", processErr)
 		}
 	case <-time.After(8 * time.Second):
 		t.Fatal("worker did not exit after graceful Xiron shutdown")
