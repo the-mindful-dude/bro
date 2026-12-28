@@ -222,3 +222,11 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Start the production `bro-xiron-host` executable as a separate process with its supervised Rust host.
 - [x] Drive Initialize, feature negotiation, Health, real provider Create, committed operation-status reconciliation, and Shutdown through the pinned Xiron protobuf gRPC client.
 - [x] Verify graceful exit of both the SDK worker and supervised Rust child in CI.
+
+
+### Xiron worker signal lifecycle
+
+- [x] Handle SIGTERM and interrupt in the production Go worker without bypassing the SDK lifecycle.
+- [x] Route operating-system termination through the SDK gRPC Shutdown RPC so active executions drain, the Rust IPC session shuts down, and the SDK gRPC server stops gracefully.
+- [x] Add a configurable bounded shutdown timeout and forceful child termination/reaping fallback when graceful shutdown fails.
+- [ ] Add process-level SIGTERM integration coverage and verify graceful exit of both worker and Rust child in CI.
