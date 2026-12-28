@@ -35,7 +35,7 @@ SocketBridge is the concrete Unix-domain-socket implementation of Bridge. Config
 
 ## Cross-language process verification
 
-CI builds the Rust `xiron-ipc-test-host` example and starts it as a separate process from the Go test suite. The Go integration test uses `NewUnixHandler` against its real Unix socket, negotiates both features, checks health, submits a mutating Bro plan, verifies the Rust result and delivery-aware idempotency key, then exercises the SDK shutdown callback and waits for the Rust process to exit. The example engine is test-only; production hosts inject their own engine/provider registry.
+CI builds the Rust `xiron-ipc-test-host` example and starts it as a separate process from the Go test suite. The Go integration test uses `NewUnixHandler` against its real Unix socket, negotiates both features, checks health, submits a mutating Bro plan, verifies the Rust result and delivery-aware idempotency key, then exercises the SDK shutdown callback and waits for the Rust process to exit. The example engine is test-only; production hosts inject their own engine/provider registry. CI also starts the built production worker executable and drives Initialize, Execute, Health, operation-status reconciliation, and Shutdown over the actual Xiron protobuf gRPC service; the test verifies the supervised Rust child exits with the worker.
 
 
 ## Admission and lifecycle controls

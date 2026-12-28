@@ -56,6 +56,7 @@ jobs:
         working-directory: integrations/xiron-go-host
         env:
           BRO_XIRON_TEST_HOST_BIN: ${{ github.workspace }}/target/debug/examples/xiron-ipc-test-host
+          BRO_XIRON_TEST_WORKER_BIN: /tmp/bro-xiron-host
         run: go test -race ./...
       - name: Vet host bridge
         working-directory: integrations/xiron-go-host
