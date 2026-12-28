@@ -295,3 +295,5 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add an explicit consecutive schema migration registry, migrate legacy unversioned journal records from schema zero to one, preserve and synchronize exact original bytes before atomic publication, and reject future-version downgrade attempts.
 
 - [x] Exercise migration interruption after backup durability and after migrated-record rename; verify restart selects the original or migrated record while preserving the original backup.
+
+- [x] Add a store-wide batch migration operation with per-record success/current/failure reporting; continue migrating independent records when one record is corrupt or unsupported.
