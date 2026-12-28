@@ -293,3 +293,5 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add subprocess crash injection at temporary-file synchronization and post-rename publication boundaries; verify restart visibility and that uncommitted temporary records are not enumerated.
 
 - [x] Add an explicit consecutive schema migration registry, migrate legacy unversioned journal records from schema zero to one, preserve and synchronize exact original bytes before atomic publication, and reject future-version downgrade attempts.
+
+- [x] Exercise migration interruption after backup durability and after migrated-record rename; verify restart selects the original or migrated record while preserving the original backup.

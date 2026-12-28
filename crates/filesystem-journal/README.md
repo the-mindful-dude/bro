@@ -25,3 +25,5 @@ Publication crash testing exercises process termination after the temporary reco
 ## Explicit schema migration
 
 Schema migrations are registered as consecutive JSON-value transformations. The built-in migration upgrades legacy unversioned schema-zero records to schema one by adding the schema and revision fields. Migration is explicit through `FilesystemMoveJournalStore::migrate_pending`; normal reads never mutate records. Before publication, the adapter writes and synchronizes a versioned backup containing the exact original bytes, then publishes the migrated record using a same-directory temporary file, file synchronization, atomic rename, and directory synchronization. A failed migration leaves the original record unchanged. Future schema versions are never downgraded.
+
+Migration crash tests terminate a child process after the original backup is synchronized and after the migrated record is renamed into place. On restart, both cases retain the exact schema-zero backup; the former leaves the original active record, while the latter exposes the schema-one record.
