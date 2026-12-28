@@ -39,3 +39,8 @@ The adapter exposes non-mutating inspection through `inspect_all` and `verify_al
 `restore_backup` validates backup identity and schema, preserves the current active bytes in a separate pre-restore safety copy, and atomically restores the selected backup. A restored legacy record remains in its original schema until explicitly migrated.
 
 `prune_backups` is deliberately conservative: it requires at least one retained backup per operation, applies a minimum-age grace period, and removes backups only when the active journal validates against the current schema. Backups for missing, corrupt, or unsupported active records are retained and reported as skipped. Successful deletion is followed by directory synchronization.
+
+
+## Host-facing maintenance contract
+
+`FilesystemMoveJournalStore` implements execution's optional `MoveJournalMaintenance` capability. Hosts should call it through `MoveJournalMaintenanceService` and consume execution-owned reports. Filesystem paths are exposed only as opaque adapter locators; host code must not parse or construct them. This keeps maintenance workflows replaceable when the host changes from local files to a database, object store, or remote journal service.

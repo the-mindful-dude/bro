@@ -68,3 +68,10 @@ Concurrent recovery uses optimistic journal revisions for local bookkeeping. Mul
 ## Journal-store conformance
 
 The public execution::testing::run_move_journal_store_conformance harness verifies the host-owned MoveJournalStore contract against an injected implementation. It checks revision-zero creation, read/list consistency, idempotent saves, operation-ID collision rejection, stale-revision rejection, immutable identity enforcement, revision advancement, and conditional removal. Supply a unique namespace for each run; the harness checks that its test identities are unused and removes successful fixtures. Adapter authors can run the same suite against database, object-store, or custom journal implementations without depending on Bro's filesystem adapter.
+
+
+## Storage-neutral journal maintenance
+
+The optional `MoveJournalMaintenance` capability extends the host-owned `MoveJournalStore` contract without prescribing a persistence format. It exposes record inspection, migration previews, backup inventory, backup restoration, and retention through execution-owned data types. Record and backup locators are opaque strings; hosts must not parse them or assume filesystem paths.
+
+`MoveJournalMaintenanceService` is the host-facing facade. It accepts an injected maintenance-capable store and exposes inspect/verify, preview, list, restore, and prune operations. Existing stores remain source-compatible: maintenance methods have fail-closed defaults, so a store that only implements persistence does not accidentally advertise unsupported maintenance behavior. Filesystem, database, object-store, and remote adapters can implement the same contract independently.

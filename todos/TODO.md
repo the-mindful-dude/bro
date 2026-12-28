@@ -307,3 +307,12 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Restore a selected backup atomically while preserving the previous active bytes as a separate safety copy.
 - [x] Add conservative backup retention with minimum-age grace, a mandatory retained backup, active-record verification, and directory synchronization.
 - [x] Test read-only inspection, preview behavior, backup enumeration, restore-and-remigrate roundtrip, and retention refusal for unverified active records.
+
+
+### Storage-neutral journal maintenance integration
+
+- [x] Define execution-owned inspection, migration preview, backup inventory, restore, and retention result contracts with opaque adapter locators.
+- [x] Add optional `MoveJournalMaintenance` capability with fail-closed defaults for stores that do not implement maintenance.
+- [x] Add `MoveJournalMaintenanceService` host facade over an injected maintenance-capable store.
+- [x] Implement the capability for `FilesystemMoveJournalStore` without leaking `PathBuf` into execution contracts.
+- [x] Test facade dispatch across inspect, verify, migration preview, backup inventory, restore, and retention; verify unsupported stores fail closed.
