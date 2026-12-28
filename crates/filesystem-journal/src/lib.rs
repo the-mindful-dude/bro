@@ -7,8 +7,9 @@ use anyhow::{Context, bail};
 use execution::{
     JournalBackupDescriptor, JournalBackupPruneReport as HostBackupPruneReport,
     JournalBackupRetentionPolicy, JournalBackupRestoreReport as HostBackupRestoreReport,
-    JournalInspectionReport as HostInspectionReport, JournalMigrationBlock,
-    JournalMigrationPlan, JournalMigrationPreviewReport as HostMigrationPreviewReport,
+    JournalInspectionReport as HostInspectionReport, JournalMigrationBatchReport as HostMigrationBatchReport,
+    JournalMigrationBlock, JournalMigrationFailure as HostMigrationFailure, JournalMigrationPlan,
+    JournalMigrationPreviewReport as HostMigrationPreviewReport, JournalMigrationResult as HostMigrationResult,
     JournalRecordInspection, JournalRecordState, MoveJournalMaintenance, MoveJournalStore,
     ResourceMoveJournal,
 };
@@ -737,6 +738,36 @@ impl MoveJournalMaintenance for FilesystemMoveJournalStore {
                 },
                 size_bytes: entry.size_bytes,
                 modified_unix_ms: entry.modified_unix_ms,
+                detail: entry.detail,
+            }).collect(),
+        })
+    }
+
+    fn migrate_operation(&self, operation_id: &str) -> anyhow::Result<HostMigrationResult> {
+        let report = FilesystemMoveJournalStore::migrate_pending(self, operation_id)?;
+        Ok(HostMigrationResult {
+            operation_id: report.operation_id,
+            original_version: report.original_version,
+            current_version: report.current_version,
+            applied: report.applied,
+            backup_id: report.backup_path.map(|path| path.to_string_lossy().into_owned()),
+        })
+    }
+
+    fn migrate_all(&self) -> anyhow::Result<HostMigrationBatchReport> {
+        let report = FilesystemMoveJournalStore::migrate_all(self)?;
+        Ok(HostMigrationBatchReport {
+            migrated: report.migrated.into_iter().map(|entry| HostMigrationResult {
+                operation_id: entry.operation_id,
+                original_version: entry.original_version,
+                current_version: entry.current_version,
+                applied: entry.applied,
+                backup_id: entry.backup_path.map(|path| path.to_string_lossy().into_owned()),
+            }).collect(),
+            already_current: report.already_current,
+            failed: report.failed.into_iter().map(|entry| HostMigrationFailure {
+                operation_id: entry.operation_id,
+                locator: entry.path.to_string_lossy().into_owned(),
                 detail: entry.detail,
             }).collect(),
         })
