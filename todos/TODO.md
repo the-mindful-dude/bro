@@ -278,6 +278,7 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Add monotonic revisions and atomic compare-and-swap replacement/removal to the host-owned move journal contract; reject stale cleanup and immutable identity changes.
 - [x] Implement revision-aware compare-and-swap in the in-memory and filesystem journal stores, including cross-process single-winner tests.
+- [x] Verify filesystem journal compare-and-swap exclusion across independent operating-system processes, not only concurrent threads.
 - [x] Make recovery cleanup conditional on the exact journal revision inspected, preventing stale recovery decisions from deleting newer journal state.
 
 - [x] Preserve source compatibility for third-party MoveJournalStore implementations with a fail-closed default CAS method; stores without atomic CAS cannot silently use a racy fallback.
