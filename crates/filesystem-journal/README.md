@@ -12,3 +12,8 @@ Verify with `cargo test -p filesystem-journal`.
 
 
 Journal records include a monotonic revision. The store implements compare-and-swap replacement/removal while holding the same cross-process lock used for reads and writes. Stale revisions are rejected without changing the record; replacements must increment exactly once and preserve immutable move identity. New records are required to start at revision zero. Atomic replacement retains the temporary-file, fsync, rename, and directory-sync publication sequence.
+
+
+## Schema compatibility and corruption policy
+
+The current on-disk schema is version 1. Every record is decoded through an explicit schema gate before deserialization. Missing, malformed, or unsupported schema versions produce a typed `JournalRecordError` with the record path and classification (`MalformedJson`, `UnsupportedSchema`, `IdentityMismatch`, or `InvalidRecord`). The adapter does not rewrite, delete, or downgrade a record it cannot understand. This is intentional: an older binary must not destroy state written by a newer binary. A future schema upgrade must add an explicit, tested migration path and publish the migrated record atomically while preserving a recoverable original until publication is durable.

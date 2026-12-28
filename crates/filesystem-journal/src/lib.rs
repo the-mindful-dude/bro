@@ -15,6 +15,40 @@ use std::{
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// Current on-disk move-journal schema understood by this adapter.
+pub const CURRENT_JOURNAL_SCHEMA_VERSION: u32 = 1;
+
+/// Classification for a journal record that cannot safely be loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JournalRecordErrorKind {
+    /// The record is not valid JSON.
+    MalformedJson,
+    /// The record declares a schema version this adapter cannot read.
+    UnsupportedSchema { found: Option<u64>, supported: u32 },
+    /// The decoded operation identity does not match its filename.
+    IdentityMismatch,
+    /// The record is valid JSON but violates the journal data contract.
+    InvalidRecord,
+}
+
+/// Structured corruption/compatibility diagnostic for a persisted record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalRecordError {
+    pub path: PathBuf,
+    pub kind: JournalRecordErrorKind,
+    pub detail: String,
+}
+
+impl std::fmt::Display for JournalRecordError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "move journal '{}' is not readable ({:?}): {}",
+            self.path.display(), self.kind, self.detail)
+    }
+}
+
+impl std::error::Error for JournalRecordError {}
+
+
 /// A durable local journal store.
 ///
 /// All operations are serialized across processes using an advisory lock file.
@@ -65,11 +99,45 @@ impl FilesystemMoveJournalStore {
 
     fn read_record(&self, path: &Path) -> anyhow::Result<ResourceMoveJournal> {
         let file = File::open(path).with_context(|| format!("open move journal '{}'", path.display()))?;
-        let journal: ResourceMoveJournal = serde_json::from_reader(BufReader::new(file))
-            .with_context(|| format!("decode move journal '{}'", path.display()))?;
-        anyhow::ensure!(!journal.operation_id.trim().is_empty(), "stored move journal has an empty operation id");
-        anyhow::ensure!(self.record_path(&journal.operation_id)? == path,
-            "move journal filename does not match its operation id");
+        let value: serde_json::Value = serde_json::from_reader(BufReader::new(file)).map_err(|error| {
+            anyhow::Error::new(JournalRecordError {
+                path: path.to_path_buf(),
+                kind: JournalRecordErrorKind::MalformedJson,
+                detail: error.to_string(),
+            })
+        })?;
+        let found = value.get("schema_version").and_then(serde_json::Value::as_u64);
+        if found != Some(u64::from(CURRENT_JOURNAL_SCHEMA_VERSION)) {
+            return Err(anyhow::Error::new(JournalRecordError {
+                path: path.to_path_buf(),
+                kind: JournalRecordErrorKind::UnsupportedSchema {
+                    found,
+                    supported: CURRENT_JOURNAL_SCHEMA_VERSION,
+                },
+                detail: "record is preserved; no implicit downgrade or destructive migration is attempted".into(),
+            }));
+        }
+        let journal: ResourceMoveJournal = serde_json::from_value(value).map_err(|error| {
+            anyhow::Error::new(JournalRecordError {
+                path: path.to_path_buf(),
+                kind: JournalRecordErrorKind::InvalidRecord,
+                detail: error.to_string(),
+            })
+        })?;
+        if journal.operation_id.trim().is_empty() {
+            return Err(anyhow::Error::new(JournalRecordError {
+                path: path.to_path_buf(),
+                kind: JournalRecordErrorKind::InvalidRecord,
+                detail: "stored move journal has an empty operation id".into(),
+            }));
+        }
+        if self.record_path(&journal.operation_id)? != path {
+            return Err(anyhow::Error::new(JournalRecordError {
+                path: path.to_path_buf(),
+                kind: JournalRecordErrorKind::IdentityMismatch,
+                detail: format!("record identity '{}' does not match its filename", journal.operation_id),
+            }));
+        }
         Ok(journal)
     }
 
@@ -413,6 +481,37 @@ mod tests {
         for handle in handles { handle.join().unwrap(); }
         let store = FilesystemMoveJournalStore::new(directory.path());
         assert_eq!(store.list_pending().unwrap(), vec![expected]);
+    }
+
+    #[test]
+    fn unsupported_schema_is_classified_and_preserved() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let path = store.record_path("future-schema").unwrap();
+        std::fs::create_dir_all(directory.path()).unwrap();
+        std::fs::write(&path, br#"{"schema_version":99,"operation_id":"future-schema"}"#).unwrap();
+
+        let error = store.load_pending("future-schema").unwrap_err();
+        let diagnostic = error.downcast_ref::<JournalRecordError>().unwrap();
+        assert_eq!(diagnostic.kind, JournalRecordErrorKind::UnsupportedSchema {
+            found: Some(99),
+            supported: CURRENT_JOURNAL_SCHEMA_VERSION,
+        });
+        assert!(path.exists(), "unsupported records must remain available for a newer adapter");
+    }
+
+    #[test]
+    fn malformed_json_is_classified_and_preserved() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let path = store.record_path("malformed-json").unwrap();
+        std::fs::create_dir_all(directory.path()).unwrap();
+        std::fs::write(&path, b"{not-json").unwrap();
+
+        let error = store.load_pending("malformed-json").unwrap_err();
+        let diagnostic = error.downcast_ref::<JournalRecordError>().unwrap();
+        assert_eq!(diagnostic.kind, JournalRecordErrorKind::MalformedJson);
+        assert!(path.exists());
     }
 
     #[test]
