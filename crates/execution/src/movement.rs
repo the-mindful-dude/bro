@@ -537,6 +537,8 @@ mod tests {
         stores: Mutex<BTreeMap<String, Store>>,
         fail_delete: AtomicBool,
         fail_write: AtomicBool,
+        operation_status: Mutex<provider::ProviderOperationStatus>,
+        delete_calls: std::sync::atomic::AtomicUsize,
         observed_idempotency: Mutex<Vec<(OperationKind, Option<String>)>>,
     }
 
@@ -551,11 +553,12 @@ mod tests {
             destination_store.resources.insert(destination.id.clone(), destination.clone());
             stores.insert(source.provider.clone().unwrap(), source_store);
             stores.insert(destination.provider.clone().unwrap(), destination_store);
-            Self { stores: Mutex::new(stores), fail_delete: AtomicBool::new(false), fail_write: AtomicBool::new(false), observed_idempotency: Mutex::new(Vec::new()) }
+            Self { stores: Mutex::new(stores), fail_delete: AtomicBool::new(false), fail_write: AtomicBool::new(false), operation_status: Mutex::new(provider::ProviderOperationStatus::Unsupported), delete_calls: std::sync::atomic::AtomicUsize::new(0), observed_idempotency: Mutex::new(Vec::new()) }
         }
         fn has_resource(&self, provider: &str, id: &str) -> bool {
             self.stores.lock().unwrap().get(provider).is_some_and(|store| store.resources.contains_key(id))
         }
+        fn set_status(&self, status: provider::ProviderOperationStatus) { *self.operation_status.lock().unwrap() = status; }
         fn bytes(&self, provider: &str, id: &str) -> Option<Vec<u8>> {
             self.stores.lock().unwrap().get(provider)?.payloads.get(id).map(|p| p.bytes.clone())
         }
@@ -603,6 +606,7 @@ mod tests {
                         for payload in &step.request.payloads { store.payloads.insert(payload.resource_id.clone(), payload.clone()); }
                     },
                     OperationKind::Delete => {
+                        self.delete_calls.fetch_add(1, Ordering::SeqCst);
                         anyhow::ensure!(!self.fail_delete.load(Ordering::SeqCst), "injected delete failure");
                         for input in &step.request.inputs {
                             output.push(store.resources.remove(&input.id).context("resource missing")?);
@@ -616,6 +620,9 @@ mod tests {
                 });
             }
             Ok(results)
+        }
+        fn operation_status(&self, _operation: &PlannedOperation) -> anyhow::Result<provider::ProviderOperationStatus> {
+            Ok(self.operation_status.lock().unwrap().clone())
         }
     }
 
@@ -685,6 +692,79 @@ mod tests {
         assert!(matches!(&attempts[0].1, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
         assert!(!engine.has_resource("source-store", "source"));
         assert!(store.list_pending().unwrap().is_empty());
+    }
+
+
+    #[test]
+    fn inspection_is_read_only_and_marks_in_progress_provider_work() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![3, 4, 5]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let store = InMemoryMoveJournalStore::default();
+        let ManagedMoveOutcome::PendingPersisted(pending) =
+            move_resource_content_managed(&engine, &store, "inspect-progress", source, destination).unwrap()
+        else { panic!("expected persisted move") };
+        let calls_before = engine.delete_calls.load(Ordering::SeqCst);
+        engine.set_status(provider::ProviderOperationStatus::InProgress);
+        let inspected = inspect_pending_moves(&engine, &store).unwrap();
+        assert_eq!(inspected.len(), 1);
+        assert_eq!(inspected[0].eligibility, MoveRecoveryEligibility::AwaitingProvider);
+        assert!(inspected[0].destination_verified);
+        assert_eq!(engine.delete_calls.load(Ordering::SeqCst), calls_before);
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let recovered = recover_pending_moves(&engine, &store).unwrap();
+        assert!(matches!(recovered[0].1, MoveRecoveryAttempt::StillPending(_)));
+        assert_eq!(engine.delete_calls.load(Ordering::SeqCst), calls_before);
+        assert!(engine.has_resource("source-store", "source"));
+        assert_eq!(store.load_pending("inspect-progress").unwrap(), Some(pending.journal));
+    }
+
+    #[test]
+    fn committed_delete_status_cleans_journal_without_replaying_mutation() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![9, 8, 7]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let store = InMemoryMoveJournalStore::default();
+        let ManagedMoveOutcome::PendingPersisted(pending) =
+            move_resource_content_managed(&engine, &store, "inspect-committed", source.clone(), destination).unwrap()
+        else { panic!("expected persisted move") };
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let mut delete = ExecutionPlan::new();
+        delete.push(source_delete_operation(&pending.journal));
+        engine.execute(&delete).unwrap();
+        engine.set_status(provider::ProviderOperationStatus::Committed(
+            provider::ProviderExecutionOutput::resources([source.clone()])
+        ));
+        let calls_before = engine.delete_calls.load(Ordering::SeqCst);
+        let inspected = inspect_pending_moves(&engine, &store).unwrap();
+        assert_eq!(inspected[0].eligibility, MoveRecoveryEligibility::SourceDeletionCommitted);
+        let recovered = recover_pending_moves(&engine, &store).unwrap();
+        assert!(matches!(recovered[0].1, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
+        assert_eq!(engine.delete_calls.load(Ordering::SeqCst), calls_before);
+        assert!(!engine.has_resource("source-store", "source"));
+        assert!(store.list_pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn destination_mismatch_blocks_recovery_before_source_delete() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![1, 1, 2]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let store = InMemoryMoveJournalStore::default();
+        let ManagedMoveOutcome::PendingPersisted(_) =
+            move_resource_content_managed(&engine, &store, "inspect-corrupt-destination", source, destination).unwrap()
+        else { panic!("expected persisted move") };
+        engine.stores.lock().unwrap().get_mut("archive-store").unwrap()
+            .payloads.get_mut("destination").unwrap().bytes = vec![0, 0, 0];
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let calls_before = engine.delete_calls.load(Ordering::SeqCst);
+        let inspected = inspect_pending_moves(&engine, &store).unwrap();
+        assert_eq!(inspected[0].eligibility, MoveRecoveryEligibility::DestinationNotVerified);
+        let recovered = recover_pending_moves(&engine, &store).unwrap();
+        assert!(matches!(recovered[0].1, MoveRecoveryAttempt::StillPending(_)));
+        assert_eq!(engine.delete_calls.load(Ordering::SeqCst), calls_before);
+        assert!(engine.has_resource("source-store", "source"));
+        assert_eq!(store.list_pending().unwrap().len(), 1);
     }
 
     #[test]
