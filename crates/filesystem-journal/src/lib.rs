@@ -429,7 +429,7 @@ impl FilesystemMoveJournalStore {
                     report.retained.extend(entries.into_iter().map(|entry| entry.path));
                     continue;
                 }
-                entries.sort_by(|a, b| b.modified_unix_ms.cmp(&a.modified_unix_ms));
+                entries.sort_by_key(|entry| std::cmp::Reverse(entry.modified_unix_ms));
                 for (index, entry) in entries.into_iter().enumerate() {
                     let old_enough = fs::metadata(&entry.path)?.modified().ok()
                         .and_then(|modified| now.duration_since(modified).ok())
