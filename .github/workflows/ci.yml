@@ -49,7 +49,12 @@ jobs:
           components: clippy
       - name: Build native Rust IPC host fixture
         run: cargo build -p xiron-executor --example xiron-ipc-test-host
-      - name: Build supervised Xiron SDK worker\n        working-directory: integrations/xiron-go-host\n        run: go build -o /tmp/bro-xiron-host ./cmd/bro-xiron-host\n      - name: Test host bridge\n        working-directory: integrations/xiron-go-host\n        env:
+      - name: Build supervised Xiron SDK worker
+        working-directory: integrations/xiron-go-host
+        run: go build -o /tmp/bro-xiron-host ./cmd/bro-xiron-host
+      - name: Test host bridge
+        working-directory: integrations/xiron-go-host
+        env:
           BRO_XIRON_TEST_HOST_BIN: ${{ github.workspace }}/target/debug/examples/xiron-ipc-test-host
         run: go test -race ./...
       - name: Vet host bridge
