@@ -328,7 +328,7 @@ impl FilesystemMoveJournalStore {
         let inspection = self.inspect_all()?;
         let mut report = JournalMigrationPreviewReport::default();
         for entry in inspection.entries {
-            match entry.state {
+            match &entry.state {
                 JournalInspectionState::Current => if let Some(id) = entry.operation_id { report.already_current.push(id); },
                 JournalInspectionState::NeedsMigration => {
                     let id = entry.operation_id.expect("migratable records have decoded identities");
