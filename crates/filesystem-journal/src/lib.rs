@@ -173,6 +173,59 @@ impl MoveJournalStore for FilesystemMoveJournalStore {
         })();
         Self::finish(result, lock)
     }
+
+    fn compare_and_swap_pending(
+        &self,
+        operation_id: &str,
+        expected_revision: u64,
+        replacement: Option<&ResourceMoveJournal>,
+    ) -> anyhow::Result<bool> {
+        let target = self.record_path(operation_id)?;
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<bool> {
+            if !target.exists() { return Ok(false); }
+            let current = self.read_record(&target)?;
+            if current.revision != expected_revision { return Ok(false); }
+            match replacement {
+                None => {
+                    fs::remove_file(&target).with_context(|| format!("remove move journal '{}'", target.display()))?;
+                    self.sync_directory()?;
+                }
+                Some(next) => {
+                    anyhow::ensure!(next.operation_id == operation_id, "replacement operation id mismatch");
+                    anyhow::ensure!(next.revision == expected_revision.checked_add(1)
+                        .context("journal revision overflow")?,
+                        "replacement journal revision must increment exactly once");
+                    let mut expected = current;
+                    expected.revision = next.revision;
+                    anyhow::ensure!(expected == *next,
+                        "journal compare-and-swap cannot alter immutable move data");
+                    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+                    let temporary = self.directory.join(format!(
+                        ".move-{}-{}-{sequence}.tmp",
+                        std::process::id(),
+                        target.file_name().and_then(|name| name.to_str()).unwrap_or("record")
+                    ));
+                    let write_result = (|| -> anyhow::Result<()> {
+                        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)
+                            .with_context(|| format!("create temporary move journal '{}'", temporary.display()))?;
+                        serde_json::to_writer(&mut file, next).context("serialize replacement move journal")?;
+                        file.write_all(b"\\n").context("finish replacement move journal")?;
+                        file.sync_all().context("synchronize replacement move journal")?;
+                        fs::rename(&temporary, &target).with_context(|| format!(
+                            "atomically replace move journal '{}'", target.display()
+                        ))?;
+                        self.sync_directory()?;
+                        Ok(())
+                    })();
+                    if write_result.is_err() { let _ = fs::remove_file(&temporary); }
+                    write_result?;
+                }
+            }
+            Ok(true)
+        })();
+        Self::finish(result, lock)
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +242,7 @@ mod tests {
             .with_provider("archive-provider");
         ResourceMoveJournal {
             schema_version: 1,
+            revision: 0,
             operation_id: operation_id.into(),
             source,
             destination,
@@ -225,6 +279,45 @@ mod tests {
         conflicting.bytes += 1;
         assert!(store.save_pending(&conflicting).is_err());
         assert_eq!(store.load_pending("same-key").unwrap(), Some(original));
+    }
+
+    #[test]
+    fn compare_and_swap_is_revision_checked_and_survives_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let original = journal("revision-cas");
+        store.save_pending(&original).unwrap();
+        let mut next = original.clone();
+        next.revision = 1;
+        assert!(store.compare_and_swap_pending("revision-cas", 0, Some(&next)).unwrap());
+        assert!(!store.compare_and_swap_pending("revision-cas", 0, None).unwrap());
+        let reopened = FilesystemMoveJournalStore::new(directory.path());
+        assert_eq!(reopened.load_pending("revision-cas").unwrap(), Some(next.clone()));
+        assert!(reopened.compare_and_swap_pending("revision-cas", 1, None).unwrap());
+        assert!(!reopened.compare_and_swap_pending("revision-cas", 1, None).unwrap());
+    }
+
+    #[test]
+    fn concurrent_compare_and_swap_has_exactly_one_winner_across_store_instances() {
+        let directory = tempfile::tempdir().unwrap();
+        let initial = FilesystemMoveJournalStore::new(directory.path());
+        let original = journal("one-winner");
+        initial.save_pending(&original).unwrap();
+        let barrier = Arc::new(Barrier::new(8));
+        let handles = (0..8).map(|_| {
+            let path = directory.path().to_path_buf();
+            let barrier = barrier.clone();
+            thread::spawn(move || {
+                let store = FilesystemMoveJournalStore::new(path);
+                let mut next = journal("one-winner");
+                next.revision = 1;
+                barrier.wait();
+                store.compare_and_swap_pending("one-winner", 0, Some(&next)).unwrap()
+            })
+        }).collect::<Vec<_>>();
+        let winners = handles.into_iter().filter(|handle| handle.join().unwrap()).count();
+        assert_eq!(winners, 1);
+        assert_eq!(initial.load_pending("one-winner").unwrap().unwrap().revision, 1);
     }
 
     #[test]
