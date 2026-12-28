@@ -358,25 +358,21 @@ func TestNewWithOptionsRejectsNegativeEventHistory(t *testing.T) {
 }
 
 func TestInspectOperationUsesReadOnlyStatusActionAndDeliveryIdentity(t *testing.T) {
- var received ExecutionRequest
- bridge:=&fakeBridge{executeFn:func(_ context.Context,request ExecutionRequest)(ExecutionResponse,error){
-  received=request
-  return ExecutionResponse{Result:map[string]any{
-   "engine":"bro.provider-engine","action":"operation_status","step_index":float64(3),
-   "operation":map[string]any{"provider":"memory","request":map[string]any{"kind":"create","idempotency_key":"stable-key"}},
-   "status":map[string]any{"status":"committed","result":map[string]any{"resources":[]any{}}},
-  }},nil
- }}
+ bridge:=&fakeBridge{response:ExecutionResponse{Result:map[string]any{
+  "engine":"bro.provider-engine","action":"operation_status","step_index":float64(3),
+  "operation":map[string]any{"provider":"memory","request":map[string]any{"kind":"create","idempotency_key":"stable-key"}},
+  "status":map[string]any{"status":"committed","result":map[string]any{"resources":[]any{}}},
+ }}}
  h,err:=New(bridge,Capabilities{});if err!=nil { t.Fatal(err) };initHandler(t,h)
- request:=validRequest()
+ request:=ExecutionRequest{ExecutionID:"exec-1",CorrelationID:"corr-1",AttemptID:"attempt-2",LogicalOperationID:"logical-1",TimeoutMS:5000}
  request.Resume=&Resume{Cause:"signal",SignalName:"approval",DeliveryID:"delivery-9",Payload:map[string]any{"approved":true}}
  operation:=map[string]any{"provider":"memory","request":map[string]any{"kind":"create","parameters":map[string]any{"resource":"records/1"}}}
  inspection,err:=h.InspectOperation(context.Background(),request,operation,3)
  if err!=nil { t.Fatal(err) }
  if inspection.Status["status"]!="committed"||inspection.Engine!="bro.provider-engine"||inspection.StepIndex!=3 { t.Fatalf("inspection=%#v",inspection) }
- envelope:=received.Params["bro"].(map[string]any)
+ envelope:=bridge.execute.Params["bro"].(map[string]any)
  if envelope["action"]!="operation_status"||envelope["plan"]!=nil { t.Fatalf("inspection unexpectedly dispatched mutation: %#v",envelope) }
- if received.Resume==nil||received.Resume.DeliveryID!="delivery-9"||received.LogicalOperationID!=request.LogicalOperationID { t.Fatalf("Xiron identity was not preserved: %#v",received) }
+ if bridge.execute.Resume==nil||bridge.execute.Resume.DeliveryID!="delivery-9"||bridge.execute.LogicalOperationID!=request.LogicalOperationID { t.Fatalf("Xiron identity was not preserved: %#v",bridge.execute) }
 }
 
 func TestInspectOperationPreservesUnknownAndRejectsMalformedStatus(t *testing.T) {
@@ -386,9 +382,9 @@ func TestInspectOperationPreservesUnknownAndRejectsMalformedStatus(t *testing.T)
   "status":map[string]any{"status":"unknown"},
  }}}
  h,err:=New(bridge,Capabilities{});if err!=nil { t.Fatal(err) };initHandler(t,h)
- inspection,err:=h.InspectOperation(context.Background(),validRequest(),map[string]any{"provider":"objects"},0)
+ inspection,err:=h.InspectOperation(context.Background(),ExecutionRequest{ExecutionID:"exec-1",CorrelationID:"corr-1",AttemptID:"attempt-1",LogicalOperationID:"logical-1"},map[string]any{"provider":"objects"},0)
  if err!=nil { t.Fatal(err) };if inspection.Status["status"]!="unknown" { t.Fatalf("unknown status lost: %#v",inspection) }
  bridge.response.Result["status"]=map[string]any{"status":"maybe"}
  if _,err:=h.InspectOperation(context.Background(),validRequest(),map[string]any{"provider":"objects"},0);err==nil { t.Fatal("expected unknown status rejection") }
- if _,err:=h.InspectOperation(context.Background(),validRequest(),map[string]any{"provider":"objects"},-1);err==nil { t.Fatal("expected negative step rejection") }
+ if _,err:=h.InspectOperation(context.Background(),ExecutionRequest{ExecutionID:"exec-1",CorrelationID:"corr-1",AttemptID:"attempt-1",LogicalOperationID:"logical-1"},map[string]any{"provider":"objects"},-1);err==nil { t.Fatal("expected negative step rejection") }
 }
