@@ -75,3 +75,6 @@ The public execution::testing::run_move_journal_store_conformance harness verifi
 The optional `MoveJournalMaintenance` capability extends the host-owned `MoveJournalStore` contract without prescribing a persistence format. It exposes record inspection, migration previews, backup inventory, backup restoration, and retention through execution-owned data types. Record and backup locators are opaque strings; hosts must not parse them or assume filesystem paths.
 
 `MoveJournalMaintenanceService` is the host-facing facade. It accepts an injected maintenance-capable store and exposes inspect/verify, preview, list, restore, and prune operations. Existing stores remain source-compatible: maintenance methods have fail-closed defaults, so a store that only implements persistence does not accidentally advertise unsupported maintenance behavior. Filesystem, database, object-store, and remote adapters can implement the same contract independently.
+
+
+The maintenance facade also exposes explicit single-record and batch schema migration. `migrate(operation_id)` targets one operation; `migrate_all()` returns migrated, already-current, and failed records independently. Migration remains an explicit operator action, while preview remains read-only. Stores without migration support fail closed through the optional capability defaults.

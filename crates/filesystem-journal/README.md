@@ -44,3 +44,6 @@ The adapter exposes non-mutating inspection through `inspect_all` and `verify_al
 ## Host-facing maintenance contract
 
 `FilesystemMoveJournalStore` implements execution's optional `MoveJournalMaintenance` capability. Hosts should call it through `MoveJournalMaintenanceService` and consume execution-owned reports. Filesystem paths are exposed only as opaque adapter locators; host code must not parse or construct them. This keeps maintenance workflows replaceable when the host changes from local files to a database, object store, or remote journal service.
+
+
+The filesystem adapter maps its explicit `migrate_pending` and `migrate_all` operations into the storage-neutral maintenance capability. Hosts can therefore preview first, then request one-record or batch migration through the same facade used for inspection, backup restore, and retention. Per-record failures remain isolated in batch results.

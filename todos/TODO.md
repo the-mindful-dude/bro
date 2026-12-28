@@ -316,3 +316,7 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add `MoveJournalMaintenanceService` host facade over an injected maintenance-capable store.
 - [x] Implement the capability for `FilesystemMoveJournalStore` without leaking `PathBuf` into execution contracts.
 - [x] Test facade dispatch across inspect, verify, migration preview, backup inventory, restore, and retention; verify unsupported stores fail closed.
+
+
+- [x] Expose single-record and batch schema migration through the host maintenance facade with storage-neutral reports.
+- [x] Test facade migration outcomes for migrated, already-current, and corrupt records while confirming corrupt input is preserved.
