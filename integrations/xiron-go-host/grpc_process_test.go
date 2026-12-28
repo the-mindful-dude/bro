@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	executor "github.com/xiron-runtime/xiron/packages/executor-sdks/golang"
 	v1 "github.com/xiron-runtime/xiron/shared/protocol/executor/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -89,13 +88,13 @@ func TestNativeXironGRPCWorkerLifecycle(t *testing.T) {
 	initCtx, cancelInit := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelInit()
 	initialized, err := client.Initialize(initCtx, &v1.InitializeRequest{
-		ProtocolVersion: executor.ProtocolV1,
+		ProtocolVersion: ProtocolV1,
 		Metadata: map[string]string{"host": "bro-grpc-process-test"},
 	})
 	if err != nil {
 		t.Fatalf("Xiron Initialize: %v", err)
 	}
-	if initialized.ProtocolVersion != executor.ProtocolV1 {
+	if initialized.ProtocolVersion != ProtocolV1 {
 		t.Fatalf("protocol version=%q", initialized.ProtocolVersion)
 	}
 	if !containsFeature(initialized.Features, FeatureCancellation) || !containsFeature(initialized.Features, FeatureSuspend) {
