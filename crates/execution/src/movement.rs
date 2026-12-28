@@ -376,6 +376,8 @@ pub enum MoveRecoveryEligibility {
     Blocked,
     /// The journal failed structural or ownership validation.
     InvalidJournal,
+    /// Provider preflight rejected the required read/idempotent-delete contract.
+    PreflightRejected,
 }
 
 /// Read-only inspection of a persisted cross-provider move.
@@ -427,7 +429,7 @@ pub fn inspect_resource_move_recovery(
     if let Err(error) = engine.preview(&preflight) {
         return MoveRecoveryInspection {
             operation_id, journal, destination_verified: false, deletion_status: None,
-            eligibility: MoveRecoveryEligibility::InvalidJournal,
+            eligibility: MoveRecoveryEligibility::PreflightRejected,
             reason: Some(format!("recovery preflight rejected: {error:#}")),
         };
     }
