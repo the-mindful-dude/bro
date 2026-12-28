@@ -309,7 +309,9 @@ func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest
  startedAt := time.Now()
  event := Event{Name:"execution", ExecutionID:request.ExecutionID, CorrelationID:request.CorrelationID,
   LogicalOperationID:request.LogicalOperationID, AttemptID:request.AttemptID}
+ var typedFailure *ExecutionFailure
  defer func(){
+  event.Failure=typedFailure
   event.Duration = time.Since(startedAt)
   if returnedErr != nil { event.Outcome="failed"; event.Error=returnedErr.Error() } else if result != nil && result.Error != "" { event.Outcome="rejected"; event.Error=result.Error } else { event.Outcome="completed" }
   h.mu.Lock()
@@ -343,7 +345,7 @@ func (h *Handler) execute(ctx context.Context, request executor.ExecutionRequest
  response,err:=h.bridge.Execute(ctx,mapped)
  if err!=nil { return nil,fmt.Errorf("xiron host: execute bridge: %w",err) }
  if err:=response.DecodeFailureMetadata();err!=nil { return nil,err }
- if response.Failure!=nil { eventFailure:=cloneEvent(Event{Failure:response.Failure}).Failure; h.mu.Lock();h.lastError=response.Failure.Message;h.mu.Unlock(); _=eventFailure }
+ if response.Failure!=nil { typedFailure=cloneEvent(Event{Failure:response.Failure}).Failure; h.mu.Lock();h.lastError=response.Failure.Message;h.mu.Unlock() }
  if response.Suspend!=nil {
   h.mu.Lock(); _,negotiated:=h.features[FeatureSuspend]; h.mu.Unlock()
   if !negotiated { return &executor.ExecutionResult{Error:"unsupported_suspend_outcome: suspend was not negotiated"},nil }
