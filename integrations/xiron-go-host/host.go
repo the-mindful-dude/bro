@@ -83,10 +83,12 @@ type Snapshot struct {
  StartedAt time.Time
  LastEventAt time.Time
  LastError string
+ DroppedEvents uint64
 }
 type Options struct {
  MaxConcurrentExecutions int
  EventSink EventSink
+ EventBuffer int
 }
 
 type Handler struct {
@@ -97,7 +99,10 @@ type Handler struct {
  startedAt time.Time
  lastEventAt time.Time
  lastError string
- accepted, completed, failed, rejected uint64
+ accepted, completed, failed, rejected, droppedEvents uint64
+ events chan Event
+ eventDone chan struct{}
+ eventsClosed bool
  mu sync.Mutex
  initialized, initializing, draining bool
  initializedResult *executor.InitializeResult
@@ -118,8 +123,17 @@ func New(bridge Bridge, capabilities Capabilities) (*Handler, error) {
 func NewWithOptions(bridge Bridge, capabilities Capabilities, options Options) (*Handler, error) {
  if bridge == nil { return nil, errors.New("xiron host: bridge is required") }
  if options.MaxConcurrentExecutions < 0 { return nil, errors.New("xiron host: max concurrent executions cannot be negative") }
+ if options.EventBuffer < 0 { return nil, errors.New("xiron host: event buffer cannot be negative") }
  drained := make(chan struct{}); close(drained)
- return &Handler{bridge:bridge, capabilities:capabilities, maxConcurrent:options.MaxConcurrentExecutions, eventSink:options.EventSink, startedAt:time.Now().UTC(), drained:drained, features:make(map[string]struct{})}, nil
+ handler:=&Handler{bridge:bridge, capabilities:capabilities, maxConcurrent:options.MaxConcurrentExecutions, eventSink:options.EventSink, startedAt:time.Now().UTC(), drained:drained, features:make(map[string]struct{})}
+ if options.EventSink!=nil {
+  capacity:=options.EventBuffer
+  if capacity==0 { capacity=256 }
+  handler.events=make(chan Event,capacity)
+  handler.eventDone=make(chan struct{})
+  go handler.dispatchEvents()
+ }
+ return handler,nil
 }
 
 // SDKHandler returns native SDK callbacks. The SDK owns gRPC serving,
@@ -135,19 +149,25 @@ func (h *Handler) Snapshot() Snapshot {
   ActiveExecutions:h.active, MaxConcurrentExecutions:h.maxConcurrent,
   AcceptedExecutions:h.accepted, CompletedExecutions:h.completed,
   FailedExecutions:h.failed, RejectedExecutions:h.rejected,
-  StartedAt:h.startedAt, LastEventAt:h.lastEventAt, LastError:h.lastError}
+  StartedAt:h.startedAt, LastEventAt:h.lastEventAt, LastError:h.lastError, DroppedEvents:h.droppedEvents}
 }
 func (h *Handler) emit(event Event) {
- event.At = time.Now().UTC()
+ event.At=time.Now().UTC()
  h.mu.Lock()
- h.lastEventAt = event.At
- if event.Error != "" { h.lastError = event.Error }
- sink := h.eventSink
+ h.lastEventAt=event.At
+ if event.Error!="" { h.lastError=event.Error }
+ if h.events!=nil && !h.eventsClosed {
+  select { case h.events<-event: default: h.droppedEvents++ }
+ }
  h.mu.Unlock()
- if sink != nil {
-  func() { defer func(){ _ = recover() }(); sink.Observe(event) }()
+}
+func (h *Handler) dispatchEvents() {
+ defer close(h.eventDone)
+ for event:=range h.events {
+  func(){ defer func(){ _=recover() }(); h.eventSink.Observe(event) }()
  }
 }
+
 func (h *Handler) SDKHandler() executor.Handler {
  return executor.Handler{Initialize:h.initialize, ExecuteWithRequest:h.execute, Health:h.health, Shutdown:h.shutdown}
 }
@@ -305,16 +325,22 @@ func (h *Handler) shutdown(ctx context.Context) error {
    select { case <-drained: case <-ctx.Done(): err=fmt.Errorf("xiron host: waiting for executions to drain: %w",ctx.Err()) }
   }
   if err==nil { err=h.bridge.Shutdown(ctx) }
-
+  event:=Event{Name:"shutdown",Duration:time.Since(shutdownStarted),Outcome:"completed"}
+  if err!=nil { event.Outcome="failed";event.Error=err.Error() }
+  h.emit(event)
+  if err==nil && h.eventDone!=nil {
+   h.mu.Lock()
+   if !h.eventsClosed { h.eventsClosed=true;close(h.events) }
+   eventDone:=h.eventDone
+   h.mu.Unlock()
+   select { case <-eventDone: case <-ctx.Done(): err=fmt.Errorf("xiron host: waiting for telemetry drain: %w",ctx.Err()) }
+  }
   h.mu.Lock()
   h.shutdownRunning=false
   h.shutdownErr=err
   h.shutdownComplete=err==nil
   close(done)
   h.mu.Unlock()
-  event:=Event{Name:"shutdown",Duration:time.Since(shutdownStarted),Outcome:"completed"}
-  if err!=nil { event.Outcome="failed"; event.Error=err.Error() }
-  h.emit(event)
   return err
  }
 }
