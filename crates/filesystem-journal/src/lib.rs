@@ -241,6 +241,7 @@ impl FilesystemMoveJournalStore {
                 file.sync_all().context("synchronize journal migration backup")?;
                 self.sync_directory()?;
             }
+            publication_crash_point("migration_after_backup");
             let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let temporary = self.directory.join(format!(".migration-{}-{sequence}.tmp", std::process::id()));
             let publish = (|| -> anyhow::Result<()> {
@@ -249,6 +250,7 @@ impl FilesystemMoveJournalStore {
                 file.write_all(b"\n").context("terminate migrated journal")?;
                 file.sync_all().context("synchronize migrated journal")?;
                 fs::rename(&temporary, &target).context("atomically publish migrated journal")?;
+                publication_crash_point("migration_after_rename");
                 self.sync_directory()?;
                 Ok(())
             })();
@@ -647,6 +649,40 @@ mod tests {
     fn migration_a(mut value: serde_json::Value) -> Result<serde_json::Value, String> { value["schema_version"] = serde_json::Value::from(1); Ok(value) }
     fn migration_b(value: serde_json::Value) -> Result<serde_json::Value, String> { Err("must not replace registered migration".into()) }
 
+    #[test]
+    fn interrupted_migration_recovers_original_or_published_record_with_backup() {
+        if let (Ok(directory), Ok(stage)) = (std::env::var("BRO_JOURNAL_MIGRATION_CHILD_DIRECTORY"), std::env::var("BRO_JOURNAL_MIGRATION_CHILD_STAGE")) {
+            let store = FilesystemMoveJournalStore::new(&directory);
+            let expected = journal("migration-crash");
+            let mut value = serde_json::to_value(expected).unwrap();
+            value.as_object_mut().unwrap().remove("schema_version");
+            value.as_object_mut().unwrap().remove("revision");
+            std::fs::write(store.record_path("migration-crash").unwrap(), serde_json::to_vec(&value).unwrap()).unwrap();
+            store.migrate_pending("migration-crash").unwrap();
+            panic!("migration crash point was not reached: {stage}");
+        }
+        for (stage, published) in [("migration_after_backup", false), ("migration_after_rename", true)] {
+            let directory = tempfile::tempdir().unwrap();
+            let executable = std::env::current_exe().unwrap();
+            let status = std::process::Command::new(&executable).arg("--exact")
+                .arg("tests::interrupted_migration_recovers_original_or_published_record_with_backup")
+                .arg("--nocapture").env("BRO_JOURNAL_MIGRATION_CHILD_DIRECTORY", directory.path())
+                .env("BRO_JOURNAL_MIGRATION_CHILD_STAGE", stage).env("BRO_JOURNAL_CRASH_AT", stage).status().unwrap();
+            assert!(!status.success());
+            let restarted = FilesystemMoveJournalStore::new(directory.path());
+            let record = restarted.record_path("migration-crash").unwrap();
+            let backup = record.with_extension("json.v0.bak");
+            assert!(backup.exists());
+            let backup_value: serde_json::Value = serde_json::from_slice(&std::fs::read(&backup).unwrap()).unwrap();
+            assert!(backup_value.get("schema_version").is_none());
+            if published {
+                assert_eq!(restarted.load_pending("migration-crash").unwrap().unwrap().schema_version, 1);
+            } else {
+                assert!(restarted.load_pending("migration-crash").is_err());
+                assert!(std::fs::read_to_string(record).unwrap().contains("migration-crash"));
+            }
+        }
+    }
     #[test]
     fn duplicate_migration_registration_does_not_replace_original() {
         let mut registry = JournalMigrationRegistry::default();
