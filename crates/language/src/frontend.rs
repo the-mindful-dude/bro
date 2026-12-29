@@ -98,11 +98,17 @@ impl LanguageDescriptor {
                 ));
             }
         }
-        for dialect in self.required_dialects.keys() {
+        for (dialect, version) in &self.required_dialects {
             if !valid_identifier(dialect) {
                 return Err(LanguageRegistryError::new(
                     "LANG_INVALID_DIALECT_ID",
                     format!("language '{}' requires invalid dialect identifier '{dialect}'", self.id),
+                ));
+            }
+            if *version == 0 {
+                return Err(LanguageRegistryError::new(
+                    "LANG_INVALID_DIALECT_VERSION",
+                    format!("language '{}' requires dialect '{}' with invalid version 0", self.id, dialect),
                 ));
             }
         }
