@@ -1271,6 +1271,33 @@ mod tests {
     }
 
     #[test]
+    fn maintenance_capabilities_are_discoverable_and_migration_is_idempotent() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        store.save_pending(&journal("already-current")).unwrap();
+        let service = execution::MoveJournalMaintenanceService::new(&store);
+        let capabilities = service.capabilities();
+        assert_eq!(capabilities.contract_version, 1);
+        for capability in [
+            execution::JournalMaintenanceCapability::Inspect,
+            execution::JournalMaintenanceCapability::MigrationPreview,
+            execution::JournalMaintenanceCapability::MigrateOne,
+            execution::JournalMaintenanceCapability::MigrateAll,
+            execution::JournalMaintenanceCapability::BackupInventory,
+            execution::JournalMaintenanceCapability::BackupRestore,
+            execution::JournalMaintenanceCapability::BackupPrune,
+        ] {
+            assert!(capabilities.supports(capability));
+        }
+        let result = service.migrate("already-current").unwrap();
+        assert_eq!(result.original_version, CURRENT_JOURNAL_SCHEMA_VERSION);
+        assert_eq!(result.current_version, CURRENT_JOURNAL_SCHEMA_VERSION);
+        assert!(result.applied.is_empty());
+        assert!(result.backup_id.is_none());
+        assert!(service.list_backups().unwrap().is_empty());
+    }
+
+    #[test]
     fn unsupported_host_maintenance_capabilities_fail_closed() {
         let store = execution::InMemoryMoveJournalStore::default();
         let service = execution::MoveJournalMaintenanceService::new(&store);
