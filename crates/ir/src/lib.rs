@@ -1,0 +1,605 @@
+//! Bro-owned semantic ProgramIR and its verifier.
+//!
+//! This representation is intentionally smaller than a universal IR. It defines
+//! explicit semantics for a useful typed SSA subset and rejects malformed graphs.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const PROGRAM_IR_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BlockId(pub String);
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ValueId(pub String);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IrType {
+    Unit,
+    Bool,
+    I64,
+    F64,
+    String,
+    Named { namespace: String, name: String },
+}
+
+impl IrType {
+    fn is_numeric(&self) -> bool {
+        matches!(self, Self::I64 | Self::F64)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum Literal {
+    Bool(bool),
+    I64(i64),
+    F64(f64),
+    String(String),
+}
+
+impl Literal {
+    pub fn ty(&self) -> IrType {
+        match self {
+            Self::Bool(_) => IrType::Bool,
+            Self::I64(_) => IrType::I64,
+            Self::F64(_) => IrType::F64,
+            Self::String(_) => IrType::String,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceSpan {
+    pub source_id: String,
+    pub start_byte: u32,
+    pub end_byte: u32,
+}
+
+impl SourceSpan {
+    fn validate(&self) -> Result<(), String> {
+        if self.source_id.trim().is_empty() {
+            return Err("source id cannot be empty".into());
+        }
+        if self.start_byte > self.end_byte {
+            return Err("source span start exceeds its end".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    Private,
+    Public,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FunctionParameter {
+    pub name: String,
+    pub ty: IrType,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueDefinition {
+    pub id: ValueId,
+    pub ty: IrType,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Instruction {
+    pub result: Option<ValueDefinition>,
+    pub operation: InstructionKind,
+    pub operands: Vec<ValueId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum InstructionKind {
+    Constant { literal: Literal },
+    Add,
+    Equal,
+    Call { function: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    pub id: BlockId,
+    #[serde(default)]
+    pub parameters: Vec<ValueDefinition>,
+    #[serde(default)]
+    pub instructions: Vec<Instruction>,
+    pub terminator: Option<BlockTerminator>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockTerminator {
+    pub operation: TerminatorKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum TerminatorKind {
+    Branch {
+        target: BlockId,
+        #[serde(default)]
+        arguments: Vec<ValueId>,
+    },
+    ConditionalBranch {
+        condition: ValueId,
+        then_target: BlockId,
+        #[serde(default)]
+        then_arguments: Vec<ValueId>,
+        else_target: BlockId,
+        #[serde(default)]
+        else_arguments: Vec<ValueId>,
+    },
+    Return {
+        value: Option<ValueId>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Function {
+    pub id: String,
+    pub name: String,
+    pub visibility: Visibility,
+    #[serde(default)]
+    pub parameters: Vec<FunctionParameter>,
+    pub result_type: IrType,
+    pub entry: BlockId,
+    pub blocks: Vec<Block>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgramModule {
+    pub schema_version: u32,
+    pub id: String,
+    #[serde(default)]
+    pub functions: Vec<Function>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IrDiagnostic {
+    pub code: String,
+    pub message: String,
+    pub function: Option<String>,
+    pub block: Option<String>,
+    pub instruction: Option<usize>,
+}
+
+impl IrDiagnostic {
+    fn module(code: &str, message: impl Into<String>) -> Self {
+        Self { code: code.into(), message: message.into(), function: None, block: None, instruction: None }
+    }
+
+    fn function(function: &Function, code: &str, message: impl Into<String>) -> Self {
+        Self { code: code.into(), message: message.into(), function: Some(function.id.clone()), block: None, instruction: None }
+    }
+
+    fn block(function: &Function, block: &Block, code: &str, message: impl Into<String>) -> Self {
+        Self { code: code.into(), message: message.into(), function: Some(function.id.clone()), block: Some(block.id.0.clone()), instruction: None }
+    }
+
+    fn instruction(function: &Function, block: &Block, index: usize, code: &str, message: impl Into<String>) -> Self {
+        Self { code: code.into(), message: message.into(), function: Some(function.id.clone()), block: Some(block.id.0.clone()), instruction: Some(index) }
+    }
+}
+
+impl ProgramModule {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { schema_version: PROGRAM_IR_SCHEMA_VERSION, id: id.into(), functions: Vec::new(), source: None }
+    }
+
+    pub fn verify(&self) -> Vec<IrDiagnostic> {
+        let mut diagnostics = Vec::new();
+        if self.schema_version != PROGRAM_IR_SCHEMA_VERSION {
+            diagnostics.push(IrDiagnostic::module(
+                "IR_UNSUPPORTED_SCHEMA",
+                format!("module schema {} is unsupported; this implementation supports {}", self.schema_version, PROGRAM_IR_SCHEMA_VERSION),
+            ));
+        }
+        if self.id.trim().is_empty() {
+            diagnostics.push(IrDiagnostic::module("IR_MODULE_ID_EMPTY", "module id cannot be empty"));
+        }
+        if let Some(source) = &self.source {
+            if let Err(message) = source.validate() {
+                diagnostics.push(IrDiagnostic::module("IR_SOURCE_SPAN_INVALID", message));
+            }
+        }
+
+        let mut function_ids = BTreeSet::new();
+        let mut functions_by_name = BTreeMap::new();
+        for function in &self.functions {
+            if function.id.trim().is_empty() || !function_ids.insert(function.id.as_str()) {
+                diagnostics.push(IrDiagnostic::function(function, "IR_FUNCTION_ID_INVALID", "function id is empty or duplicated"));
+            }
+            if function.name.trim().is_empty() {
+                diagnostics.push(IrDiagnostic::function(function, "IR_FUNCTION_NAME_EMPTY", "function name cannot be empty"));
+            }
+            if functions_by_name.insert(function.name.as_str(), function).is_some() {
+                diagnostics.push(IrDiagnostic::function(function, "IR_FUNCTION_NAME_DUPLICATE", format!("function '{}' is declared more than once", function.name)));
+            }
+            if let Some(source) = &function.source {
+                if let Err(message) = source.validate() {
+                    diagnostics.push(IrDiagnostic::function(function, "IR_SOURCE_SPAN_INVALID", message));
+                }
+            }
+            for parameter in &function.parameters {
+                if parameter.name.trim().is_empty() {
+                    diagnostics.push(IrDiagnostic::function(function, "IR_PARAMETER_NAME_EMPTY", "function parameter name cannot be empty"));
+                }
+                if matches!(parameter.ty, IrType::Unit) {
+                    diagnostics.push(IrDiagnostic::function(function, "IR_PARAMETER_UNIT_TYPE", "function parameters cannot have unit type"));
+                }
+            }
+        }
+
+        for function in &self.functions {
+            verify_function(function, &functions_by_name, &mut diagnostics);
+        }
+        diagnostics
+    }
+
+    /// Serialize a verified module using the stable field and vector ordering
+    /// represented by this schema. This is deterministic for the same IR value.
+    pub fn to_canonical_json(&self) -> Result<String, Vec<IrDiagnostic>> {
+        let diagnostics = self.verify();
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+        serde_json::to_string(self).map_err(|error| vec![
+            IrDiagnostic::module("IR_SERIALIZATION_FAILED", error.to_string())
+        ])
+    }
+
+    pub fn from_json(source: &str) -> Result<Self, IrDecodeError> {
+        let module: Self = serde_json::from_str(source).map_err(IrDecodeError::Malformed)?;
+        if module.schema_version != PROGRAM_IR_SCHEMA_VERSION {
+            return Err(IrDecodeError::UnsupportedSchema {
+                found: module.schema_version,
+                supported: PROGRAM_IR_SCHEMA_VERSION,
+            });
+        }
+        let diagnostics = module.verify();
+        if !diagnostics.is_empty() {
+            return Err(IrDecodeError::Invalid(diagnostics));
+        }
+        Ok(module)
+    }
+}
+
+#[derive(Debug)]
+pub enum IrDecodeError {
+    Malformed(serde_json::Error),
+    UnsupportedSchema { found: u32, supported: u32 },
+    Invalid(Vec<IrDiagnostic>),
+}
+
+impl std::fmt::Display for IrDecodeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Malformed(error) => write!(formatter, "malformed ProgramIR JSON: {error}"),
+            Self::UnsupportedSchema { found, supported } => write!(formatter, "ProgramIR schema {found} is unsupported; supported schema is {supported}"),
+            Self::Invalid(diagnostics) => write!(formatter, "ProgramIR failed verification with {} diagnostic(s)", diagnostics.len()),
+        }
+    }
+}
+
+impl std::error::Error for IrDecodeError {}
+
+fn verify_function(
+    function: &Function,
+    functions: &BTreeMap<&str, &Function>,
+    diagnostics: &mut Vec<IrDiagnostic>,
+) {
+    if function.blocks.is_empty() {
+        diagnostics.push(IrDiagnostic::function(function, "IR_FUNCTION_NO_BLOCKS", "function must contain at least one block"));
+        return;
+    }
+    let mut blocks = BTreeMap::new();
+    for block in &function.blocks {
+        if block.id.0.trim().is_empty() || blocks.insert(block.id.clone(), block).is_some() {
+            diagnostics.push(IrDiagnostic::block(function, block, "IR_BLOCK_ID_INVALID", "block id is empty or duplicated"));
+        }
+        if let Some(source) = &block.source {
+            if let Err(message) = source.validate() {
+                diagnostics.push(IrDiagnostic::block(function, block, "IR_SOURCE_SPAN_INVALID", message));
+            }
+        }
+    }
+    let Some(entry) = blocks.get(&function.entry) else {
+        diagnostics.push(IrDiagnostic::function(function, "IR_ENTRY_BLOCK_MISSING", format!("entry block '{}' does not exist", function.entry.0)));
+        return;
+    };
+    if entry.parameters.len() != function.parameters.len()
+        || entry.parameters.iter().zip(&function.parameters).any(|(value, parameter)| value.ty != parameter.ty)
+    {
+        diagnostics.push(IrDiagnostic::block(function, entry, "IR_ENTRY_SIGNATURE_MISMATCH", "entry block parameters must match the function signature in count and type"));
+    }
+
+    for block in &function.blocks {
+        let mut values: BTreeMap<ValueId, IrType> = BTreeMap::new();
+        for parameter in &block.parameters {
+            if parameter.id.0.trim().is_empty() || values.insert(parameter.id.clone(), parameter.ty.clone()).is_some() {
+                diagnostics.push(IrDiagnostic::block(function, block, "IR_VALUE_ID_DUPLICATE", "block parameter value id is empty or duplicated"));
+            }
+            if matches!(parameter.ty, IrType::Unit) {
+                diagnostics.push(IrDiagnostic::block(function, block, "IR_VALUE_UNIT_TYPE", "SSA values cannot have unit type"));
+            }
+        }
+
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            if let Some(source) = &instruction.source {
+                if let Err(message) = source.validate() {
+                    diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_SOURCE_SPAN_INVALID", message));
+                }
+            }
+            let operand_types = instruction.operands.iter().map(|operand| {
+                values.get(operand).cloned().ok_or_else(|| format!("operand '{}' is undefined or used before its definition", operand.0))
+            }).collect::<Result<Vec<_>, _>>();
+            let operand_types = match operand_types {
+                Ok(types) => types,
+                Err(message) => {
+                    diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_SSA_USE_BEFORE_DEF", message));
+                    continue;
+                }
+            };
+            let expected_result = match &instruction.operation {
+                InstructionKind::Constant { literal } => {
+                    if !instruction.operands.is_empty() {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_CONSTANT_ARITY", "constant instruction cannot have operands"));
+                    }
+                    Some(literal.ty())
+                }
+                InstructionKind::Add => {
+                    if operand_types.len() != 2 || operand_types.first() != operand_types.get(1) || !operand_types.first().is_some_and(IrType::is_numeric) {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_ADD_TYPES", "add requires two operands of the same numeric type"));
+                        None
+                    } else { operand_types.first().cloned() }
+                }
+                InstructionKind::Equal => {
+                    if operand_types.len() != 2 || operand_types.first() != operand_types.get(1) {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_EQUAL_TYPES", "equal requires two operands of the same type"));
+                        None
+                    } else { Some(IrType::Bool) }
+                }
+                InstructionKind::Call { function: target } => {
+                    if let Some(callee) = functions.get(target.as_str()) {
+                        if operand_types.len() != callee.parameters.len()
+                            || operand_types.iter().zip(&callee.parameters).any(|(actual, expected)| actual != &expected.ty)
+                        {
+                            diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_CALL_ARGUMENTS", format!("call to '{}' does not match its parameter signature", target)));
+                            None
+                        } else if callee.result_type == IrType::Unit {
+                            None
+                        } else {
+                            Some(callee.result_type.clone())
+                        }
+                    } else {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_CALL_TARGET_MISSING", format!("called function '{}' is not declared in this module", target)));
+                        None
+                    }
+                }
+            };
+
+            match (&instruction.result, expected_result) {
+                (Some(result), Some(expected)) if result.ty == expected => {
+                    if result.id.0.trim().is_empty() || values.insert(result.id.clone(), result.ty.clone()).is_some() {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_VALUE_ID_DUPLICATE", "instruction result id is empty or duplicated"));
+                    }
+                }
+                (Some(_), Some(_)) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_RESULT_TYPE_MISMATCH", "instruction result type does not match operation type")),
+                (None, Some(_)) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_RESULT_MISSING", "value-producing instruction must define a result")),
+                (Some(_), None) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_RESULT_UNEXPECTED", "unit or invalid instruction cannot define a result")),
+                (None, None) => {}
+            }
+        }
+
+        let Some(terminator) = &block.terminator else {
+            diagnostics.push(IrDiagnostic::block(function, block, "IR_TERMINATOR_MISSING", "every basic block must have a terminator"));
+            continue;
+        };
+        if let Some(source) = &terminator.source {
+            if let Err(message) = source.validate() {
+                diagnostics.push(IrDiagnostic::block(function, block, "IR_SOURCE_SPAN_INVALID", message));
+            }
+        }
+        let lookup = |id: &ValueId| values.get(id);
+        let check_edge = |target: &BlockId, arguments: &[ValueId], diagnostics: &mut Vec<IrDiagnostic>| {
+            let Some(target_block) = blocks.get(target) else {
+                diagnostics.push(IrDiagnostic::block(function, block, "IR_BRANCH_TARGET_MISSING", format!("branch target '{}' does not exist", target.0)));
+                return;
+            };
+            if arguments.len() != target_block.parameters.len() {
+                diagnostics.push(IrDiagnostic::block(function, block, "IR_BRANCH_ARGUMENT_COUNT", format!("branch to '{}' supplies {} argument(s), expected {}", target.0, arguments.len(), target_block.parameters.len())));
+                return;
+            }
+            for (argument, parameter) in arguments.iter().zip(&target_block.parameters) {
+                match lookup(argument) {
+                    Some(actual) if actual == &parameter.ty => {}
+                    Some(_) => diagnostics.push(IrDiagnostic::block(function, block, "IR_BRANCH_ARGUMENT_TYPE", format!("branch argument '{}' has an incompatible type for target '{}'", argument.0, target.0))),
+                    None => diagnostics.push(IrDiagnostic::block(function, block, "IR_BRANCH_ARGUMENT_UNDEFINED", format!("branch argument '{}' is undefined", argument.0))),
+                }
+            }
+        };
+        match &terminator.operation {
+            TerminatorKind::Branch { target, arguments } => check_edge(target, arguments, diagnostics),
+            TerminatorKind::ConditionalBranch { condition, then_target, then_arguments, else_target, else_arguments } => {
+                match lookup(condition) {
+                    Some(IrType::Bool) => {}
+                    Some(_) => diagnostics.push(IrDiagnostic::block(function, block, "IR_CONDITION_NOT_BOOL", "conditional branch condition must be bool")),
+                    None => diagnostics.push(IrDiagnostic::block(function, block, "IR_CONDITION_UNDEFINED", format!("condition '{}' is undefined", condition.0))),
+                }
+                check_edge(then_target, then_arguments, diagnostics);
+                check_edge(else_target, else_arguments, diagnostics);
+            }
+            TerminatorKind::Return { value } => match (value.as_ref().and_then(lookup), &function.result_type, value) {
+                (None, IrType::Unit, None) => {}
+                (Some(actual), expected, Some(_)) if actual == expected => {}
+                (None, _, Some(id)) => diagnostics.push(IrDiagnostic::block(function, block, "IR_RETURN_VALUE_UNDEFINED", format!("return value '{}' is undefined", id.0))),
+                (_, IrType::Unit, Some(_)) => diagnostics.push(IrDiagnostic::block(function, block, "IR_RETURN_VALUE_UNEXPECTED", "unit function cannot return a value")),
+                (_, _, None) => diagnostics.push(IrDiagnostic::block(function, block, "IR_RETURN_VALUE_MISSING", "non-unit function must return a value")),
+                (Some(_), _, Some(_)) => diagnostics.push(IrDiagnostic::block(function, block, "IR_RETURN_TYPE_MISMATCH", "returned value does not match function result type")),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value(id: &str, ty: IrType) -> ValueDefinition {
+        ValueDefinition { id: ValueId(id.into()), ty }
+    }
+
+    fn add_module() -> ProgramModule {
+        ProgramModule {
+            schema_version: PROGRAM_IR_SCHEMA_VERSION,
+            id: "sample".into(),
+            source: None,
+            functions: vec![Function {
+                id: "fn.add".into(),
+                name: "add".into(),
+                visibility: Visibility::Public,
+                parameters: vec![
+                    FunctionParameter { name: "left".into(), ty: IrType::I64 },
+                    FunctionParameter { name: "right".into(), ty: IrType::I64 },
+                ],
+                result_type: IrType::I64,
+                entry: BlockId("entry".into()),
+                blocks: vec![Block {
+                    id: BlockId("entry".into()),
+                    parameters: vec![value("v.left", IrType::I64), value("v.right", IrType::I64)],
+                    instructions: vec![Instruction {
+                        result: Some(value("v.sum", IrType::I64)),
+                        operation: InstructionKind::Add,
+                        operands: vec![ValueId("v.left".into()), ValueId("v.right".into())],
+                        source: None,
+                    }],
+                    terminator: Some(BlockTerminator {
+                        operation: TerminatorKind::Return { value: Some(ValueId("v.sum".into())) },
+                        source: None,
+                    }),
+                    source: None,
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn verifies_typed_ssa_function_and_round_trips_canonical_json() {
+        let module = add_module();
+        assert!(module.verify().is_empty());
+        let json = module.to_canonical_json().unwrap();
+        let decoded = ProgramModule::from_json(&json).unwrap();
+        assert_eq!(decoded, module);
+        assert_eq!(decoded.to_canonical_json().unwrap(), json);
+    }
+
+    #[test]
+    fn rejects_use_before_definition_and_duplicate_values() {
+        let mut module = add_module();
+        let block = &mut module.functions[0].blocks[0];
+        block.instructions[0].operands[0] = ValueId("v.future".into());
+        block.instructions.push(Instruction {
+            result: Some(value("v.sum", IrType::I64)),
+            operation: InstructionKind::Constant { literal: Literal::I64(4) },
+            operands: vec![],
+            source: None,
+        });
+        let diagnostics = module.verify();
+        assert!(diagnostics.iter().any(|d| d.code == "IR_SSA_USE_BEFORE_DEF"));
+        assert!(diagnostics.iter().any(|d| d.code == "IR_VALUE_ID_DUPLICATE"));
+    }
+
+    #[test]
+    fn verifies_control_flow_edges_and_block_parameters() {
+        let mut module = add_module();
+        let function = &mut module.functions[0];
+        function.blocks.push(Block {
+            id: BlockId("exit".into()),
+            parameters: vec![value("v.result", IrType::I64)],
+            instructions: vec![],
+            terminator: Some(BlockTerminator {
+                operation: TerminatorKind::Return { value: Some(ValueId("v.result".into())) },
+                source: None,
+            }),
+            source: None,
+        });
+        function.blocks[0].terminator = Some(BlockTerminator {
+            operation: TerminatorKind::Branch {
+                target: BlockId("exit".into()),
+                arguments: vec![ValueId("v.sum".into())],
+            },
+            source: None,
+        });
+        assert!(module.verify().is_empty());
+        function.blocks[0].terminator.as_mut().unwrap().operation = TerminatorKind::Branch {
+            target: BlockId("exit".into()),
+            arguments: vec![],
+        };
+        assert!(module.verify().iter().any(|d| d.code == "IR_BRANCH_ARGUMENT_COUNT"));
+    }
+
+    #[test]
+    fn checks_direct_call_signatures_and_return_types() {
+        let mut module = add_module();
+        let caller = Function {
+            id: "fn.caller".into(),
+            name: "caller".into(),
+            visibility: Visibility::Private,
+            parameters: vec![],
+            result_type: IrType::I64,
+            entry: BlockId("entry.caller".into()),
+            blocks: vec![Block {
+                id: BlockId("entry.caller".into()),
+                parameters: vec![],
+                instructions: vec![Instruction {
+                    result: Some(value("v.call", IrType::I64)),
+                    operation: InstructionKind::Call { function: "add".into() },
+                    operands: vec![],
+                    source: None,
+                }],
+                terminator: Some(BlockTerminator {
+                    operation: TerminatorKind::Return { value: Some(ValueId("v.call".into())) },
+                    source: None,
+                }),
+                source: None,
+            }],
+            source: None,
+        };
+        module.functions.push(caller);
+        assert!(module.verify().iter().any(|d| d.code == "IR_CALL_ARGUMENTS"));
+    }
+
+    #[test]
+    fn rejects_unknown_schema_and_invalid_source_ranges() {
+        let mut module = add_module();
+        module.schema_version = 99;
+        module.source = Some(SourceSpan { source_id: "source".into(), start_byte: 10, end_byte: 2 });
+        let diagnostics = module.verify();
+        assert!(diagnostics.iter().any(|d| d.code == "IR_UNSUPPORTED_SCHEMA"));
+        assert!(diagnostics.iter().any(|d| d.code == "IR_SOURCE_SPAN_INVALID"));
+        assert!(matches!(
+            ProgramModule::from_json(r#"{"schema_version":99,"id":"x","functions":[]}"#),
+            Err(IrDecodeError::UnsupportedSchema { found: 99, .. })
+        ));
+    }
+}
