@@ -89,3 +89,10 @@ For operational tooling, the service also provides operation-scoped `inspect_ope
 ## Maintenance audit events
 
 Hosts may attach a JournalMaintenanceEventSink to MoveJournalMaintenanceService with with_event_sink. The observer receives storage-neutral events for inspections, verification, previews, migrations, backup inventory, restore, and pruning. Events carry an explicit event contract version, identify the action and optional operation, classify success, partial completion, or failure, include elapsed time and error detail, and include aggregate counters for batch migration and backup pruning. The service isolates observer panics so telemetry cannot change the result of a maintenance operation. The sink is host-owned; the execution crate does not select a logging, telemetry, or persistence backend.
+
+
+## Maintenance audit history and recovery integration
+
+MoveJournalMaintenanceService can retain a bounded, process-local audit history with with_audit_history(capacity). audit_events(operation_id, limit) returns the newest matching events in chronological order, including events when no external sink is configured. This history is diagnostic and intentionally not durable; hosts that require restart-safe audit retention should persist events through their injected JournalMaintenanceEventSink.
+
+The same facade can expose the existing move saga recovery service when supplied an ExecutionEngine through with_recovery_engine. inspect_recovery and inspect_all_recoveries are read-only assessments; recover_operation targets one operation; recover_all returns the existing aggregate MoveRecoveryReport. These operations reuse provider status reconciliation, destination verification, idempotency checks, and journal cleanup rules rather than introducing a second recovery implementation. Recovery is unavailable unless an engine is explicitly injected.
