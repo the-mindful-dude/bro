@@ -122,12 +122,13 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ResourceDescriptor, plan_operation};
-    use crate::provider::memory::MemoryProvider;
+    use crate::plan_operation;
+    use resource::ResourceDescriptor;
+    use crate::memory::MemoryProvider;
 
     fn memory_provider_with_seed() -> anyhow::Result<Arc<dyn ResourceProvider>> {
         let provider: Arc<dyn ResourceProvider> = Arc::new(MemoryProvider::new());
-        let seed = ResourceDescriptor::new("records/1", "record", Some("memory://records/1"))?;
+        let seed = ResourceDescriptor::new("records/1", "record", Some("memory://records/1".to_owned()))?;
         let create = OperationRequest::new(OperationKind::Create)
             .with_parameter("resource", serde_json::to_value(seed)?);
         let planned = plan_operation(provider.as_ref(), create)?;
@@ -141,7 +142,7 @@ mod tests {
     fn restart_suite_rejects_process_local_idempotency_and_fencing_state() {
         let request = OperationRequest::new(OperationKind::Delete)
             .with_inputs([ResourceDescriptor::new(
-                "records/1", "record", Some("memory://records/1"),
+                "records/1", "record", Some("memory://records/1".to_owned()),
             ).unwrap().with_provider("memory")])
             .with_idempotency_key("restart-check:delete");
         let result = run_provider_restart_conformance(memory_provider_with_seed, request, "restart-check", 10);
