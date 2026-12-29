@@ -695,6 +695,159 @@ fn verify_function(
     }
 }
 
+/// Versioned declaration of an IR transformation pass and its dialect contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IrPassDescriptor {
+    pub id: String,
+    pub version: u32,
+    #[serde(default)]
+    pub required_dialects: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub produced_dialects: BTreeMap<String, u32>,
+}
+
+/// A transformation is isolated from orchestration and must return a candidate module.
+pub trait IrPass: Send + Sync {
+    fn descriptor(&self) -> IrPassDescriptor;
+    fn run(&self, module: ProgramModule) -> Result<ProgramModule, Vec<IrDiagnostic>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassPipelineOutput {
+    pub module: ProgramModule,
+    pub applied_passes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassPipelineError {
+    pub pass_id: Option<String>,
+    pub diagnostics: Vec<IrDiagnostic>,
+}
+
+impl std::fmt::Display for PassPipelineError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.pass_id {
+            Some(pass_id) => write!(formatter, "IR pass '{pass_id}' failed with {} diagnostic(s)", self.diagnostics.len()),
+            None => write!(formatter, "IR pipeline input failed verification with {} diagnostic(s)", self.diagnostics.len()),
+        }
+    }
+}
+impl std::error::Error for PassPipelineError {}
+
+/// Deterministic pass sequence with verification at every transformation boundary.
+///
+/// Each pass receives an owned candidate. A failed pass or invalid output is
+/// discarded; only a verified candidate is committed to the next pipeline stage.
+pub struct IrPassManager {
+    dialects: DialectRegistry,
+    passes: Vec<Box<dyn IrPass>>,
+}
+
+impl IrPassManager {
+    pub fn new(dialects: DialectRegistry) -> Self {
+        Self { dialects, passes: Vec::new() }
+    }
+
+    pub fn register(&mut self, pass: Box<dyn IrPass>) -> Result<(), IrDialectError> {
+        let descriptor = pass.descriptor();
+        if !valid_ir_identifier(&descriptor.id) || descriptor.version == 0 {
+            return Err(IrDialectError::new("IR_PASS_ID_INVALID", "pass id must be a valid identifier and version must be greater than zero"));
+        }
+        if self.passes.iter().any(|registered| registered.descriptor().id == descriptor.id) {
+            return Err(IrDialectError::new("IR_PASS_DUPLICATE", format!("pass '{}' is already registered", descriptor.id)));
+        }
+        for (dialect, version) in descriptor.required_dialects.iter().chain(&descriptor.produced_dialects) {
+            if !self.dialects.get(dialect).is_some_and(|registered| registered.contract_version == *version) {
+                return Err(IrDialectError::new("IR_PASS_DIALECT_UNAVAILABLE", format!("pass '{}' requires unavailable dialect '{}' version {}", descriptor.id, dialect, version)));
+            }
+        }
+        self.passes.push(pass);
+        Ok(())
+    }
+
+    pub fn run(&self, module: ProgramModule) -> Result<PassPipelineOutput, PassPipelineError> {
+        let diagnostics = module.verify_with_dialects(&self.dialects);
+        if !diagnostics.is_empty() {
+            return Err(PassPipelineError { pass_id: None, diagnostics });
+        }
+        let mut current = module;
+        let mut applied_passes = Vec::with_capacity(self.passes.len());
+        for pass in &self.passes {
+            let descriptor = pass.descriptor();
+            match pass.run(current.clone()) {
+                Ok(candidate) => {
+                    let diagnostics = candidate.verify_with_dialects(&self.dialects);
+                    if !diagnostics.is_empty() {
+                        return Err(PassPipelineError { pass_id: Some(descriptor.id), diagnostics });
+                    }
+                    current = candidate;
+                    applied_passes.push(format!("{}@{}", descriptor.id, descriptor.version));
+                }
+                Err(diagnostics) => {
+                    return Err(PassPipelineError { pass_id: Some(descriptor.id), diagnostics });
+                }
+            }
+        }
+        Ok(PassPipelineOutput { module: current, applied_passes })
+    }
+}
+
+/// Folds same-block constant integer and finite floating-point additions.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ConstantFoldPass;
+
+impl IrPass for ConstantFoldPass {
+    fn descriptor(&self) -> IrPassDescriptor {
+        IrPassDescriptor {
+            id: "bro.ir.constant-fold".into(),
+            version: 1,
+            required_dialects: BTreeMap::new(),
+            produced_dialects: BTreeMap::new(),
+        }
+    }
+
+    fn run(&self, mut module: ProgramModule) -> Result<ProgramModule, Vec<IrDiagnostic>> {
+        for function in &mut module.functions {
+            for block in &mut function.blocks {
+                let mut constants = BTreeMap::<ValueId, Literal>::new();
+                for instruction in &mut block.instructions {
+                    match &instruction.operation {
+                        InstructionKind::Constant { literal } if instruction.result.is_some() => {
+                            constants.insert(instruction.result.as_ref().unwrap().id.clone(), literal.clone());
+                        }
+                        InstructionKind::Add if instruction.operands.len() == 2 => {
+                            let left = constants.get(&instruction.operands[0]);
+                            let right = constants.get(&instruction.operands[1]);
+                            let folded = match (left, right) {
+                                (Some(Literal::I64(left)), Some(Literal::I64(right))) =>
+                                    Some(Literal::I64(left.wrapping_add(*right))),
+                                (Some(Literal::F64(left)), Some(Literal::F64(right))) => {
+                                    let value = left + right;
+                                    value.is_finite().then_some(Literal::F64(value))
+                                }
+                                _ => None,
+                            };
+                            if let (Some(literal), Some(result)) = (folded, instruction.result.as_ref()) {
+                                instruction.operation = InstructionKind::Constant { literal: literal.clone() };
+                                instruction.operands.clear();
+                                constants.insert(result.id.clone(), literal);
+                            } else if let Some(result) = &instruction.result {
+                                constants.remove(&result.id);
+                            }
+                        }
+                        _ => {
+                            if let Some(result) = &instruction.result {
+                                constants.remove(&result.id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(module)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -991,6 +1144,52 @@ mod tests {
         assert!(callee_module.verify().iter().any(|diagnostic| diagnostic.code == "IR_EFFECT_NOT_DECLARED"));
         callee_module.functions[1].effects.insert(EffectId("math.rounding".into()));
         assert!(callee_module.verify().is_empty());
+    }
+
+    #[test]
+    fn pass_manager_runs_verified_constant_folding_pipeline() {
+        let mut module = add_module();
+        let function = &mut module.functions[0];
+        function.parameters.clear();
+        function.result_type = IrType::I64;
+        let block = &mut function.blocks[0];
+        block.parameters.clear();
+        block.instructions = vec![
+            Instruction { result: Some(value("v.two", IrType::I64)), operation: InstructionKind::Constant { literal: Literal::I64(2) }, operands: vec![], source: None },
+            Instruction { result: Some(value("v.three", IrType::I64)), operation: InstructionKind::Constant { literal: Literal::I64(3) }, operands: vec![], source: None },
+            Instruction { result: Some(value("v.five", IrType::I64)), operation: InstructionKind::Add, operands: vec![ValueId("v.two".into()), ValueId("v.three".into())], source: None },
+        ];
+        block.terminator.as_mut().unwrap().operation = TerminatorKind::Return { value: Some(ValueId("v.five".into())) };
+        let mut manager = IrPassManager::new(DialectRegistry::new());
+        manager.register(Box::new(ConstantFoldPass)).unwrap();
+        let output = manager.run(module).unwrap();
+        assert_eq!(output.applied_passes, vec!["bro.ir.constant-fold@1"]);
+        assert!(matches!(
+            output.module.functions[0].blocks[0].instructions[2].operation,
+            InstructionKind::Constant { literal: Literal::I64(5) }
+        ));
+        assert!(output.module.verify().is_empty());
+    }
+
+    struct InvalidPass;
+    impl IrPass for InvalidPass {
+        fn descriptor(&self) -> IrPassDescriptor {
+            IrPassDescriptor { id: "test.invalid".into(), version: 1, required_dialects: BTreeMap::new(), produced_dialects: BTreeMap::new() }
+        }
+        fn run(&self, mut module: ProgramModule) -> Result<ProgramModule, Vec<IrDiagnostic>> {
+            module.functions[0].blocks[0].terminator = None;
+            Ok(module)
+        }
+    }
+
+    #[test]
+    fn pass_manager_rejects_invalid_pass_output_and_duplicate_registration() {
+        let mut manager = IrPassManager::new(DialectRegistry::new());
+        manager.register(Box::new(InvalidPass)).unwrap();
+        assert_eq!(manager.register(Box::new(InvalidPass)).unwrap_err().code, "IR_PASS_DUPLICATE");
+        let error = manager.run(add_module()).unwrap_err();
+        assert_eq!(error.pass_id.as_deref(), Some("test.invalid"));
+        assert!(error.diagnostics.iter().any(|diagnostic| diagnostic.code == "IR_TERMINATOR_MISSING"));
     }
 
     #[test]
