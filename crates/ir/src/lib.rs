@@ -198,9 +198,6 @@ impl DialectRegistry {
 
     pub fn get(&self, id: &str) -> Option<&DialectDescriptor> { self.dialects.get(id) }
 
-    fn operation(&self, dialect: &str, operation: &str) -> Option<&DialectOperation> {
-        self.get(dialect)?.operations.iter().find(|candidate| candidate.id == operation)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -551,26 +548,27 @@ fn verify_function(
                 },
                 InstructionKind::Dialect { dialect, dialect_version, operation, attributes } => {
                     if let Some(descriptor) = dialects.get(dialect).filter(|descriptor| descriptor.contract_version == *dialect_version) {
-                        let Some(contract) = descriptor.operations.iter().find(|candidate| candidate.id == *operation) else {
+                        if let Some(contract) = descriptor.operations.iter().find(|candidate| candidate.id == *operation) {
+                            if operand_types != contract.operands {
+                                diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_OPERAND_TYPES", format!("dialect operation '{}.{}' expects operand types {:?}, received {:?}", dialect, operation, contract.operands, operand_types)));
+                            }
+                            for (name, kind) in &contract.required_attributes {
+                                match attributes.get(name) {
+                                    Some(value) if attribute_matches(value, *kind) => {}
+                                    Some(_) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_TYPE", format!("attribute '{}' for '{}.{}' has the wrong type", name, dialect, operation))),
+                                    None => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_MISSING", format!("attribute '{}' is required by '{}.{}'", name, dialect, operation))),
+                                }
+                            }
+                            for name in attributes.keys() {
+                                if !contract.required_attributes.contains_key(name) {
+                                    diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_UNKNOWN", format!("attribute '{}' is not declared by '{}.{}'", name, dialect, operation)));
+                                }
+                            }
+                            contract.result.clone()
+                        } else {
                             diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_OPERATION_UNKNOWN", format!("dialect operation '{}.{}' is not registered", dialect, operation)));
-                            continue;
-                        };
-                        if operand_types != contract.operands {
-                            diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_OPERAND_TYPES", format!("dialect operation '{}.{}' expects operand types {:?}, received {:?}", dialect, operation, contract.operands, operand_types)));
+                            None
                         }
-                        for (name, kind) in &contract.required_attributes {
-                            match attributes.get(name) {
-                                Some(value) if attribute_matches(value, *kind) => {}
-                                Some(_) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_TYPE", format!("attribute '{}' for '{}.{}' has the wrong type", name, dialect, operation))),
-                                None => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_MISSING", format!("attribute '{}' is required by '{}.{}'", name, dialect, operation))),
-                            }
-                        }
-                        for name in attributes.keys() {
-                            if !contract.required_attributes.contains_key(name) {
-                                diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_UNKNOWN", format!("attribute '{}' is not declared by '{}.{}'", name, dialect, operation)));
-                            }
-                        }
-                        contract.result.clone()
                     } else {
                         let code = if dialects.get(dialect).is_some() { "IR_DIALECT_VERSION_MISMATCH" } else { "IR_DIALECT_UNKNOWN" };
                         diagnostics.push(IrDiagnostic::instruction(function, block, index, code, format!("dialect '{}' version {} is not registered", dialect, dialect_version)));
