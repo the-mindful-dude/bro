@@ -336,3 +336,8 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Add bounded process-local operation audit history to the maintenance facade, queryable by operation ID without requiring an external sink; retain the injected sink as the host's durable audit integration point.
 - [x] Integrate the existing move recovery service into the maintenance facade with read-only single/all inspection and targeted/batch recovery, reusing provider reconciliation and journal cleanup semantics.
+
+
+## Maintenance contract hardening
+
+- [x] Restore journal backups by the exact opaque backup identifier returned from backup inventory, scoped to the operation ID; do not select a snapshot by schema version alone.
