@@ -183,7 +183,7 @@ pub trait MoveJournalMaintenance: MoveJournalStore {
         anyhow::bail!("journal store does not support backup inventory")
     }
 
-    fn restore_backup(&self, _operation_id: &str, _schema_version: u32) -> Result<JournalBackupRestoreReport> {
+    fn restore_backup(&self, _operation_id: &str, _backup_id: &str) -> Result<JournalBackupRestoreReport> {
         anyhow::bail!("journal store does not support backup restoration")
     }
 
