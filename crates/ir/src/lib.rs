@@ -569,6 +569,12 @@ mod tests {
             operands: vec![],
             source: None,
         });
+        block.instructions.push(Instruction {
+            result: Some(value("v.sum", IrType::I64)),
+            operation: InstructionKind::Constant { literal: Literal::I64(5) },
+            operands: vec![],
+            source: None,
+        });
         let diagnostics = module.verify();
         assert!(diagnostics.iter().any(|d| d.code == "IR_SSA_USE_BEFORE_DEF"));
         assert!(diagnostics.iter().any(|d| d.code == "IR_VALUE_ID_DUPLICATE"));
