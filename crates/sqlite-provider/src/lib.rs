@@ -134,9 +134,13 @@ impl SqliteProvider {
                 anyhow::ensure!(operation.request.inputs.is_empty(),
                     "SQLite create does not accept input resources");
                 if let Some(resource) = operation.request.parameters.get("resource") {
+                    anyhow::ensure!(!operation.request.parameters.contains_key("targets"),
+                        "SQLite create cannot combine 'resource' and 'targets' parameters");
                     let resource: ResourceDescriptor = serde_json::from_value(resource.clone())
                         .context("SQLite create parameter 'resource' must be a resource descriptor")?;
                     resource.validate()?;
+                    anyhow::ensure!(resource.provider.as_deref().is_none_or(|id| id == SQLITE_PROVIDER_ID),
+                        "SQLite provider cannot create a resource owned by another provider");
                 } else {
                     let targets = operation.request.parameters.get("targets")
                         .and_then(Value::as_array)
