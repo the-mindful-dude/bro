@@ -32,6 +32,18 @@ bro find file README.md ./src/
 bro list . where type = file and extension = rs
 ~~~
 
+
+The CLI uses a provider abstraction rather than embedding filesystem behavior in its command semantics. The filesystem provider remains the default. An optional persistent SQLite provider can be selected through configuration:
+
+~~~bash
+bro config set provider.backend sqlite
+bro config set provider.sqlite.path .bro/resources.sqlite
+bro create file records/main.json
+bro list .
+~~~
+
+The SQLite backend persists resource descriptors and payloads and transactionally records mutation idempotency and fencing state. Provider capability checks prevent unsupported operations from silently falling back to another backend. Filesystem-specific `recover` and `restore` commands remain filesystem-scoped; the provider-neutral recovery service is a separate host integration surface.
+
 See the [CLI reference](docs/CLI.md) and [command documentation](docs/commands/README.md).
 
 ## Development
