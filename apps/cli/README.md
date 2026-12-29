@@ -21,7 +21,7 @@ The CLI host defaults to the filesystem provider. A persistent SQLite provider c
 bro config set provider.backend sqlite
 bro config set provider.sqlite.path .bro/resources.sqlite
 bro create file records/one.json
-bro list .
+bro list records/
 ```
 
 The database path is resolved relative to the selected working directory unless it is absolute. The default SQLite path is `.bro/resources.sqlite`. Set `provider.backend` to `filesystem` to restore the default behavior.
