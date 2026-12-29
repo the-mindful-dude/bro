@@ -665,6 +665,14 @@ impl MoveRecoveryReport {
     }
 }
 
+/// Result of a recovery attempt coordinated through a lease store.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MoveRecoveryLeaseOutcome {
+    Missing,
+    Busy,
+    Recovered { lease: MoveRecoveryLease, attempt: MoveRecoveryAttempt },
+}
+
 /// Host-facing recovery service. It owns no persistence or provider state;
 /// both remain injected contracts. Single-operation methods support operator
 /// workflows without accidentally recovering unrelated journals.
@@ -693,6 +701,37 @@ impl<'a> MoveRecoveryService<'a> {
     pub fn recover(&self, operation_id: &str) -> anyhow::Result<Option<(String, MoveRecoveryAttempt)>> {
         let Some(inspection) = self.inspect(operation_id)? else { return Ok(None) };
         Ok(Some(reconcile_move_inspection(self.engine, self.store, inspection)))
+    }
+
+    /// Recover one operation while holding a host-owned lease.
+    ///
+    /// The lease is released after the attempt on both success and failure.
+    /// Hosts must pass a stable owner identity and a clock shared by their
+    /// coordination domain. The returned fencing token is available for
+    /// downstream provider enforcement and audit correlation.
+    pub fn recover_claimed(
+        &self,
+        operation_id: &str,
+        leases: &dyn MoveRecoveryLeaseStore,
+        owner_id: &str,
+        now_unix_ms: u128,
+        ttl_ms: u128,
+    ) -> anyhow::Result<MoveRecoveryLeaseOutcome> {
+        if self.store.load_pending(operation_id)?.is_none() {
+            return Ok(MoveRecoveryLeaseOutcome::Missing);
+        }
+        let Some(lease) = leases.acquire(operation_id, owner_id, now_unix_ms, ttl_ms)? else {
+            return Ok(MoveRecoveryLeaseOutcome::Busy);
+        };
+        let attempt = self.recover(operation_id);
+        let release = leases.release(&lease);
+        match (attempt, release) {
+            (Ok(Some((_, attempt))), Ok(_)) => Ok(MoveRecoveryLeaseOutcome::Recovered { lease, attempt }),
+            (Ok(None), Ok(_)) => Ok(MoveRecoveryLeaseOutcome::Missing),
+            (Err(error), Ok(_)) => Err(error),
+            (Ok(_), Err(error)) => Err(error.context("recovery completed but its lease could not be released")),
+            (Err(error), Err(release_error)) => Err(error.context(format!("recovery lease release also failed: {release_error:#}"))),
+        }
     }
 
     /// Recover all currently pending operations and return an aggregate report.
