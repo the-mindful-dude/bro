@@ -367,8 +367,19 @@ impl SqliteProvider {
                 params![key, logical_request, serde_json::to_string(&output)?],
             )?;
         }
+        #[cfg(test)]
+        crash_at_commit_boundary("before_commit");
         transaction.commit()?;
+        #[cfg(test)]
+        crash_at_commit_boundary("after_commit");
         Ok(output)
+    }
+}
+
+#[cfg(test)]
+fn crash_at_commit_boundary(stage: &str) {
+    if std::env::var("BRO_SQLITE_CRASH_AT").as_deref() == Ok(stage) {
+        std::process::abort();
     }
 }
 
@@ -451,6 +462,61 @@ mod tests {
             provider: SQLITE_PROVIDER_ID.to_owned(),
             request,
         })
+    }
+
+    #[test]
+    fn sqlite_provider_crash_child() -> anyhow::Result<()> {
+        let Ok(stage) = std::env::var("BRO_SQLITE_CRASH_CHILD_STAGE") else {
+            return Ok(());
+        };
+        let path = std::env::var_os("BRO_SQLITE_CRASH_CHILD_DATABASE")
+            .context("missing crash-test database path")?;
+        let provider = SqliteProvider::open(path)?;
+        run(&provider, OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("crash/record")?)?)
+            .with_idempotency_key("crash:create")
+            .with_fencing("crash:create", 7))?;
+        anyhow::bail!("crash injection at '{stage}' did not terminate the child");
+    }
+
+    #[test]
+    fn process_crash_at_sqlite_commit_boundaries_is_recoverable() -> anyhow::Result<()> {
+        use std::process::Command;
+
+        for (stage, should_commit) in [("before_commit", false), ("after_commit", true)] {
+            let directory = tempdir()?;
+            let path = directory.path().join("crash.sqlite");
+            let output = Command::new(std::env::current_exe()?)
+                .args(["--exact", "tests::sqlite_provider_crash_child", "--nocapture"])
+                .env("BRO_SQLITE_CRASH_CHILD_STAGE", stage)
+                .env("BRO_SQLITE_CRASH_CHILD_DATABASE", &path)
+                .env("BRO_SQLITE_CRASH_AT", stage)
+                .output()?;
+            anyhow::ensure!(!output.status.success(),
+                "crash child unexpectedly succeeded at {stage}: {}",
+                String::from_utf8_lossy(&output.stdout));
+            let reopened = SqliteProvider::open(&path)?;
+            let operation = PlannedOperation {
+                provider: SQLITE_PROVIDER_ID.to_owned(),
+                request: OperationRequest::new(OperationKind::Create)
+                    .with_parameter("resource", serde_json::to_value(resource("crash/record")?)?)
+                    .with_idempotency_key("crash:create")
+                    .with_fencing("crash:create", 7),
+            };
+            let status = reopened.operation_status(&operation)?;
+            let discovery = run(&reopened, OperationRequest::new(OperationKind::Discover))?;
+            if should_commit {
+                assert!(matches!(status, ProviderOperationStatus::Committed(_)),
+                    "committed operation missing after crash at {stage}");
+                assert_eq!(discovery.resources.len(), 1);
+                assert_eq!(discovery.resources[0].id, "crash/record");
+            } else {
+                assert!(matches!(status, ProviderOperationStatus::Unknown),
+                    "uncommitted operation unexpectedly visible after crash at {stage}");
+                assert!(discovery.resources.is_empty());
+            }
+        }
+        Ok(())
     }
 
     #[test]
