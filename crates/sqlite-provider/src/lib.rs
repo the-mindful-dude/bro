@@ -1,0 +1,602 @@
+//! Durable SQLite-backed resource provider.
+//!
+//! Resource metadata, opaque payloads, idempotency outcomes, and fencing
+//! generations share one SQLite transaction. SQLite's write lock serializes
+//! independent provider instances and processes using the same database file.
+
+use anyhow::{Context, bail};
+use provider::{
+    FencingToken, OperationKind, OperationRequest, PlannedOperation,
+    ProviderCapabilities, ProviderExecutionOutput, ProviderOperationStatus,
+    ResourcePayload, ResourceProvider,
+};
+use resource::ResourceDescriptor;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+pub const SQLITE_PROVIDER_ID: &str = "sqlite";
+const DATABASE_SCHEMA_VERSION: i64 = 1;
+
+/// A persistent provider whose mutation, idempotency record, and fencing state
+/// are committed atomically in one SQLite transaction.
+pub struct SqliteProvider {
+    path: PathBuf,
+    connection: Mutex<Connection>,
+}
+
+impl std::fmt::Debug for SqliteProvider {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("SqliteProvider").field("path", &self.path).finish_non_exhaustive()
+    }
+}
+
+impl SqliteProvider {
+    /// Open or create a durable database at `path`.
+    pub fn open(path: impl AsRef<Path>) -> anyhow::Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating SQLite provider directory '{}'", parent.display()))?;
+        }
+        let connection = Connection::open(&path)
+            .with_context(|| format!("opening SQLite provider database '{}'", path.display()))?;
+        Self::configure(connection, path)
+    }
+
+    fn configure(connection: Connection, path: PathBuf) -> anyhow::Result<Self> {
+        connection.busy_timeout(Duration::from_secs(10))?;
+        connection.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;
+             PRAGMA wal_autocheckpoint = 1000;"
+        )?;
+        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        anyhow::ensure!(
+            version <= DATABASE_SCHEMA_VERSION,
+            "SQLite provider database schema version {version} is newer than supported version {DATABASE_SCHEMA_VERSION}"
+        );
+        if version == 0 {
+            let transaction = connection.unchecked_transaction()?;
+            transaction.execute_batch(
+                "CREATE TABLE resources (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    descriptor_json TEXT NOT NULL,
+                    payload BLOB,
+                    media_type TEXT
+                 );
+                 CREATE TABLE idempotency (
+                    operation_key TEXT PRIMARY KEY NOT NULL,
+                    logical_request_json TEXT NOT NULL,
+                    output_json TEXT NOT NULL
+                 );
+                 CREATE TABLE fencing (
+                    scope TEXT PRIMARY KEY NOT NULL,
+                    highest_token INTEGER NOT NULL CHECK(highest_token > 0)
+                 );
+                 PRAGMA user_version = 1;"
+            )?;
+            transaction.commit()?;
+        }
+        Ok(Self { path, connection: Mutex::new(connection) })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn lock(&self) -> anyhow::Result<std::sync::MutexGuard<'_, Connection>> {
+        self.connection.lock().map_err(|_| anyhow::anyhow!("SQLite provider connection lock was poisoned"))
+    }
+
+    fn logical_request(request: &OperationRequest) -> anyhow::Result<String> {
+        let mut logical = request.clone();
+        logical.idempotency_key = None;
+        logical.fencing = None;
+        Ok(serde_json::to_string(&logical)?)
+    }
+
+    fn validate_operation(&self, operation: &PlannedOperation) -> anyhow::Result<()> {
+        anyhow::ensure!(operation.provider == SQLITE_PROVIDER_ID,
+            "SQLite provider received operation assigned to '{}'", operation.provider);
+        for resource in &operation.request.inputs {
+            resource.validate()?;
+            anyhow::ensure!(resource.provider.as_deref() == Some(SQLITE_PROVIDER_ID),
+                "SQLite provider cannot operate on resource '{}' owned by {:?}",
+                resource.id, resource.provider);
+        }
+        let mut identities = std::collections::BTreeSet::new();
+        for resource in &operation.request.inputs {
+            anyhow::ensure!(identities.insert(resource.id.as_str()),
+                "SQLite provider received duplicate input resource '{}'", resource.id);
+        }
+        match operation.request.kind {
+            OperationKind::Discover | OperationKind::Create => {
+                anyhow::ensure!(operation.request.inputs.is_empty(),
+                    "SQLite '{}' does not accept input resources", operation.request.kind.as_str());
+            }
+            OperationKind::Read | OperationKind::Delete | OperationKind::Write => {
+                anyhow::ensure!(!operation.request.inputs.is_empty(),
+                    "SQLite '{}' requires at least one input resource", operation.request.kind.as_str());
+            }
+            OperationKind::Copy | OperationKind::Move => {
+                anyhow::ensure!(operation.request.inputs.len() == 1,
+                    "SQLite '{}' requires exactly one input resource", operation.request.kind.as_str());
+                let new_id = operation.request.parameters.get("new_id")
+                    .and_then(Value::as_str).context("SQLite copy/move requires string parameter 'new_id'")?;
+                anyhow::ensure!(!new_id.trim().is_empty(), "SQLite copy/move parameter 'new_id' cannot be empty");
+            }
+            OperationKind::Search => bail!("SQLite provider does not implement search"),
+        }
+        if let Some(location) = operation.request.parameters.get("location") {
+            anyhow::ensure!(location.as_str().is_some_and(|value| !value.trim().is_empty()),
+                "SQLite write parameter 'location' must be a non-empty string");
+        }
+        if let Some(attributes) = operation.request.parameters.get("attributes") {
+            anyhow::ensure!(attributes.is_object(), "SQLite write parameter 'attributes' must be an object");
+        }
+        for payload in &operation.request.payloads {
+            payload.validate()?;
+            anyhow::ensure!(operation.request.kind == OperationKind::Write,
+                "SQLite content payloads are only supported on Write");
+            anyhow::ensure!(operation.request.inputs.iter().any(|resource| resource.id == payload.resource_id),
+                "SQLite payload resource '{}' is not an operation input", payload.resource_id);
+        }
+        if let Some(fencing) = &operation.request.fencing {
+            anyhow::ensure!(!fencing.scope.trim().is_empty() && fencing.token > 0,
+                "SQLite fencing token requires a non-empty scope and positive generation");
+        }
+        if let Some(key) = &operation.request.idempotency_key {
+            anyhow::ensure!(!key.trim().is_empty(), "SQLite idempotency key cannot be empty");
+        }
+        Ok(())
+    }
+
+    fn load_resource(transaction: &Transaction<'_>, id: &str) -> anyhow::Result<(ResourceDescriptor, Option<Vec<u8>>, Option<String>)> {
+        let record = transaction.query_row(
+            "SELECT descriptor_json, payload, media_type FROM resources WHERE id = ?1",
+            [id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<Vec<u8>>>(1)?, row.get::<_, Option<String>>(2)?)),
+        ).optional()?.with_context(|| format!("SQLite resource '{id}' does not exist"))?;
+        let descriptor = serde_json::from_str(&record.0)
+            .with_context(|| format!("decoding SQLite resource '{id}'"))?;
+        Ok((descriptor, record.1, record.2))
+    }
+
+    fn save_resource(
+        transaction: &Transaction<'_>,
+        resource: &ResourceDescriptor,
+        payload: Option<&[u8]>,
+        media_type: Option<&str>,
+    ) -> anyhow::Result<()> {
+        resource.validate()?;
+        let encoded = serde_json::to_string(resource)?;
+        transaction.execute(
+            "INSERT INTO resources(id, descriptor_json, payload, media_type)
+             VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET
+               descriptor_json = excluded.descriptor_json,
+               payload = COALESCE(excluded.payload, resources.payload),
+               media_type = COALESCE(excluded.media_type, resources.media_type)",
+            params![resource.id, encoded, payload, media_type],
+        )?;
+        Ok(())
+    }
+
+    fn apply(transaction: &Transaction<'_>, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
+        let mut output = ProviderExecutionOutput::default();
+        match operation.request.kind {
+            OperationKind::Discover => {
+                let mut statement = transaction.prepare("SELECT descriptor_json FROM resources ORDER BY id")?;
+                let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+                for row in rows {
+                    output.resources.push(serde_json::from_str(&row?)?);
+                }
+            }
+            OperationKind::Create => {
+                let value = operation.request.parameters.get("resource")
+                    .context("SQLite create requires parameter 'resource'")?;
+                let mut resource: ResourceDescriptor = serde_json::from_value(value.clone())
+                    .context("SQLite create parameter 'resource' must be a resource descriptor")?;
+                anyhow::ensure!(resource.provider.as_deref().is_none_or(|id| id == SQLITE_PROVIDER_ID),
+                    "SQLite provider cannot create a resource owned by another provider");
+                resource.provider = Some(SQLITE_PROVIDER_ID.to_owned());
+                resource.validate()?;
+                Self::save_resource(transaction, &resource, None, None)?;
+                output.resources.push(resource);
+            }
+            OperationKind::Read => {
+                for input in &operation.request.inputs {
+                    let (resource, bytes, media_type) = Self::load_resource(transaction, &input.id)?;
+                    output.resources.push(resource.clone());
+                    if let Some(bytes) = bytes {
+                        output.payloads.push(ResourcePayload::new(resource.id, bytes)?
+                            .with_optional_media_type(media_type)?);
+                    }
+                }
+            }
+            OperationKind::Copy => {
+                let input = &operation.request.inputs[0];
+                let (mut resource, payload, media_type) = Self::load_resource(transaction, &input.id)?;
+                let new_id = operation.request.parameters["new_id"].as_str().expect("validated string").to_owned();
+                resource.id = new_id;
+                if let Some(location) = operation.request.parameters.get("new_location") {
+                    let location = location.as_str().context("SQLite copy parameter 'new_location' must be a string")?;
+                    anyhow::ensure!(!location.trim().is_empty(), "SQLite copy parameter 'new_location' cannot be empty");
+                    resource.location = Some(location.to_owned());
+                }
+                Self::save_resource(transaction, &resource, payload.as_deref(), media_type.as_deref())?;
+                output.resources.push(resource);
+            }
+            OperationKind::Move => {
+                let input = &operation.request.inputs[0];
+                let (mut resource, payload, media_type) = Self::load_resource(transaction, &input.id)?;
+                let new_id = operation.request.parameters["new_id"].as_str().expect("validated string").to_owned();
+                resource.id = new_id;
+                if let Some(location) = operation.request.parameters.get("new_location") {
+                    let location = location.as_str().context("SQLite move parameter 'new_location' must be a string")?;
+                    anyhow::ensure!(!location.trim().is_empty(), "SQLite move parameter 'new_location' cannot be empty");
+                    resource.location = Some(location.to_owned());
+                }
+                if resource.id != input.id {
+                    transaction.execute("DELETE FROM resources WHERE id = ?1", [&input.id])?;
+                }
+                Self::save_resource(transaction, &resource, payload.as_deref(), media_type.as_deref())?;
+                output.resources.push(resource);
+            }
+            OperationKind::Delete => {
+                for input in &operation.request.inputs {
+                    let (resource, _, _) = Self::load_resource(transaction, &input.id)?;
+                    output.resources.push(resource);
+                }
+                for resource in &output.resources {
+                    transaction.execute("DELETE FROM resources WHERE id = ?1", [&resource.id])?;
+                }
+            }
+            OperationKind::Write => {
+                let attributes = operation.request.parameters.get("attributes").and_then(Value::as_object);
+                let location = operation.request.parameters.get("location").and_then(Value::as_str);
+                for input in &operation.request.inputs {
+                    let (mut resource, _, _) = Self::load_resource(transaction, &input.id)?;
+                    if let Some(attributes) = attributes {
+                        for (key, value) in attributes {
+                            resource.attributes.insert(key.clone(), value.clone());
+                        }
+                    }
+                    if let Some(location) = location {
+                        resource.location = Some(location.to_owned());
+                    }
+                    resource.validate()?;
+                    let payload = operation.request.payloads.iter().find(|payload| payload.resource_id == resource.id);
+                    Self::save_resource(transaction, &resource, payload.map(|payload| payload.bytes.as_slice()), payload.and_then(|payload| payload.media_type.as_deref()))?;
+                    if let Some(payload) = payload {
+                        output.payloads.push(payload.clone());
+                    }
+                    output.resources.push(resource);
+                }
+            }
+            OperationKind::Search => bail!("SQLite provider does not implement search"),
+        }
+        Ok(output)
+    }
+
+    fn execute_transaction(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
+        self.validate_operation(operation)?;
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        if let Some(fencing) = &operation.request.fencing {
+            let highest: Option<i64> = transaction.query_row(
+                "SELECT highest_token FROM fencing WHERE scope = ?1",
+                [&fencing.scope],
+                |row| row.get(0),
+            ).optional()?;
+            let highest = highest.unwrap_or(0);
+            let requested = i64::try_from(fencing.token).context("SQLite fencing token exceeds signed 64-bit storage")?;
+            anyhow::ensure!(requested >= highest,
+                "stale fencing token {} for scope '{}' (highest accepted token is {})",
+                requested, fencing.scope, highest);
+            if requested > highest {
+                transaction.execute(
+                    "INSERT INTO fencing(scope, highest_token) VALUES(?1, ?2)
+                     ON CONFLICT(scope) DO UPDATE SET highest_token = excluded.highest_token",
+                    params![fencing.scope, requested],
+                )?;
+            }
+        }
+
+        let logical_request = Self::logical_request(&operation.request)?;
+        if let Some(key) = operation.request.idempotency_key.as_deref() {
+            let cached: Option<(String, String)> = transaction.query_row(
+                "SELECT logical_request_json, output_json FROM idempotency WHERE operation_key = ?1",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+            if let Some((cached_request, cached_output)) = cached {
+                anyhow::ensure!(cached_request == logical_request,
+                    "idempotency key '{key}' was already used for a different logical request");
+                let output: ProviderExecutionOutput = serde_json::from_str(&cached_output)?;
+                transaction.commit()?;
+                return Ok(output);
+            }
+        }
+
+        transaction.execute_batch("SAVEPOINT mutation")?;
+        let output = match Self::apply(&transaction, operation) {
+            Ok(output) => output,
+            Err(error) => {
+                transaction.execute_batch("ROLLBACK TO mutation; RELEASE mutation")?;
+                if operation.request.fencing.is_some() {
+                    transaction.commit()?;
+                } else {
+                    transaction.rollback()?;
+                }
+                return Err(error);
+            }
+        };
+        transaction.execute_batch("RELEASE mutation")?;
+
+        if let Some(key) = operation.request.idempotency_key.as_deref() {
+            transaction.execute(
+                "INSERT INTO idempotency(operation_key, logical_request_json, output_json)
+                 VALUES(?1, ?2, ?3)",
+                params![key, logical_request, serde_json::to_string(&output)?],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(output)
+    }
+}
+
+impl ResourceProvider for SqliteProvider {
+    fn id(&self) -> &str { SQLITE_PROVIDER_ID }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        let mut capabilities = ProviderCapabilities::new([
+            OperationKind::Discover, OperationKind::Read, OperationKind::Create,
+            OperationKind::Copy, OperationKind::Move, OperationKind::Delete, OperationKind::Write,
+        ]).with_payload_write();
+        for kind in [OperationKind::Create, OperationKind::Copy, OperationKind::Move, OperationKind::Delete, OperationKind::Write] {
+            capabilities = capabilities.with_durable_idempotency(kind).with_durable_fencing(kind);
+        }
+        capabilities
+    }
+
+    fn validate(&self, operation: &PlannedOperation) -> anyhow::Result<()> {
+        self.validate_operation(operation)
+    }
+
+    fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
+        Ok(self.execute_transaction(operation)?.resources)
+    }
+
+    fn execute_with_data(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
+        self.execute_transaction(operation)
+    }
+
+    fn operation_status(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderOperationStatus> {
+        self.validate_operation(operation)?;
+        let key = operation.request.idempotency_key.as_deref()
+            .context("SQLite operation status requires an idempotency key")?;
+        let logical_request = Self::logical_request(&operation.request)?;
+        let connection = self.lock()?;
+        let cached: Option<(String, String)> = connection.query_row(
+            "SELECT logical_request_json, output_json FROM idempotency WHERE operation_key = ?1",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        match cached {
+            Some((cached_request, output)) => {
+                anyhow::ensure!(cached_request == logical_request,
+                    "idempotency key '{key}' was already used for a different logical request");
+                Ok(ProviderOperationStatus::Committed(serde_json::from_str(&output)?))
+            }
+            None => Ok(ProviderOperationStatus::Unknown),
+        }
+    }
+}
+
+trait OptionalMediaType {
+    fn with_optional_media_type(self, media_type: Option<String>) -> anyhow::Result<Self>
+    where Self: Sized;
+}
+
+impl OptionalMediaType for ResourcePayload {
+    fn with_optional_media_type(self, media_type: Option<String>) -> anyhow::Result<Self> {
+        match media_type {
+            Some(media_type) => self.with_media_type(media_type),
+            None => Ok(self),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use provider::{
+        ExecutionPlan, ProviderRegistry, plan_operation,
+        restart_testing::run_provider_restart_conformance,
+    };
+    use std::sync::Arc;
+    use tempfile::tempdir;
+
+    fn resource(id: &str) -> anyhow::Result<ResourceDescriptor> {
+        ResourceDescriptor::new(id, "record", Some(format!("sqlite://{id}")))
+            .map(|resource| resource.with_attribute("status", "new"))
+    }
+
+    fn execute(provider: &SqliteProvider, request: OperationRequest) -> anyhow::Result<ProviderExecutionOutput> {
+        let step = plan_operation(provider, request)?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(step);
+        let mut registry = ProviderRegistry::new();
+        registry.register(Arc::new(SqliteProvider::open(provider.path())?))?;
+        registry.execute(&plan).map(|results| {
+            let result = results.into_iter().next().expect("one plan step");
+            ProviderExecutionOutput { resources: result.output, payloads: result.payloads, metadata: result.metadata }
+        })
+    }
+
+    #[test]
+    fn durable_mutation_idempotency_and_fencing_survive_reopen() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let path = directory.path().join("resources.sqlite");
+        let provider = SqliteProvider::open(&path)?;
+        let initial = resource("records/1")?;
+        let created = provider.execute_with_data(&PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(initial)?),
+        })?;
+        let request = OperationRequest::new(OperationKind::Delete)
+            .with_inputs(created.resources)
+            .with_idempotency_key("restart:delete:1")
+            .with_fencing("restart:delete", 10);
+        let factory_path = path.clone();
+        let report = run_provider_restart_conformance(
+            || Ok(Arc::new(SqliteProvider::open(&factory_path)?) as Arc<dyn ResourceProvider>),
+            request,
+            "restart:delete",
+            10,
+        )?;
+        assert!(report.recovered_original_result);
+        assert!(report.stale_token_rejected);
+        let reopened = SqliteProvider::open(&path)?;
+        assert!(reopened.execute_with_data(&PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Read)
+                .with_inputs([resource("records/1")?.with_provider(SQLITE_PROVIDER_ID)]),
+        }).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_fenced_mutation_persists_generation_without_partial_resource_changes() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let path = directory.path().join("resources.sqlite");
+        let provider = SqliteProvider::open(&path)?;
+        let initial = resource("records/1")?.with_provider(SQLITE_PROVIDER_ID);
+        let create = PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(&initial)?),
+        };
+        provider.execute_with_data(&create)?;
+        let failed = PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Move)
+                .with_inputs([initial.clone()])
+                .with_parameter("new_id", "records/missing-target")
+                .with_fencing("scope", 20),
+        };
+        // Force a transactional failure by colliding with an existing resource.
+        let second = resource("records/2")?.with_provider(SQLITE_PROVIDER_ID);
+        provider.execute_with_data(&PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(second)?),
+        })?;
+        let collision = PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Move)
+                .with_inputs([initial.clone()])
+                .with_parameter("new_id", "records/2")
+                .with_fencing("scope", 20),
+        };
+        assert!(provider.execute_with_data(&collision).is_err());
+        let stale = PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Delete)
+                .with_inputs([initial])
+                .with_fencing("scope", 19),
+        };
+        assert!(provider.execute_with_data(&stale).unwrap_err().to_string().contains("stale fencing token"));
+        let read = PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Read)
+                .with_inputs([resource("records/1")?.with_provider(SQLITE_PROVIDER_ID)]),
+        };
+        assert_eq!(provider.execute_with_data(&read)?.resources.len(), 1);
+        let _ = failed;
+        Ok(())
+    }
+
+    #[test]
+    fn independent_connections_serialize_duplicate_idempotent_mutations() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let path = directory.path().join("resources.sqlite");
+        let seed = SqliteProvider::open(&path)?;
+        let initial = resource("records/1")?;
+        seed.execute_with_data(&PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(initial.clone())?),
+        })?;
+        drop(seed);
+
+        let mut workers = Vec::new();
+        for _ in 0..8 {
+            let path = path.clone();
+            let input = initial.clone().with_provider(SQLITE_PROVIDER_ID);
+            workers.push(std::thread::spawn(move || -> anyhow::Result<ProviderExecutionOutput> {
+                let provider = SqliteProvider::open(path)?;
+                let operation = PlannedOperation {
+                    provider: SQLITE_PROVIDER_ID.to_owned(),
+                    request: OperationRequest::new(OperationKind::Delete)
+                        .with_inputs([input])
+                        .with_idempotency_key("concurrent:delete")
+                        .with_fencing("concurrent", 5),
+                };
+                provider.execute_with_data(&operation)
+            }));
+        }
+        let results = workers.into_iter().map(|worker| worker.join().expect("worker thread")).collect::<anyhow::Result<Vec<_>>>()?;
+        assert!(results.iter().all(|result| result == &results[0]));
+        let reopened = SqliteProvider::open(&path)?;
+        let status = reopened.operation_status(&PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Delete)
+                .with_inputs([initial.with_provider(SQLITE_PROVIDER_ID)])
+                .with_idempotency_key("concurrent:delete")
+                .with_fencing("concurrent", 5),
+        })?;
+        assert!(matches!(status, ProviderOperationStatus::Committed(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn payload_bytes_are_committed_and_restored_with_resource() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let path = directory.path().join("resources.sqlite");
+        let provider = SqliteProvider::open(&path)?;
+        let initial = resource("objects/1")?;
+        let created = provider.execute_with_data(&PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(initial)?),
+        })?;
+        let payload = ResourcePayload::new("objects/1", vec![0, 255, 1, 2])?
+            .with_media_type("application/octet-stream")?;
+        let write = PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Write)
+                .with_inputs(created.resources)
+                .with_payloads([payload])
+                .with_idempotency_key("payload:write"),
+        };
+        provider.execute_with_data(&write)?;
+        drop(provider);
+        let reopened = SqliteProvider::open(&path)?;
+        let read = reopened.execute_with_data(&PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Read)
+                .with_inputs([resource("objects/1")?.with_provider(SQLITE_PROVIDER_ID)]),
+        })?;
+        assert_eq!(read.payloads[0].bytes, vec![0, 255, 1, 2]);
+        assert_eq!(read.payloads[0].media_type.as_deref(), Some("application/octet-stream"));
+        Ok(())
+    }
+}
