@@ -63,6 +63,10 @@ where
     let provider_id = first_provider.id().trim().to_owned();
     anyhow::ensure!(!provider_id.is_empty(), "provider identifier cannot be empty");
     let operation = request.kind;
+    anyhow::ensure!(
+        matches!(operation, OperationKind::Create | OperationKind::Copy | OperationKind::Move | OperationKind::Delete | OperationKind::Write),
+        "restart conformance requires a mutating operation"
+    );
     let capabilities: ProviderCapabilities = first_provider.capabilities();
     anyhow::ensure!(capabilities.supports(operation), "provider '{}' does not advertise '{}'", provider_id, operation.as_str());
     anyhow::ensure!(capabilities.supports_idempotency(operation), "provider '{}' does not advertise idempotency for '{}'", provider_id, operation.as_str());
@@ -80,10 +84,15 @@ where
 
     let initial = execute(&first_provider, initial_token)
         .context("initial durable provider mutation failed")?;
+    anyhow::ensure!(initial.len() == 1, "provider '{}' returned {} step results for one conformance operation", provider_id, initial.len());
     drop(first_provider);
 
     let reopened = provider_factory().context("reopening provider after simulated restart")?;
     anyhow::ensure!(reopened.id().trim() == provider_id, "provider factory changed identity after restart");
+    let reopened_capabilities = reopened.capabilities();
+    anyhow::ensure!(reopened_capabilities.supports(operation), "reopened provider no longer advertises '{}'", operation.as_str());
+    anyhow::ensure!(reopened_capabilities.supports_idempotency(operation), "reopened provider no longer advertises idempotency for '{}'", operation.as_str());
+    anyhow::ensure!(reopened_capabilities.supports_fencing(operation), "reopened provider no longer advertises fencing for '{}'", operation.as_str());
     let mut status_request = request.clone();
     status_request.fencing = Some(crate::FencingToken { scope: scope.clone(), token: initial_token });
     let status_operation = PlannedOperation { provider: provider_id.clone(), request: status_request };
@@ -147,6 +156,24 @@ mod tests {
             .with_idempotency_key("restart-check:delete");
         let result = run_provider_restart_conformance(memory_provider_with_seed, request, "restart-check", 10);
         assert!(result.unwrap_err().to_string().contains("lost its idempotency record across restart"));
+    }
+
+    #[test]
+    fn restart_suite_rejects_read_operations_before_opening_provider() {
+        let opened = std::sync::atomic::AtomicUsize::new(0);
+        let request = OperationRequest::new(OperationKind::Read)
+            .with_idempotency_key("restart-check:read");
+        let result = run_provider_restart_conformance(
+            || {
+                opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                memory_provider_with_seed()
+            },
+            request,
+            "restart-check",
+            10,
+        );
+        assert!(result.unwrap_err().to_string().contains("requires a mutating operation"));
+        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]
