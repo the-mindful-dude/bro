@@ -49,7 +49,7 @@ The existing compiler backend registry is also an initial compiler contract, not
 
 ## Semantic ProgramIR ownership
 
-The target `ir` package must define Bro owned structures for the semantics Bro actually supports. The initial scope should be deliberately bounded and executable, not an aspirational universal AST.
+The `ir` package now defines Bro-owned structures for an intentionally bounded, executable semantic subset. It is not an aspirational universal AST. The initial contract is versioned as schema 1 and includes modules, function signatures, primitive and namespaced named types, typed SSA values, block parameters, constants, numeric addition, equality, direct calls, branch/conditional-branch/return terminators, and source spans.
 
 The core should evolve through explicit, versioned concepts:
 
@@ -73,7 +73,7 @@ A dialect contributes explicit operations, types, attributes, verifiers, and int
 
 Composition describes how independently authored units connect. Semantic IR describes the operations and meaning inside a unit. Keep them separate so component graphs do not become a catch all program AST and so a language can lower a single module without requiring a composition graph.
 
-The target `composition` package owns component graphs, ports, bindings, dependency resolution, and cross unit boundary contracts. The target `ir` package owns semantic operations and types. They communicate through documented, versioned contracts.
+The target `composition` package owns component graphs, ports, bindings, dependency resolution, and cross unit boundary contracts. The `ir` package owns semantic operations and types. They communicate through documented, versioned contracts.
 
 ## Lowering and verification
 
@@ -87,6 +87,10 @@ A component boundary must declare a real mechanism. Serialization requires a nam
 
 A port name and scalar type alone do not establish interoperability. Cross language compatibility is a checked contract, not an assumption.
 
+## Frontend lowering boundary
+
+`LanguageFrontend::lower` is the optional source-to-ProgramIR contract. A frontend that cannot preserve its source semantics must return an explicit unsupported error; it must not fabricate a partial module. `LanguageProfile::lower` invokes the selected frontend and runs the IR verifier before returning the module. The built-in Bro command frontend currently does not implement general-purpose lowering, while independent frontends can implement the hook. This keeps command-language support honest and establishes the same target contract for future general-purpose languages.
+
 ## Package extraction rule
 
-Do not create empty `ir`, `composition`, or `compiler` packages just to satisfy a diagram. Extract each responsibility when its first complete implementation and tests can move together. During transition, mark the current implementation location honestly in package READMEs and this document. The architecture target and current implementation must never be confused.
+The `ir` package is now implemented and tested; do not duplicate its types in `language` or `compiler`. The composition and compiler responsibilities remain transitional until their first complete implementations and tests can move together. The architecture target and current implementation must never be confused.
