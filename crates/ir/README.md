@@ -14,6 +14,8 @@ This crate is deliberately independent of source-language syntax, composition gr
 - Function-wide SSA identity uniqueness and explicit edge arguments for values crossing basic-block boundaries.
 - Verification of symbol uniqueness, block/value identity, SSA use-before-definition, operand/result types, call signatures, branch arguments, return types, and declared effect requirements.
 - A versioned dialect registry with namespaced operation IDs, exact operand/result contracts, typed required attributes, and per-operation effect requirements.
+- A deterministic transformation pass manager with versioned pass descriptors, dialect preflight, verification before and after each pass, and rejection of invalid candidate output.
+- A built-in constant-folding pass for same-block integer and finite floating-point additions; integer folding uses the schema's wrapping arithmetic semantics.
 - Explicit dialect version identity on each dialect instruction; verification, canonical serialization, and JSON decoding accept an injected registry and reject unknown dialects, operations, versions, or attributes.
 - Versioned JSON serialization and deterministic serialization of a fixed in-memory module.
 
