@@ -48,6 +48,16 @@ impl OperationKind {
 }
 
 /// Immutable set of operations advertised by a provider.
+/// Durability boundary guaranteed by a provider capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderGuaranteeDurability {
+    /// State is protected only while this provider instance/process remains alive.
+    ProcessLocal,
+    /// State survives provider reconstruction and process restart.
+    RestartSafe,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderCapabilities {
     operations: BTreeSet<OperationKind>,
@@ -57,11 +67,22 @@ pub struct ProviderCapabilities {
     idempotent_operations: BTreeSet<OperationKind>,
     #[serde(default)]
     fenced_operations: BTreeSet<OperationKind>,
+    #[serde(default)]
+    restart_safe_idempotency: BTreeSet<OperationKind>,
+    #[serde(default)]
+    restart_safe_fencing: BTreeSet<OperationKind>,
 }
 
 impl ProviderCapabilities {
     pub fn new(operations: impl IntoIterator<Item = OperationKind>) -> Self {
-        Self { operations: operations.into_iter().collect(), payload_write: false, idempotent_operations: BTreeSet::new(), fenced_operations: BTreeSet::new() }
+        Self {
+            operations: operations.into_iter().collect(),
+            payload_write: false,
+            idempotent_operations: BTreeSet::new(),
+            fenced_operations: BTreeSet::new(),
+            restart_safe_idempotency: BTreeSet::new(),
+            restart_safe_fencing: BTreeSet::new(),
+        }
     }
 
     pub fn supports(&self, operation: OperationKind) -> bool {
@@ -84,12 +105,49 @@ impl ProviderCapabilities {
         self.idempotent_operations.contains(&operation)
     }
 
+    /// Upgrade an idempotency guarantee to survive provider reconstruction and restart.
+    /// This must only be used when the mutation and idempotency result share one
+    /// atomic durable commit boundary.
+    pub fn with_durable_idempotency(mut self, operation: OperationKind) -> Self {
+        self.idempotent_operations.insert(operation);
+        self.restart_safe_idempotency.insert(operation);
+        self
+    }
+
+    pub fn idempotency_durability(&self, operation: OperationKind) -> Option<ProviderGuaranteeDurability> {
+        if self.restart_safe_idempotency.contains(&operation) {
+            Some(ProviderGuaranteeDurability::RestartSafe)
+        } else if self.idempotent_operations.contains(&operation) {
+            Some(ProviderGuaranteeDurability::ProcessLocal)
+        } else {
+            None
+        }
+    }
+
     /// Advertise atomic enforcement of monotonic fencing tokens for an operation kind.
     pub fn with_fencing(mut self, operation: OperationKind) -> Self {
         self.fenced_operations.insert(operation); self
     }
     pub fn supports_fencing(&self, operation: OperationKind) -> bool {
         self.fenced_operations.contains(&operation)
+    }
+
+    /// Upgrade fencing enforcement to survive provider reconstruction and restart.
+    /// The generation record must be committed atomically with the protected mutation.
+    pub fn with_durable_fencing(mut self, operation: OperationKind) -> Self {
+        self.fenced_operations.insert(operation);
+        self.restart_safe_fencing.insert(operation);
+        self
+    }
+
+    pub fn fencing_durability(&self, operation: OperationKind) -> Option<ProviderGuaranteeDurability> {
+        if self.restart_safe_fencing.contains(&operation) {
+            Some(ProviderGuaranteeDurability::RestartSafe)
+        } else if self.fenced_operations.contains(&operation) {
+            Some(ProviderGuaranteeDurability::ProcessLocal)
+        } else {
+            None
+        }
     }
 
     pub fn operations(&self) -> impl Iterator<Item = OperationKind> + '_ {
