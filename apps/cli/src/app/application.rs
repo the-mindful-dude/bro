@@ -1007,6 +1007,7 @@ mod configuration_adapter_registry_tests {
     #[test]
     fn configured_sqlite_backend_executes_and_persists_cli_resource_operations() -> anyhow::Result<()> {
         use crate::cli::command::Cli;
+        use clap::Parser;
         use platform::execution::ExecutionEngine;
         use platform::provider::{ExecutionPlan, OperationKind, OperationRequest, PlannedOperation};
 
