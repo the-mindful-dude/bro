@@ -325,3 +325,7 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add versioned maintenance capability discovery and advertise supported filesystem-journal operations.
 - [x] Make single-record migration idempotent for already-current journals while preserving missing/invalid-record errors.
 - [x] Test full capability advertisement, no-op migration, and empty capabilities for stores without maintenance support.
+
+
+- [x] Add operation-scoped journal inspection, current-schema verification, and migration preview methods to the host maintenance service.
+- [x] Test valid lookup, missing operation, non-current verification rejection, and targeted migration preview.

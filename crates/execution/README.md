@@ -81,3 +81,6 @@ The maintenance facade also exposes explicit single-record and batch schema migr
 
 
 Maintenance capability discovery is explicit and versioned. `MoveJournalMaintenance::capabilities()` returns a contract version and the supported operations; unsupported stores return an empty capability set. Hosts should check this declaration before presenting or dispatching optional maintenance actions. Single-record migration is idempotent: an existing current-schema record returns a no-op result, while a missing or invalid record remains an error.
+
+
+For operational tooling, the service also provides operation-scoped `inspect_operation`, `verify_operation`, and `preview_migration` methods. These return a single operation's state, reject verification unless the record is current and valid, and avoid requiring hosts to filter store-wide reports. Missing records are distinguishable from unsupported maintenance capabilities.
