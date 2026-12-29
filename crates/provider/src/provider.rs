@@ -1066,4 +1066,53 @@ mod tests {
         assert!(plan.validate().unwrap_err().to_string().contains("empty fencing scope"));
     }
 
+
+    #[test]
+    fn provider_guarantee_durability_is_explicit_and_backward_compatible() -> anyhow::Result<()> {
+        let process_local = ProviderCapabilities::new([OperationKind::Delete])
+            .with_idempotency(OperationKind::Delete)
+            .with_fencing(OperationKind::Delete);
+        assert_eq!(
+            process_local.idempotency_durability(OperationKind::Delete),
+            Some(ProviderGuaranteeDurability::ProcessLocal)
+        );
+        assert_eq!(
+            process_local.fencing_durability(OperationKind::Delete),
+            Some(ProviderGuaranteeDurability::ProcessLocal)
+        );
+
+        let restart_safe = ProviderCapabilities::new([OperationKind::Delete])
+            .with_durable_idempotency(OperationKind::Delete)
+            .with_durable_fencing(OperationKind::Delete);
+        assert_eq!(
+            restart_safe.idempotency_durability(OperationKind::Delete),
+            Some(ProviderGuaranteeDurability::RestartSafe)
+        );
+        assert_eq!(
+            restart_safe.fencing_durability(OperationKind::Delete),
+            Some(ProviderGuaranteeDurability::RestartSafe)
+        );
+        let decoded: ProviderCapabilities = serde_json::from_str(&serde_json::to_string(&restart_safe)?)?;
+        assert_eq!(decoded, restart_safe);
+
+        // Serialized capabilities from the previous contract omit the new
+        // durability fields and remain process-local rather than being upgraded.
+        let legacy = serde_json::json!({
+            "operations": ["delete"],
+            "payload_write": false,
+            "idempotent_operations": ["delete"],
+            "fenced_operations": ["delete"]
+        });
+        let decoded: ProviderCapabilities = serde_json::from_value(legacy)?;
+        assert_eq!(
+            decoded.idempotency_durability(OperationKind::Delete),
+            Some(ProviderGuaranteeDurability::ProcessLocal)
+        );
+        assert_eq!(
+            decoded.fencing_durability(OperationKind::Delete),
+            Some(ProviderGuaranteeDurability::ProcessLocal)
+        );
+        Ok(())
+    }
+
 }
