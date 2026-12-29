@@ -350,4 +350,4 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Implement durable filesystem lease records using cross-process locking, atomic publication, and directory synchronization.
 - [x] Integrate claimed recovery into MoveRecoveryService with explicit Missing/Busy/Recovered outcomes and release handling.
 - [x] Test lease expiry, renewal, stale-owner rejection, token monotonicity after release, and concurrent acquisition across independent filesystem store instances.
-- [ ] Add fencing-token propagation/enforcement at provider mutation boundaries before claiming protection against paused workers whose lease expires during an in-flight operation.
+- [x] Add provider capability negotiation and validated fencing-token propagation to claimed source deletion; reject unsupported providers before mutation and enforce monotonic generations in the reference MemoryProvider. Persistent providers must implement atomic durable fencing at their own mutation boundary before relying on multi-host recovery.
