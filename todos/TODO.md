@@ -410,6 +410,8 @@ Implementation: [e672c6e](https://github.com/the-mindful-dude/bro/commit/e672c6e
 - [x] Configure the SQLite database path independently of the current working directory, resolving relative paths against the selected CLI working directory.
 - [x] Route standalone commands and pipeline execution through the configured host factory.
 - [x] Add CLI-level integration tests that create resources through the configured SQLite backend using the validated language invocation path, reopen the database, and discover the persisted resource.
+- [x] Align SQLite copy/move destination and text-write payload handling with generic CLI requests; reject non-permanent CLI deletion until a non-filesystem recovery journal is configured.
+- [x] Exercise the SQLite CLI create/write/copy/move/read/permanent-delete lifecycle end to end, including payload preservation and no implicit filesystem fallback.
 - [x] Align SQLite Create with the provider-neutral CLI contract: accept multiple opaque `targets` and optional provider-defined `kind`, while retaining the host-level descriptor form.
 - [x] Document the configuration commands and current SQLite operation boundary.
 - [ ] Add host-level journal and recovery configuration for non-filesystem providers; filesystem `recover`/`restore` must not be presented as generic provider recovery.
