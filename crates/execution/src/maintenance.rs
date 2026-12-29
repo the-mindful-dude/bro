@@ -326,6 +326,7 @@ impl<'a> MoveJournalMaintenanceService<'a> {
 
     /// Inspect one pending move using the injected engine; never replays mutations.
     pub fn inspect_recovery(&self, operation_id: &str) -> Result<Option<crate::MoveRecoveryInspection>> {
+        anyhow::ensure!(!operation_id.trim().is_empty(), "operation identifier cannot be empty");
         let started = Instant::now();
         let result = match self.recovery_engine {
             Some(engine) => crate::MoveRecoveryService::new(engine, self.store).inspect(operation_id),
@@ -352,15 +353,17 @@ impl<'a> MoveJournalMaintenanceService<'a> {
 
     /// Recover exactly one operation; unrelated pending journals are untouched.
     pub fn recover_operation(&self, operation_id: &str) -> Result<Option<(String, crate::MoveRecoveryAttempt)>> {
+        anyhow::ensure!(!operation_id.trim().is_empty(), "operation identifier cannot be empty");
         let started = Instant::now();
         let result = match self.recovery_engine {
             Some(engine) => crate::MoveRecoveryService::new(engine, self.store).recover(operation_id),
             None => anyhow::bail!("move recovery requires an injected execution engine"),
         };
         let counts = result.as_ref().ok().and_then(|attempt| attempt.as_ref()).map(|(_, attempt)| {
-            let completed = usize::from(matches!(attempt, crate::MoveRecoveryAttempt::Completed { .. }));
-            JournalMaintenanceBatchCounts { completed, unchanged: 0, failed: usize::from(matches!(attempt, crate::MoveRecoveryAttempt::StillPending(_))),
-                blocked: usize::from(matches!(attempt, crate::MoveRecoveryAttempt::JournalRemovalFailed { .. })) }
+            let completed = if matches!(attempt, crate::MoveRecoveryAttempt::Completed { .. }) { 1 } else { 0 };
+            let failed = if matches!(attempt, crate::MoveRecoveryAttempt::StillPending(_)) { 1 } else { 0 };
+            let blocked = if matches!(attempt, crate::MoveRecoveryAttempt::JournalRemovalFailed { .. }) { 1 } else { 0 };
+            JournalMaintenanceBatchCounts { completed, unchanged: 0, failed, blocked }
         });
         self.finish("recover_operation", Some(operation_id), started, result, counts)
     }
