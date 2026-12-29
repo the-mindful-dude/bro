@@ -9,7 +9,7 @@ use crate::{
     LexResult, CommandCatalog,
 };
 use serde::{Deserialize, Serialize};
-use ir::{IrDiagnostic, ProgramModule};
+use ir::{IrDiagnostic, ProgramModule, PROGRAM_IR_SCHEMA_VERSION};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
