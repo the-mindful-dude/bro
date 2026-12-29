@@ -1006,9 +1006,8 @@ mod configuration_adapter_registry_tests {
 
     #[test]
     fn configured_sqlite_backend_executes_and_persists_cli_resource_operations() -> anyhow::Result<()> {
-        use crate::cli::command::Cli;
-        use clap::Parser;
         use platform::execution::ExecutionEngine;
+        use platform::language::{BuiltinLanguageFrontend, LanguageRegistry, parse_command_tokens};
         use platform::provider::{ExecutionPlan, OperationKind, OperationRequest, PlannedOperation};
 
         let temp = tempdir()?;
@@ -1028,9 +1027,18 @@ mod configuration_adapter_registry_tests {
         };
         let application = Application::from_config(context)?;
 
-        let create = Cli::try_parse_from(["bro", "create", "file", "records/one.json"])?;
-        let Commands::Create(create) = create.command else { unreachable!() };
-        let report = application.execute(Commands::Create(create))?;
+        let mut registry = LanguageRegistry::new();
+        registry.register(Arc::new(BuiltinLanguageFrontend::bro()))
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let profile = registry.resolve(["bro.native"])
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let catalog = profile.command_catalog()
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let invocation = parse_command_tokens(
+            &["create", "file", "records/one.json"].map(str::to_owned),
+            &catalog,
+        ).map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
+        let report = application.execute_invocation(&invocation)?;
         assert_eq!(report.exit_code, 0, "{:?}", report.messages);
         assert!(!temp.path().join("records/one.json").exists());
         assert!(database.exists());
@@ -1043,7 +1051,7 @@ mod configuration_adapter_registry_tests {
         });
         let discovered = engine.execute(&plan)?;
         assert_eq!(discovered[0].output.len(), 1);
-        assert_eq!(discovered[0].output[0].id, "records/one.json");
+        assert_eq!(discovered[0].output[0].id, temp.path().join("records/one.json").to_string_lossy());
         Ok(())
     }
 
