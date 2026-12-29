@@ -331,3 +331,5 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Test valid lookup, missing operation, non-current verification rejection, and targeted migration preview.
 
 - [x] Add a host-injected, storage-neutral journal maintenance event sink with per-operation success/failure details, elapsed time, and batch migration/backup-retention counters; isolate observer panics and test observer failure cannot alter maintenance results.
+
+- [x] Classify batch maintenance events as partial when records are blocked or fail; distinguish completed, unchanged, failed, and blocked counters.
