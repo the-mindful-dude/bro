@@ -411,6 +411,7 @@ Implementation: [e672c6e](https://github.com/the-mindful-dude/bro/commit/e672c6e
 - [x] Route standalone commands and pipeline execution through the configured host factory.
 - [x] Add CLI-level integration tests that create resources through the configured SQLite backend using the validated language invocation path, reopen the database, and discover the persisted resource.
 - [x] Align SQLite copy/move destination and text-write payload handling with generic CLI requests; reject non-permanent CLI deletion until a non-filesystem recovery journal is configured.
+- [x] Canonicalize SQLite resource identity in its host-owned binding so relative Create, Read, Write, Copy, Move, and Delete locators resolve to the same persistent identity.
 - [x] Exercise the SQLite CLI create/write/copy/move/read/permanent-delete lifecycle end to end, including payload preservation and no implicit filesystem fallback.
 - [x] Align SQLite Create with the provider-neutral CLI contract: accept multiple opaque `targets` and optional provider-defined `kind`, while retaining the host-level descriptor form.
 - [x] Document the configuration commands and current SQLite operation boundary.
