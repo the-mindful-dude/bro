@@ -351,3 +351,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Integrate claimed recovery into MoveRecoveryService with explicit Missing/Busy/Recovered outcomes and release handling.
 - [x] Test lease expiry, renewal, stale-owner rejection, token monotonicity after release, and concurrent acquisition across independent filesystem store instances.
 - [x] Add provider capability negotiation and validated fencing-token propagation to claimed source deletion; reject unsupported providers before mutation and enforce monotonic generations in the reference MemoryProvider. Persistent providers must implement atomic durable fencing at their own mutation boundary before relying on multi-host recovery.
+
+- [x] Add reusable provider fencing conformance checks covering initial execution, successor-generation replay, and stale-generation rejection; execute them against MemoryProvider.
+- [ ] Add a durable production provider that atomically persists fencing generations with resource mutations; the current MemoryProvider reference implementation is process-local.
