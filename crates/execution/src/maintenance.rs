@@ -207,9 +207,13 @@ pub struct JournalMaintenanceBatchCounts {
     pub blocked: usize,
 }
 
+/// Version of the host-facing maintenance event contract.
+pub const JOURNAL_MAINTENANCE_EVENT_VERSION: u32 = 1;
+
 /// Structured, storage-neutral audit event for a maintenance operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JournalMaintenanceEvent {
+    pub event_version: u32,
     pub action: String,
     pub operation_id: Option<String>,
     pub outcome: JournalMaintenanceOutcome,
@@ -253,13 +257,13 @@ impl<'a> MoveJournalMaintenanceService<'a> {
         result: Result<T>, batch: Option<JournalMaintenanceBatchCounts>) -> Result<T> {
         if let Some(sink) = &self.event_sink {
             let event = match &result {
-                Ok(_) => JournalMaintenanceEvent { action: action.to_owned(),
+                Ok(_) => JournalMaintenanceEvent { event_version: JOURNAL_MAINTENANCE_EVENT_VERSION, action: action.to_owned(),
                     operation_id: operation_id.map(str::to_owned),
                     outcome: if batch.is_some_and(|counts| counts.failed > 0 || counts.blocked > 0) {
                         JournalMaintenanceOutcome::Partial
                     } else { JournalMaintenanceOutcome::Succeeded },
                     duration_ms: started.elapsed().as_millis(), detail: None, batch },
-                Err(error) => JournalMaintenanceEvent { action: action.to_owned(),
+                Err(error) => JournalMaintenanceEvent { event_version: JOURNAL_MAINTENANCE_EVENT_VERSION, action: action.to_owned(),
                     operation_id: operation_id.map(str::to_owned), outcome: JournalMaintenanceOutcome::Failed,
                     duration_ms: started.elapsed().as_millis(), detail: Some(format!("{error:#}")), batch },
             };
