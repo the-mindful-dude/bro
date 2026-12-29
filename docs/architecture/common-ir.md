@@ -49,7 +49,7 @@ The existing compiler backend registry is also an initial compiler contract, not
 
 ## Semantic ProgramIR ownership
 
-The `ir` package now defines Bro-owned structures for an intentionally bounded, executable semantic subset. It is not an aspirational universal AST. The initial contract is versioned as schema 1 and includes modules, function signatures, primitive and namespaced named types, typed SSA values, block parameters, constants, numeric addition, equality, direct calls, branch/conditional-branch/return terminators, and source spans.
+The `ir` package now defines Bro-owned structures for an intentionally bounded, executable semantic subset. It is not an aspirational universal AST. The initial contract is versioned as schema 1 and includes modules, function signatures, primitive and namespaced named types, typed SSA values, block parameters, constants, numeric addition, equality, direct calls, branch/conditional-branch/return terminators, and source spans. SSA identities are function-wide unique; cross-block values travel through explicit block arguments. Integer addition is wrapping, floating-point arithmetic uses IEEE-754 binary64, and equality is defined only for the primitive types whose comparison semantics are specified.
 
 The core should evolve through explicit, versioned concepts:
 
@@ -73,7 +73,7 @@ A dialect contributes explicit operations, types, attributes, verifiers, and int
 
 Composition describes how independently authored units connect. Semantic IR describes the operations and meaning inside a unit. Keep them separate so component graphs do not become a catch all program AST and so a language can lower a single module without requiring a composition graph.
 
-The target `composition` package owns component graphs, ports, bindings, dependency resolution, and cross unit boundary contracts. The `ir` package owns semantic operations and types. They communicate through documented, versioned contracts.
+The target `composition` package owns component graphs, ports, bindings, dependency resolution, and cross unit boundary contracts. The `ir` package owns semantic operations and types. Its verifier rejects unsupported named-type equality instead of assuming every user-defined type is comparable. They communicate through documented, versioned contracts.
 
 ## Lowering and verification
 
