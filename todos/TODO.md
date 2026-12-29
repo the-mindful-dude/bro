@@ -320,3 +320,8 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Expose single-record and batch schema migration through the host maintenance facade with storage-neutral reports.
 - [x] Test facade migration outcomes for migrated, already-current, and corrupt records while confirming corrupt input is preserved.
+
+
+- [x] Add versioned maintenance capability discovery and advertise supported filesystem-journal operations.
+- [x] Make single-record migration idempotent for already-current journals while preserving missing/invalid-record errors.
+- [x] Test full capability advertisement, no-op migration, and empty capabilities for stores without maintenance support.

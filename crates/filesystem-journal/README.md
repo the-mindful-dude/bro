@@ -47,3 +47,6 @@ The adapter exposes non-mutating inspection through `inspect_all` and `verify_al
 
 
 The filesystem adapter maps its explicit `migrate_pending` and `migrate_all` operations into the storage-neutral maintenance capability. Hosts can therefore preview first, then request one-record or batch migration through the same facade used for inspection, backup restore, and retention. Per-record failures remain isolated in batch results.
+
+
+The filesystem adapter advertises all seven maintenance operations through the versioned capability declaration. `migrate(operation_id)` is idempotent for already-current records and returns an empty transition list without creating an unnecessary backup. A missing operation remains an explicit error. Hosts can discover support before dispatch instead of inferring it from attempted calls.

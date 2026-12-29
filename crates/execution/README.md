@@ -78,3 +78,6 @@ The optional `MoveJournalMaintenance` capability extends the host-owned `MoveJou
 
 
 The maintenance facade also exposes explicit single-record and batch schema migration. `migrate(operation_id)` targets one operation; `migrate_all()` returns migrated, already-current, and failed records independently. Migration remains an explicit operator action, while preview remains read-only. Stores without migration support fail closed through the optional capability defaults.
+
+
+Maintenance capability discovery is explicit and versioned. `MoveJournalMaintenance::capabilities()` returns a contract version and the supported operations; unsupported stores return an empty capability set. Hosts should check this declaration before presenting or dispatching optional maintenance actions. Single-record migration is idempotent: an existing current-schema record returns a no-op result, while a missing or invalid record remains an error.
