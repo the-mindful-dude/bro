@@ -907,6 +907,7 @@ mod tests {
         };
         let mut registry = DialectRegistry::new();
         registry.register(sample_dialect()).unwrap();
+        module.functions[0].effects.insert(EffectId("math.rounding".into()));
         assert!(module.verify_with_dialects(&registry).is_empty());
         let json = module.to_canonical_json_with_dialects(&registry).unwrap();
         assert_eq!(ProgramModule::from_json_with_dialects(&json, &registry).unwrap(), module);
