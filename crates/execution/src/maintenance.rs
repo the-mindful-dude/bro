@@ -196,7 +196,7 @@ impl MoveJournalMaintenance for crate::InMemoryMoveJournalStore {}
 
 /// Result classification emitted by the maintenance service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JournalMaintenanceOutcome { Succeeded, Failed }
+pub enum JournalMaintenanceOutcome { Succeeded, Partial, Failed }
 
 /// Aggregate counters attached to batch maintenance events.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -204,6 +204,7 @@ pub struct JournalMaintenanceBatchCounts {
     pub completed: usize,
     pub unchanged: usize,
     pub failed: usize,
+    pub blocked: usize,
 }
 
 /// Structured, storage-neutral audit event for a maintenance operation.
@@ -253,7 +254,10 @@ impl<'a> MoveJournalMaintenanceService<'a> {
         if let Some(sink) = &self.event_sink {
             let event = match &result {
                 Ok(_) => JournalMaintenanceEvent { action: action.to_owned(),
-                    operation_id: operation_id.map(str::to_owned), outcome: JournalMaintenanceOutcome::Succeeded,
+                    operation_id: operation_id.map(str::to_owned),
+                    outcome: if batch.is_some_and(|counts| counts.failed > 0 || counts.blocked > 0) {
+                        JournalMaintenanceOutcome::Partial
+                    } else { JournalMaintenanceOutcome::Succeeded },
                     duration_ms: started.elapsed().as_millis(), detail: None, batch },
                 Err(error) => JournalMaintenanceEvent { action: action.to_owned(),
                     operation_id: operation_id.map(str::to_owned), outcome: JournalMaintenanceOutcome::Failed,
@@ -319,7 +323,7 @@ impl<'a> MoveJournalMaintenanceService<'a> {
         let started = Instant::now();
         let result = self.store.migrate_all();
         let counts = result.as_ref().ok().map(|report| JournalMaintenanceBatchCounts {
-            completed: report.migrated.len(), unchanged: report.already_current.len(), failed: report.failed.len(),
+            completed: report.migrated.len(), unchanged: report.already_current.len(), failed: report.failed.len(), blocked: 0,
         });
         self.finish("migrate_all", None, started, result, counts)
     }
