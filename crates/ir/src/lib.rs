@@ -662,15 +662,19 @@ mod tests {
     #[test]
     fn equality_rejects_opaque_named_types_without_a_dialect_contract() {
         let mut module = add_module();
-        let block = &mut module.functions[0].blocks[0];
-        block.parameters[0].ty = IrType::Named { namespace: "domain".into(), name: "Order".into() };
-        block.parameters[1].ty = IrType::Named { namespace: "domain".into(), name: "Order".into() };
-        block.instructions[0].operation = InstructionKind::Equal;
-        block.instructions[0].result = Some(value("v.equal", IrType::Bool));
-        block.terminator.as_mut().unwrap().operation = TerminatorKind::Return { value: Some(ValueId("v.equal".into())) };
+        let (left_type, right_type) = {
+            let function = &mut module.functions[0];
+            let block = &mut function.blocks[0];
+            block.parameters[0].ty = IrType::Named { namespace: "domain".into(), name: "Order".into() };
+            block.parameters[1].ty = IrType::Named { namespace: "domain".into(), name: "Order".into() };
+            block.instructions[0].operation = InstructionKind::Equal;
+            block.instructions[0].result = Some(value("v.equal", IrType::Bool));
+            block.terminator.as_mut().unwrap().operation = TerminatorKind::Return { value: Some(ValueId("v.equal".into())) };
+            (block.parameters[0].ty.clone(), block.parameters[1].ty.clone())
+        };
         module.functions[0].result_type = IrType::Bool;
-        module.functions[0].parameters[0].ty = block.parameters[0].ty.clone();
-        module.functions[0].parameters[1].ty = block.parameters[1].ty.clone();
+        module.functions[0].parameters[0].ty = left_type;
+        module.functions[0].parameters[1].ty = right_type;
         assert!(module.verify().iter().any(|d| d.code == "IR_EQUAL_UNSUPPORTED_TYPE"));
     }
 
