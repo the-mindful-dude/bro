@@ -827,7 +827,7 @@ impl IrPass for ConstantFoldPass {
                                 (Some(Literal::I64(left)), Some(Literal::I64(right))) =>
                                     Some(Literal::I64(left.wrapping_add(*right))),
                                 (Some(Literal::F64(left)), Some(Literal::F64(right))) => {
-                                    let value = left + right;
+                                    let value = *left + *right;
                                     value.is_finite().then_some(Literal::F64(value))
                                 }
                                 _ => None,
