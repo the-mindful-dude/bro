@@ -341,3 +341,13 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 ## Maintenance contract hardening
 
 - [x] Restore journal backups by the exact opaque backup identifier returned from backup inventory, scoped to the operation ID; do not select a snapshot by schema version alone.
+
+
+### Multi-host recovery coordination
+
+- [x] Define a storage-neutral recovery lease contract with operation-scoped ownership, expiry, renewal, release, and monotonically increasing fencing tokens.
+- [x] Add an in-memory lease implementation for deterministic tests and ephemeral hosts.
+- [x] Implement durable filesystem lease records using cross-process locking, atomic publication, and directory synchronization.
+- [x] Integrate claimed recovery into MoveRecoveryService with explicit Missing/Busy/Recovered outcomes and release handling.
+- [x] Test lease expiry, renewal, stale-owner rejection, token monotonicity after release, and concurrent acquisition across independent filesystem store instances.
+- [ ] Add fencing-token propagation/enforcement at provider mutation boundaries before claiming protection against paused workers whose lease expires during an in-flight operation.
