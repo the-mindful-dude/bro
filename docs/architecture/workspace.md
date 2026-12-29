@@ -21,6 +21,7 @@ bro/
 │   ├── execution/
 │   ├── filesystem/
 │   ├── language/
+│   ├── ir/                   # typed semantic ProgramIR and verifier
 │   ├── platform/
 │   ├── provider/
 │   └── resource/
@@ -31,7 +32,7 @@ bro/
     └── TODO.md
 ~~~
 
-This is the implemented workspace after package renaming. The `language` package currently contains source language services and the initial composition and compiler contracts. Those concerns are transitional and must be extracted behind stable contracts as the dedicated packages become real implementations.
+The current workspace contains source-language services, an independently owned semantic `ir` crate, provider/execution infrastructure, optional persistence adapters, and the CLI host. The initial composition and compiler contracts remain transitional in `language` and must be extracted behind stable contracts when their dedicated implementations are ready.
 
 ## Target architectural package layout
 
@@ -74,7 +75,7 @@ It does not own a specific downstream compiler toolchain, common IR internals, r
 
 ### ir
 
-The target owner of semantic common IR: core types, symbols, values, operations, regions and blocks, effects, dialect interfaces, verification contracts, canonical representation, and source provenance.
+Owns the implemented v1 semantic subset: versioned modules, function signatures, typed SSA values, basic blocks, constants, arithmetic/equality/direct calls, explicit branch and return terminators, source spans, JSON serialization, and deterministic verification. The current subset is intentionally not a complete universal IR. The next extensions are effects, dialect interfaces, richer types, regions, imports, and transformation provenance.
 
 It must be a real Bro owned representation, not a type alias or wrapper around LLVM IR, MLIR, Xiron types, or a downstream runtime model. It must not parse source text, invoke compilers, execute programs, or own application policy.
 
@@ -118,8 +119,6 @@ A future package for interpreting supported semantic IR or executing compiled ar
 
 ~~~text
 languages/* ─────► language ─────► ir
-                       │            ▲
-                       └────────────┘
 composition ─────────────────────► ir
 compiler ────────────────────────► ir
 execution ───────────────────────► provider ───► resource
