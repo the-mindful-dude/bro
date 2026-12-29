@@ -130,6 +130,7 @@ pub enum InstructionKind {
     /// Operation owned by a registered, versioned dialect contract.
     Dialect {
         dialect: String,
+        dialect_version: u32,
         operation: String,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         attributes: BTreeMap<String, serde_json::Value>,
@@ -390,7 +391,11 @@ impl ProgramModule {
     /// Serialize a verified module using the stable field and vector ordering
     /// represented by this schema. This is deterministic for the same IR value.
     pub fn to_canonical_json(&self) -> Result<String, Vec<IrDiagnostic>> {
-        let diagnostics = self.verify();
+        self.to_canonical_json_with_dialects(&DialectRegistry::new())
+    }
+
+    pub fn to_canonical_json_with_dialects(&self, dialects: &DialectRegistry) -> Result<String, Vec<IrDiagnostic>> {
+        let diagnostics = self.verify_with_dialects(dialects);
         if !diagnostics.is_empty() {
             return Err(diagnostics);
         }
@@ -400,6 +405,10 @@ impl ProgramModule {
     }
 
     pub fn from_json(source: &str) -> Result<Self, IrDecodeError> {
+        Self::from_json_with_dialects(source, &DialectRegistry::new())
+    }
+
+    pub fn from_json_with_dialects(source: &str, dialects: &DialectRegistry) -> Result<Self, IrDecodeError> {
         let module: Self = serde_json::from_str(source).map_err(IrDecodeError::Malformed)?;
         if module.schema_version != PROGRAM_IR_SCHEMA_VERSION {
             return Err(IrDecodeError::UnsupportedSchema {
@@ -407,7 +416,7 @@ impl ProgramModule {
                 supported: PROGRAM_IR_SCHEMA_VERSION,
             });
         }
-        let diagnostics = module.verify();
+        let diagnostics = module.verify_with_dialects(dialects);
         if !diagnostics.is_empty() {
             return Err(IrDecodeError::Invalid(diagnostics));
         }
@@ -540,8 +549,12 @@ fn verify_function(
                         None
                     }
                 },
-                InstructionKind::Dialect { dialect, operation, attributes } => {
-                    if let Some(contract) = dialects.operation(dialect, operation) {
+                InstructionKind::Dialect { dialect, dialect_version, operation, attributes } => {
+                    if let Some(descriptor) = dialects.get(dialect).filter(|descriptor| descriptor.contract_version == *dialect_version) {
+                        let Some(contract) = descriptor.operations.iter().find(|candidate| candidate.id == *operation) else {
+                            diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_OPERATION_UNKNOWN", format!("dialect operation '{}.{}' is not registered", dialect, operation)));
+                            continue;
+                        };
                         if operand_types != contract.operands {
                             diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_OPERAND_TYPES", format!("dialect operation '{}.{}' expects operand types {:?}, received {:?}", dialect, operation, contract.operands, operand_types)));
                         }
@@ -559,7 +572,8 @@ fn verify_function(
                         }
                         contract.result.clone()
                     } else {
-                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_OPERATION_UNKNOWN", format!("dialect operation '{}.{}' is not registered", dialect, operation)));
+                        let code = if dialects.get(dialect).is_some() { "IR_DIALECT_VERSION_MISMATCH" } else { "IR_DIALECT_UNKNOWN" };
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, code, format!("dialect '{}' version {} is not registered", dialect, dialect_version)));
                         None
                     }
                 }
@@ -830,6 +844,65 @@ mod tests {
         module.functions[0].parameters[0].ty = left_type;
         module.functions[0].parameters[1].ty = right_type;
         assert!(module.verify().iter().any(|d| d.code == "IR_EQUAL_UNSUPPORTED_TYPE"));
+    }
+
+    fn sample_dialect() -> DialectDescriptor {
+        DialectDescriptor {
+            id: "bro.math".into(),
+            contract_version: 2,
+            operations: vec![DialectOperation {
+                id: "multiply".into(),
+                operands: vec![IrType::I64, IrType::I64],
+                result: Some(IrType::I64),
+                required_attributes: BTreeMap::from([
+                    ("rounding".into(), IrAttributeKind::String),
+                    ("saturating".into(), IrAttributeKind::Bool),
+                ]),
+            }],
+        }
+    }
+
+    #[test]
+    fn versioned_dialect_operations_verify_and_round_trip_with_registry() {
+        let mut module = add_module();
+        let instruction = &mut module.functions[0].blocks[0].instructions[0];
+        instruction.operation = InstructionKind::Dialect {
+            dialect: "bro.math".into(),
+            dialect_version: 2,
+            operation: "multiply".into(),
+            attributes: BTreeMap::from([
+                ("rounding".into(), serde_json::json!("nearest")),
+                ("saturating".into(), serde_json::json!(true)),
+            ]),
+        };
+        let mut registry = DialectRegistry::new();
+        registry.register(sample_dialect()).unwrap();
+        assert!(module.verify_with_dialects(&registry).is_empty());
+        let json = module.to_canonical_json_with_dialects(&registry).unwrap();
+        assert_eq!(ProgramModule::from_json_with_dialects(&json, &registry).unwrap(), module);
+    }
+
+    #[test]
+    fn dialect_registry_rejects_duplicates_and_verifier_rejects_unknown_version_or_attributes() {
+        let mut registry = DialectRegistry::new();
+        registry.register(sample_dialect()).unwrap();
+        assert_eq!(registry.register(sample_dialect()).unwrap_err().code, "IR_DIALECT_DUPLICATE");
+        let mut module = add_module();
+        module.functions[0].blocks[0].instructions[0].operation = InstructionKind::Dialect {
+            dialect: "bro.math".into(),
+            dialect_version: 1,
+            operation: "multiply".into(),
+            attributes: BTreeMap::from([("extra".into(), serde_json::json!(7))]),
+        };
+        assert!(module.verify_with_dialects(&registry).iter().any(|diagnostic| diagnostic.code == "IR_DIALECT_VERSION_MISMATCH"));
+        if let InstructionKind::Dialect { dialect_version, attributes, .. } = &mut module.functions[0].blocks[0].instructions[0].operation {
+            *dialect_version = 2;
+            attributes.insert("rounding".into(), serde_json::json!(true));
+            attributes.insert("saturating".into(), serde_json::json!(true));
+        }
+        let diagnostics = module.verify_with_dialects(&registry);
+        assert!(diagnostics.iter().any(|diagnostic| diagnostic.code == "IR_DIALECT_ATTRIBUTE_TYPE"));
+        assert!(diagnostics.iter().any(|diagnostic| diagnostic.code == "IR_DIALECT_ATTRIBUTE_UNKNOWN"));
     }
 
     #[test]
