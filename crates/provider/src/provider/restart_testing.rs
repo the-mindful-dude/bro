@@ -6,11 +6,19 @@
 
 use crate::{
     ExecutionPlan, ExecutionStepResult, OperationKind, OperationRequest, PlannedOperation,
-    ProviderCapabilities, ProviderOperationStatus, ResourceProvider, execute_plan,
+    ProviderCapabilities, ProviderOperationStatus, ProviderRegistry, ResourceProvider,
 };
 use anyhow::{Context, bail};
-use std::collections::HashMap;
 use std::sync::Arc;
+
+fn execute_with_provider(
+    provider: &Arc<dyn ResourceProvider>,
+    plan: &ExecutionPlan,
+) -> anyhow::Result<Vec<ExecutionStepResult>> {
+    let mut registry = ProviderRegistry::new();
+    registry.register(provider.clone())?;
+    registry.execute(plan)
+}
 
 /// Evidence that idempotency and fencing survived provider reconstruction.
 #[derive(Debug)]
@@ -79,7 +87,7 @@ where
         fenced.fencing = Some(crate::FencingToken { scope: scope.clone(), token });
         let mut plan = ExecutionPlan::new();
         plan.push(PlannedOperation { provider: provider_id.clone(), request: fenced });
-        execute_plan(&plan, &HashMap::from([(provider_id.clone(), provider.clone())]))
+        execute_with_provider(provider, &plan)
     };
 
     let initial = execute(&first_provider, initial_token)
@@ -143,7 +151,7 @@ mod tests {
         let planned = plan_operation(provider.as_ref(), create)?;
         let mut plan = ExecutionPlan::new();
         plan.push(planned);
-        execute_plan(&plan, &HashMap::from([("memory".to_owned(), provider.clone())]))?;
+        execute_with_provider(&provider, &plan)?;
         Ok(provider)
     }
 
