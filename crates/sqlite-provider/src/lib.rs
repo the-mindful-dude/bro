@@ -167,10 +167,15 @@ impl SqliteProvider {
                 anyhow::ensure!(operation.request.inputs.len() == 1,
                     "SQLite '{}' requires exactly one input resource", operation.request.kind.as_str());
                 let new_id = operation.request.parameters.get("new_id")
-                    .and_then(Value::as_str).context("SQLite copy/move requires string parameter 'new_id'")?;
+                    .or_else(|| operation.request.parameters.get("destination"))
+                    .and_then(Value::as_str)
+                    .context("SQLite copy/move requires string parameter 'destination' or 'new_id'")?;
                 anyhow::ensure!(!new_id.trim().is_empty(), "SQLite copy/move parameter 'new_id' cannot be empty");
             }
             OperationKind::Search => bail!("SQLite provider does not implement search"),
+        }
+        if let Some(content) = operation.request.parameters.get("content") {
+            anyhow::ensure!(content.as_str().is_some(), "SQLite write parameter 'content' must be a string");
         }
         if let Some(location) = operation.request.parameters.get("location") {
             anyhow::ensure!(location.as_str().is_some_and(|value| !value.trim().is_empty()),
@@ -300,7 +305,9 @@ impl SqliteProvider {
             OperationKind::Copy => {
                 let input = &operation.request.inputs[0];
                 let (mut resource, payload, media_type) = Self::load_resource(transaction, &input.id)?;
-                let new_id = operation.request.parameters["new_id"].as_str().expect("validated string").to_owned();
+                let new_id = operation.request.parameters.get("new_id")
+                    .or_else(|| operation.request.parameters.get("destination"))
+                    .and_then(Value::as_str).expect("destination validated").to_owned();
                 resource.id = new_id;
                 if let Some(location) = operation.request.parameters.get("new_location") {
                     let location = location.as_str().context("SQLite copy parameter 'new_location' must be a string")?;
@@ -313,7 +320,9 @@ impl SqliteProvider {
             OperationKind::Move => {
                 let input = &operation.request.inputs[0];
                 let (mut resource, payload, media_type) = Self::load_resource(transaction, &input.id)?;
-                let new_id = operation.request.parameters["new_id"].as_str().expect("validated string").to_owned();
+                let new_id = operation.request.parameters.get("new_id")
+                    .or_else(|| operation.request.parameters.get("destination"))
+                    .and_then(Value::as_str).expect("destination validated").to_owned();
                 resource.id = new_id;
                 if let Some(location) = operation.request.parameters.get("new_location") {
                     let location = location.as_str().context("SQLite move parameter 'new_location' must be a string")?;
@@ -340,6 +349,7 @@ impl SqliteProvider {
             OperationKind::Write => {
                 let attributes = operation.request.parameters.get("attributes").and_then(Value::as_object);
                 let location = operation.request.parameters.get("location").and_then(Value::as_str);
+                let content = operation.request.parameters.get("content").and_then(Value::as_str);
                 for input in &operation.request.inputs {
                     let (mut resource, _, _) = Self::load_resource(transaction, &input.id)?;
                     if let Some(attributes) = attributes {
@@ -351,10 +361,21 @@ impl SqliteProvider {
                         resource.location = Some(location.to_owned());
                     }
                     resource.validate()?;
-                    let payload = operation.request.payloads.iter().find(|payload| payload.resource_id == resource.id);
-                    Self::save_resource(transaction, &resource, payload.map(|payload| payload.bytes.as_slice()), payload.and_then(|payload| payload.media_type.as_deref()))?;
+                    let supplied_payload = operation.request.payloads.iter()
+                        .find(|payload| payload.resource_id == resource.id);
+                    let inline_payload = content.map(|value| {
+                        ResourcePayload::new(resource.id.clone(), value.as_bytes().to_vec())
+                            .and_then(|payload| payload.with_media_type("text/plain; charset=utf-8"))
+                    }).transpose()?;
+                    let payload = supplied_payload.cloned().or(inline_payload);
+                    Self::save_resource(
+                        transaction,
+                        &resource,
+                        payload.as_ref().map(|payload| payload.bytes.as_slice()),
+                        payload.as_ref().and_then(|payload| payload.media_type.as_deref()),
+                    )?;
                     if let Some(payload) = payload {
-                        output.payloads.push(payload.clone());
+                        output.payloads.push(payload);
                     }
                     output.resources.push(resource);
                 }
