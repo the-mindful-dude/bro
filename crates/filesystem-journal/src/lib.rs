@@ -1468,6 +1468,7 @@ mod tests {
 
         let events = events.lock().unwrap();
         assert_eq!(events.len(), 3);
+        assert_eq!(events[0].event_version, execution::JOURNAL_MAINTENANCE_EVENT_VERSION);
         assert_eq!(events[0].action, "inspect");
         assert_eq!(events[0].outcome, execution::JournalMaintenanceOutcome::Succeeded);
         assert_eq!(events[1].action, "migrate_all");
