@@ -9,6 +9,7 @@ use crate::{
     LexResult, CommandCatalog,
 };
 use serde::{Deserialize, Serialize};
+use ir::{IrDiagnostic, ProgramModule};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -139,6 +140,15 @@ pub trait LanguageFrontend: Send + Sync {
 
     /// Run semantic analysis over the parsed source document.
     fn analyze(&self, source: &str) -> Document;
+
+    /// Lower analyzed source into Bro's semantic ProgramIR. Frontends that
+    /// only provide editor or command-language services may leave this
+    /// unsupported; hosts must never infer an IR from syntax they cannot lower.
+    fn lower(&self, _source: &str) -> Result<ProgramModule, LanguageLoweringError> {
+        Err(LanguageLoweringError::Unsupported {
+            language_id: self.descriptor().id.clone(),
+        })
+    }
     fn complete(
         &self,
         source: &str,
@@ -346,6 +356,18 @@ impl LanguageProfile {
     pub fn len(&self) -> usize { self.frontends.len() }
     pub fn is_empty(&self) -> bool { self.frontends.is_empty() }
 
+    /// Lower source with the selected frontend and verify its output before
+    /// exposing it to compiler passes. This is the host-facing boundary
+    /// between language-specific semantics and the language-neutral IR.
+    pub fn lower(&self, language_id: &str, source: &str) -> Result<ProgramModule, LanguageLoweringError> {
+        let frontend = self.frontends.get(language_id).ok_or_else(|| {
+            LanguageLoweringError::LanguageNotSelected { language_id: language_id.to_owned() }
+        })?;
+        let module = frontend.lower(source)?;
+        let diagnostics = module.verify();
+        if diagnostics.is_empty() { Ok(module) } else { Err(LanguageLoweringError::InvalidIr(diagnostics)) }
+    }
+
     /// Compose command syntax from the selected language packages. Conflicting
     /// command names and aliases are rejected instead of depending on package
     /// registration order. Hosts can apply explicit overrides separately.
@@ -379,6 +401,28 @@ impl LanguageProfile {
         Ok(catalog)
     }
 }
+
+/// Failure while a frontend lowers source into the shared semantic IR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LanguageLoweringError {
+    Unsupported { language_id: String },
+    LanguageNotSelected { language_id: String },
+    Frontend { code: String, message: String },
+    InvalidIr(Vec<IrDiagnostic>),
+}
+
+impl fmt::Display for LanguageLoweringError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported { language_id } => write!(formatter, "language '{language_id}' does not implement ProgramIR lowering"),
+            Self::LanguageNotSelected { language_id } => write!(formatter, "language '{language_id}' is not selected in this profile"),
+            Self::Frontend { code, message } => write!(formatter, "{code}: {message}"),
+            Self::InvalidIr(diagnostics) => write!(formatter, "frontend produced invalid ProgramIR ({} diagnostic(s))", diagnostics.len()),
+        }
+    }
+}
+
+impl std::error::Error for LanguageLoweringError {}
 
 /// Stable machine-readable registry or resolution failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -432,11 +476,17 @@ mod tests {
     struct TestFrontend {
         descriptor: LanguageDescriptor,
         commands: CommandCatalog,
+        invalid_lowering: bool,
     }
 
     impl LanguageFrontend for TestFrontend {
         fn descriptor(&self) -> &LanguageDescriptor { &self.descriptor }
         fn command_catalog(&self) -> CommandCatalog { self.commands.clone() }
+        fn lower(&self, _source: &str) -> Result<ProgramModule, LanguageLoweringError> {
+            let mut module = ProgramModule::new("frontend.test");
+            if self.invalid_lowering { module.schema_version = PROGRAM_IR_SCHEMA_VERSION + 1; }
+            Ok(module)
+        }
         fn lex(&self, source: &str) -> LexResult { crate::lex(source) }
         fn parse(&self, source: &str) -> Document { crate::parse(source) }
         fn ast(&self, source: &str) -> AstDocument { crate::parse_ast(source) }
@@ -450,14 +500,14 @@ mod tests {
     }
 
     fn frontend(descriptor: LanguageDescriptor) -> Arc<dyn LanguageFrontend> {
-        Arc::new(TestFrontend { descriptor, commands: CommandCatalog::default() })
+        Arc::new(TestFrontend { descriptor, commands: CommandCatalog::default(), invalid_lowering: false })
     }
 
     fn frontend_with_commands(
         descriptor: LanguageDescriptor,
         commands: CommandCatalog,
     ) -> Arc<dyn LanguageFrontend> {
-        Arc::new(TestFrontend { descriptor, commands })
+        Arc::new(TestFrontend { descriptor, commands, invalid_lowering: false })
     }
 
     #[test]
@@ -572,6 +622,31 @@ mod tests {
             .command_catalog().unwrap_err();
         assert_eq!(error.code, "LANG_COMMAND_CONFLICT");
         assert!(error.message.contains("inspect"));
+    }
+
+    #[test]
+    fn profile_lowering_verifies_frontend_ir_and_reports_unsupported_frontends() {
+        let mut registry = LanguageRegistry::new();
+        registry.register(frontend(descriptor("test.lowerer"))).unwrap();
+        let profile = registry.resolve(["test.lowerer"]).unwrap();
+        let module = profile.lower("test.lowerer", "source").unwrap();
+        assert_eq!(module.id, "frontend.test");
+        assert!(matches!(profile.lower("not.selected", "source"), Err(LanguageLoweringError::LanguageNotSelected { .. })));
+
+        let mut invalid_registry = LanguageRegistry::new();
+        invalid_registry.register(Arc::new(TestFrontend {
+            descriptor: descriptor("test.invalid"),
+            commands: CommandCatalog::default(),
+            invalid_lowering: true,
+        })).unwrap();
+        let invalid_profile = invalid_registry.resolve(["test.invalid"]).unwrap();
+        assert!(matches!(invalid_profile.lower("test.invalid", "source"),
+            Err(LanguageLoweringError::InvalidIr(diagnostics)) if diagnostics.iter().any(|d| d.code == "IR_UNSUPPORTED_SCHEMA")));
+
+        let mut builtin_registry = LanguageRegistry::new();
+        builtin_registry.register(Arc::new(BuiltinLanguageFrontend::bro())).unwrap();
+        let builtin = builtin_registry.resolve(["bro.native"]).unwrap();
+        assert!(matches!(builtin.lower("bro.native", "find file ."), Err(LanguageLoweringError::Unsupported { .. })));
     }
 
     #[test]
