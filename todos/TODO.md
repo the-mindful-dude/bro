@@ -375,3 +375,17 @@ Implementation: [503ab67](https://github.com/the-mindful-dude/bro/commit/503ab67
 - [x] Test process-local vs restart-safe classification and legacy serialization behavior.
 
 Implementation: [61a2db4](https://github.com/the-mindful-dude/bro/commit/61a2db44a5cbd07044761850fc32feaf8bd20f8c), [5dcd65d](https://github.com/the-mindful-dude/bro/commit/5dcd65df20138b7aa1069275c2bb48abad261e90), [2dce3ad](https://github.com/the-mindful-dude/bro/commit/2dce3ad4573fb218f2f81f0c37b69719f51dba2e). CI pending.
+
+
+### Persistent SQLite provider
+
+- [x] Add an optional SQLite provider implementation without introducing a SQLite dependency into provider-neutral core crates.
+- [x] Persist resource descriptors and opaque payload bytes.
+- [x] Commit resource mutations, idempotency results, and fencing generations within one SQLite transaction.
+- [x] Configure WAL mode and full synchronous commits; serialize writers across independent provider connections.
+- [x] Implement Discover, Read, Create, Copy, Move, Delete, Write, and operation-status reconciliation.
+- [x] Pass the restart-boundary conformance harness against a reopened database.
+- [x] Add integration coverage for concurrent duplicate requests, stale fencing after failed mutation, payload persistence, and full resource lifecycle.
+- [ ] Add crash-process injection at SQLite transaction commit boundaries and verify recovery behavior under forced process termination.
+
+Implementation: [afc7dc6](https://github.com/the-mindful-dude/bro/commit/afc7dc6ff8e667407c0c1779aaba34eea2231301), [66d6811](https://github.com/the-mindful-dude/bro/commit/66d68116d7bcaec588bd8a4f90a218350ced6a6a), [65ed12e](https://github.com/the-mindful-dude/bro/commit/65ed12ea2240fbdc16e9b6c2c5499f9e18a43728), [f85de6f](https://github.com/the-mindful-dude/bro/commit/f85de6fb2b55c38f599974fa2b0c3b9b0cbd98b3). CI pending.
