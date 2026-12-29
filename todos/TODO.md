@@ -84,7 +84,7 @@ Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 - [ ] Define modules, symbols, values, typed operations, control/data flow, effects, and source provenance.
 - [ ] Define a namespaced dialect registry and explicit dialect dependencies.
 - [ ] Define dialect-owned operations, types, attributes, verifiers, and interfaces without allowing them to mutate core semantics.
-- [x] Implement deterministic verification and diagnostics for IR modules, including function/block/value identity, SSA use-before-definition, call signatures, branch argument types, terminators, return types, and source spans.
+- [x] Implement deterministic verification and diagnostics for IR modules, including function/block/function-wide SSA value identity, SSA use-before-definition, call signatures, branch argument types, terminators, return types, source spans, and explicit primitive equality rules.
 - [ ] Implement conversion/lowering passes with declared source and target dialect requirements.
 - [ ] Reject unsupported semantics rather than silently dropping them.
 - [ ] Define module/package imports, symbol visibility, dependency constraints, and stable identity.
