@@ -79,7 +79,7 @@ The target `composition` package owns component graphs, ports, bindings, depende
 
 ## Lowering and verification
 
-The target `compiler` package owns lowering pass contracts and pass orchestration. The `ir` package owns the IR and verification invariants. A pass declares its required input dialects and features, produced dialects and features, and diagnostics. Pass ordering is deterministic and the pipeline validates every intermediate result.
+The current `ir` package owns a first verified pass manager and a constant-folding pass. Each pass has a stable ID/version and required/produced dialect versions. The manager verifies input, runs passes in registration order against isolated candidates, verifies each candidate, and only then commits it to the next stage. The target `compiler` package can later own broader target lowering and artifact orchestration; it must reuse these contracts rather than duplicate them.
 
 A pipeline must fail when it encounters unhandled semantics, missing conversions, invalid interfaces, or unsupported target requirements. It must not emit a partially meaningful artifact.
 
