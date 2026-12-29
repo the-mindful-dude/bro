@@ -974,6 +974,8 @@ mod tests {
         };
         assert_eq!(lease.fencing_token, 2);
         assert_eq!(lease.owner_id, "worker-b");
+        assert!(engine.observed_fencing.lock().unwrap().iter().any(|fence| fence.as_ref().is_some_and(|f| f.scope == "leased-recovery" && f.token == 2)),
+            "claimed recovery must pass its lease fencing token to the source provider");
         assert!(matches!(attempt, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
         assert!(journals.list_pending().unwrap().is_empty());
     }
