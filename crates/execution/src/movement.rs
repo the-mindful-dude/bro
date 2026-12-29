@@ -980,6 +980,34 @@ mod tests {
     }
 
     #[test]
+    fn maintenance_facade_inspects_and_recovers_moves_with_operation_audit_history() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![8, 6, 4]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let store = InMemoryMoveJournalStore::default();
+        let ManagedMoveOutcome::PendingPersisted(_) =
+            move_resource_content_managed(&engine, &store, "facade-recovery", source, destination).unwrap()
+        else { panic!("expected persisted move") };
+        engine.fail_delete.store(false, Ordering::SeqCst);
+
+        let service = crate::MoveJournalMaintenanceService::new(&store)
+            .with_recovery_engine(&engine)
+            .with_audit_history(8);
+        let inspection = service.inspect_recovery("facade-recovery").unwrap().unwrap();
+        assert_eq!(inspection.eligibility, MoveRecoveryEligibility::SafeToResume);
+        assert!(service.audit_events(Some("facade-recovery"), 10).iter()
+            .any(|event| event.action == "inspect_recovery"));
+
+        let recovered = service.recover_operation("facade-recovery").unwrap().unwrap();
+        assert!(matches!(recovered.1, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
+        assert!(store.load_pending("facade-recovery").unwrap().is_none());
+        let events = service.audit_events(Some("facade-recovery"), 10);
+        assert_eq!(events.iter().filter(|event| event.action == "inspect_recovery").count(), 1);
+        assert_eq!(events.iter().filter(|event| event.action == "recover_operation").count(), 1);
+        assert!(events.iter().all(|event| event.event_version == crate::JOURNAL_MAINTENANCE_EVENT_VERSION));
+    }
+
+    #[test]
     fn recovery_preflight_uses_the_same_idempotency_key_as_the_delete() {
         let (source, destination) = resources();
         let engine = SagaEngine::new(source.clone(), destination.clone(), vec![4, 5, 6]);
