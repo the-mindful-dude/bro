@@ -504,8 +504,7 @@ mod tests {
         })?;
         let request = OperationRequest::new(OperationKind::Delete)
             .with_inputs(created.resources)
-            .with_idempotency_key("restart:delete:1")
-            .with_fencing("restart:delete", 10);
+            .with_idempotency_key("restart:delete:1");
         let factory_path = path.clone();
         let report = run_provider_restart_conformance(
             || Ok(Arc::new(SqliteProvider::open(&factory_path)?) as Arc<dyn ResourceProvider>),
