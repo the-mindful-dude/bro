@@ -446,6 +446,50 @@ mod tests {
             .map(|resource| resource.with_attribute("status", "new"))
     }
 
+    fn run(provider: &SqliteProvider, request: OperationRequest) -> anyhow::Result<ProviderExecutionOutput> {
+        provider.execute_with_data(&PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request,
+        })
+    }
+
+    #[test]
+    fn sqlite_provider_supports_transactional_resource_lifecycle() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let path = directory.path().join("lifecycle.sqlite");
+        let provider = SqliteProvider::open(&path)?;
+        let created = run(&provider, OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("records/1")?)?))?;
+        assert_eq!(created.resources[0].provider.as_deref(), Some(SQLITE_PROVIDER_ID));
+
+        let read = run(&provider, OperationRequest::new(OperationKind::Read)
+            .with_inputs(created.resources.clone()))?;
+        assert_eq!(read.resources, created.resources);
+
+        let copied = run(&provider, OperationRequest::new(OperationKind::Copy)
+            .with_inputs(created.resources.clone())
+            .with_parameter("new_id", "records/2"))?;
+        assert_eq!(copied.resources[0].id, "records/2");
+
+        let moved = run(&provider, OperationRequest::new(OperationKind::Move)
+            .with_inputs(copied.resources)
+            .with_parameter("new_id", "records/3"))?;
+        assert_eq!(moved.resources[0].id, "records/3");
+
+        let written = run(&provider, OperationRequest::new(OperationKind::Write)
+            .with_inputs(moved.resources.clone())
+            .with_parameter("attributes", serde_json::json!({"status":"updated","revision":2})))?;
+        assert_eq!(written.resources[0].attributes["status"], "updated");
+
+        let deleted = run(&provider, OperationRequest::new(OperationKind::Delete)
+            .with_inputs(written.resources))?;
+        assert_eq!(deleted.resources[0].id, "records/3");
+        let discovered = run(&provider, OperationRequest::new(OperationKind::Discover))?;
+        assert_eq!(discovered.resources.len(), 1);
+        assert_eq!(discovered.resources[0].id, "records/1");
+        Ok(())
+    }
+
 
     #[test]
     fn durable_mutation_idempotency_and_fencing_survive_reopen() -> anyhow::Result<()> {
