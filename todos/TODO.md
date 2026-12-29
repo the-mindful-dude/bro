@@ -354,3 +354,13 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Add reusable provider fencing conformance checks covering initial execution, successor-generation replay, and stale-generation rejection; execute them against MemoryProvider.
 - [ ] Add a durable production provider that atomically persists fencing generations with resource mutations; the current MemoryProvider reference implementation is process-local.
+
+
+### Provider restart-boundary conformance
+
+- [x] Add a reusable provider restart conformance harness that reconstructs the provider against the same backend between initial mutation and reconciliation.
+- [x] Require committed operation status and original output to survive reconstruction; require successor-generation replay and stale-generation rejection after restart.
+- [x] Add a regression test proving the process-local MemoryProvider correctly fails this durability gate rather than being mistaken for a persistent implementation.
+- [ ] Implement and run the suite against a production provider whose resource mutation, idempotency result, and fencing generation are committed atomically.
+
+Implementation: [503ab67](https://github.com/the-mindful-dude/bro/commit/503ab67b467d8820a565556dd4e4d1aa41929dd0), [1463751](https://github.com/the-mindful-dude/bro/commit/1463751ffaac8b66d998035c53cf6e07002db5a3), [1d941cd](https://github.com/the-mindful-dude/bro/commit/1d941cd53f7d69e8bc7a98586ac177f1eef8db3d). CI pending.
