@@ -99,6 +99,20 @@ pub enum Visibility {
     Public,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EffectId(pub String);
+
+impl EffectId {
+    pub fn new(value: impl Into<String>) -> Result<Self, IrDialectError> {
+        let value = value.into();
+        if !valid_ir_identifier(&value) || !value.contains('.') {
+            return Err(IrDialectError::new("IR_EFFECT_ID_INVALID", "effect identifiers must be namespaced non-empty identifiers"));
+        }
+        Ok(Self(value))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionParameter {
     pub name: String,
@@ -146,6 +160,8 @@ pub struct DialectOperation {
     pub id: String,
     pub operands: Vec<IrType>,
     pub result: Option<IrType>,
+    #[serde(default)]
+    pub effects: BTreeSet<EffectId>,
     #[serde(default)]
     pub required_attributes: BTreeMap<String, IrAttributeKind>,
 }
@@ -276,6 +292,9 @@ pub struct Function {
     #[serde(default)]
     pub parameters: Vec<FunctionParameter>,
     pub result_type: IrType,
+    /// Upper bound of effects this function is permitted to perform transitively.
+    #[serde(default)]
+    pub effects: BTreeSet<EffectId>,
     pub entry: BlockId,
     pub blocks: Vec<Block>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -376,6 +395,9 @@ impl ProgramModule {
             }
             if let Err(message) = function.result_type.validate() {
                 diagnostics.push(IrDiagnostic::function(function, "IR_TYPE_INVALID", message));
+            }
+            if function.effects.iter().any(|effect| EffectId::new(effect.0.clone()).is_err()) {
+                diagnostics.push(IrDiagnostic::function(function, "IR_EFFECT_ID_INVALID", "function contains an invalid effect identifier"));
             }
         }
 
@@ -536,10 +558,13 @@ fn verify_function(
                         {
                             diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_CALL_ARGUMENTS", format!("call to '{}' does not match its parameter signature", target)));
                             None
-                        } else if callee.result_type == IrType::Unit {
-                            None
                         } else {
-                            Some(callee.result_type.clone())
+                            for effect in &callee.effects {
+                                if !function.effects.contains(effect) {
+                                    diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_EFFECT_NOT_DECLARED", format!("call to '{}' requires undeclared effect '{}'", target, effect.0)));
+                                }
+                            }
+                            if callee.result_type == IrType::Unit { None } else { Some(callee.result_type.clone()) }
                         }
                     } else {
                         diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_CALL_TARGET_MISSING", format!("called function '{}' is not declared in this module", target)));
@@ -562,6 +587,11 @@ fn verify_function(
                             for name in attributes.keys() {
                                 if !contract.required_attributes.contains_key(name) {
                                     diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_UNKNOWN", format!("attribute '{}' is not declared by '{}.{}'", name, dialect, operation)));
+                                }
+                            }
+                            for effect in &contract.effects {
+                                if !function.effects.contains(effect) {
+                                    diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_EFFECT_NOT_DECLARED", format!("dialect operation '{}.{}' requires undeclared effect '{}'", dialect, operation, effect.0)));
                                 }
                             }
                             contract.result.clone()
@@ -780,6 +810,7 @@ mod tests {
             visibility: Visibility::Private,
             parameters: vec![],
             result_type: IrType::I64,
+            effects: BTreeSet::new(),
             entry: BlockId("entry.caller".into()),
             blocks: vec![Block {
                 id: BlockId("entry.caller".into()),
@@ -852,6 +883,7 @@ mod tests {
                 id: "multiply".into(),
                 operands: vec![IrType::I64, IrType::I64],
                 result: Some(IrType::I64),
+                effects: BTreeSet::from([EffectId("math.rounding".into())]),
                 required_attributes: BTreeMap::from([
                     ("rounding".into(), IrAttributeKind::String),
                     ("saturating".into(), IrAttributeKind::Bool),
@@ -901,6 +933,63 @@ mod tests {
         let diagnostics = module.verify_with_dialects(&registry);
         assert!(diagnostics.iter().any(|diagnostic| diagnostic.code == "IR_DIALECT_ATTRIBUTE_TYPE"));
         assert!(diagnostics.iter().any(|diagnostic| diagnostic.code == "IR_DIALECT_ATTRIBUTE_UNKNOWN"));
+    }
+
+    #[test]
+    fn enforces_declared_effects_across_dialect_operations_and_calls() {
+        let mut module = add_module();
+        let effect = EffectId("math.rounding".into());
+        module.functions[0].blocks[0].instructions[0].operation = InstructionKind::Dialect {
+            dialect: "bro.math".into(),
+            dialect_version: 2,
+            operation: "multiply".into(),
+            attributes: BTreeMap::from([
+                ("rounding".into(), serde_json::json!("nearest")),
+                ("saturating".into(), serde_json::json!(true)),
+            ]),
+        };
+        let mut registry = DialectRegistry::new();
+        registry.register(sample_dialect()).unwrap();
+        assert!(module.verify_with_dialects(&registry).iter().any(|diagnostic| diagnostic.code == "IR_EFFECT_NOT_DECLARED"));
+        module.functions[0].effects.insert(effect.clone());
+        assert!(module.verify_with_dialects(&registry).is_empty());
+
+        let mut caller = Function {
+            id: "fn.caller".into(),
+            name: "caller".into(),
+            visibility: Visibility::Private,
+            parameters: vec![],
+            result_type: IrType::I64,
+            effects: BTreeSet::new(),
+            entry: BlockId("entry.caller".into()),
+            blocks: vec![Block {
+                id: BlockId("entry.caller".into()),
+                parameters: vec![],
+                instructions: vec![Instruction {
+                    result: Some(value("v.call", IrType::I64)),
+                    operation: InstructionKind::Call { function: "add".into() },
+                    operands: vec![ValueId("v.left".into()), ValueId("v.right".into())],
+                    source: None,
+                }],
+                terminator: Some(BlockTerminator {
+                    operation: TerminatorKind::Return { value: Some(ValueId("v.call".into())) },
+                    source: None,
+                }),
+                source: None,
+            }],
+            source: None,
+        };
+        caller.parameters = vec![
+            FunctionParameter { name: "left".into(), ty: IrType::I64 },
+            FunctionParameter { name: "right".into(), ty: IrType::I64 },
+        ];
+        caller.blocks[0].parameters = vec![value("v.left", IrType::I64), value("v.right", IrType::I64)];
+        let mut callee_module = add_module();
+        callee_module.functions[0].effects.insert(effect);
+        callee_module.functions.push(caller);
+        assert!(callee_module.verify().iter().any(|diagnostic| diagnostic.code == "IR_EFFECT_NOT_DECLARED"));
+        callee_module.functions[1].effects.insert(EffectId("math.rounding".into()));
+        assert!(callee_module.verify().is_empty());
     }
 
     #[test]
