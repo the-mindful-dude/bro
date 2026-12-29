@@ -67,14 +67,14 @@ where
         "restart conformance request must not already contain a fencing token"
     );
 
-    let first_provider = provider_factory().context("opening initial provider instance")?;
-    let provider_id = first_provider.id().trim().to_owned();
-    anyhow::ensure!(!provider_id.is_empty(), "provider identifier cannot be empty");
     let operation = request.kind;
     anyhow::ensure!(
         matches!(operation, OperationKind::Create | OperationKind::Copy | OperationKind::Move | OperationKind::Delete | OperationKind::Write),
         "restart conformance requires a mutating operation"
     );
+    let first_provider = provider_factory().context("opening initial provider instance")?;
+    let provider_id = first_provider.id().trim().to_owned();
+    anyhow::ensure!(!provider_id.is_empty(), "provider identifier cannot be empty");
     let capabilities: ProviderCapabilities = first_provider.capabilities();
     anyhow::ensure!(capabilities.supports(operation), "provider '{}' does not advertise '{}'", provider_id, operation.as_str());
     anyhow::ensure!(capabilities.supports_idempotency(operation), "provider '{}' does not advertise idempotency for '{}'", provider_id, operation.as_str());
