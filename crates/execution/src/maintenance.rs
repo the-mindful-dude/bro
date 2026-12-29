@@ -452,9 +452,11 @@ impl<'a> MoveJournalMaintenanceService<'a> {
         self.finish("list_backups", None, started, self.store.list_backups(), None)
     }
 
-    pub fn restore_backup(&self, operation_id: &str, schema_version: u32) -> Result<JournalBackupRestoreReport> {
+    pub fn restore_backup(&self, operation_id: &str, backup_id: &str) -> Result<JournalBackupRestoreReport> {
+        anyhow::ensure!(!operation_id.trim().is_empty(), "operation identifier cannot be empty");
+        anyhow::ensure!(!backup_id.trim().is_empty(), "backup identifier cannot be empty");
         let started = Instant::now();
-        self.finish("restore_backup", Some(operation_id), started, self.store.restore_backup(operation_id, schema_version), None)
+        self.finish("restore_backup", Some(operation_id), started, self.store.restore_backup(operation_id, backup_id), None)
     }
 
     pub fn prune_backups(&self, policy: JournalBackupRetentionPolicy) -> Result<JournalBackupPruneReport> {
