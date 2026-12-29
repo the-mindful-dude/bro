@@ -20,6 +20,8 @@ bro/
 │   ├── diagnostics/
 │   ├── execution/
 │   ├── filesystem/
+│   ├── filesystem-journal/       # optional move-recovery persistence adapter
+│   ├── ir/                       # typed semantic ProgramIR and verifier
 │   ├── language/
 │   ├── ir/                   # typed semantic ProgramIR and verifier
 │   ├── platform/
