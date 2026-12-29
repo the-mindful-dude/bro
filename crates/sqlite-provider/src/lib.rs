@@ -190,13 +190,17 @@ impl SqliteProvider {
     ) -> anyhow::Result<()> {
         resource.validate()?;
         let encoded = serde_json::to_string(resource)?;
-        transaction.execute(
-            "UPDATE resources SET descriptor_json = ?2,
-               payload = COALESCE(?3, payload),
-               media_type = COALESCE(?4, media_type)
-             WHERE id = ?1",
-            params![resource.id, encoded, payload, media_type],
-        )?;
+        if payload.is_some() {
+            transaction.execute(
+                "UPDATE resources SET descriptor_json = ?2, payload = ?3, media_type = ?4 WHERE id = ?1",
+                params![resource.id, encoded, payload, media_type],
+            )?;
+        } else {
+            transaction.execute(
+                "UPDATE resources SET descriptor_json = ?2 WHERE id = ?1",
+                params![resource.id, encoded],
+            )?;
+        }
         anyhow::ensure!(transaction.changes() == 1, "SQLite resource '{}' disappeared during update", resource.id);
         Ok(())
     }
@@ -433,10 +437,7 @@ impl OptionalMediaType for ResourcePayload {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use provider::{
-        ExecutionPlan, ProviderRegistry, plan_operation,
-        restart_testing::run_provider_restart_conformance,
-    };
+    use provider::restart_testing::run_provider_restart_conformance;
     use std::sync::Arc;
     use tempfile::tempdir;
 
