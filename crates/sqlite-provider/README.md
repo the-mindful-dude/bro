@@ -15,7 +15,8 @@ The provider explicitly advertises restart-safe idempotency and fencing for Crea
 ## Supported operations
 
 - Discover and Read resource descriptors.
-- Create, Copy, Move, Delete and Write resource descriptors.
+- Create one or many opaque resource locators using the provider-neutral `targets` contract, or create a prebuilt descriptor for host integrations.
+- Copy, Move, Delete and Write resource descriptors.
 - Store and retrieve opaque content payloads through Write and Read.
 - Atomic batch Write and Delete validation within a transaction.
 - Provider operation status reconciliation.
