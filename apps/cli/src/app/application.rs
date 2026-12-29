@@ -1006,8 +1006,9 @@ mod configuration_adapter_registry_tests {
 
     #[test]
     fn configured_sqlite_backend_executes_and_persists_cli_resource_operations() -> anyhow::Result<()> {
-        use execution::ExecutionEngine;
-        use provider::{ExecutionPlan, OperationKind, OperationRequest, PlannedOperation};
+        use crate::cli::command::Cli;
+        use platform::execution::ExecutionEngine;
+        use platform::provider::{ExecutionPlan, OperationKind, OperationRequest, PlannedOperation};
 
         let temp = tempdir()?;
         let database = temp.path().join("state/resources.sqlite");
