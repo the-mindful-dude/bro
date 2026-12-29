@@ -244,7 +244,7 @@ impl FilesystemMoveJournalStore {
         let result = (|| -> anyhow::Result<()> {
             let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
             serde_json::to_writer(&mut file, state).context("serialize recovery lease state")?;
-            file.write_all(b"\\n")?;
+            file.write_all(b"\n")?;
             file.sync_all().context("synchronize recovery lease state")?;
             fs::rename(&temporary, path).context("atomically publish recovery lease state")?;
             self.sync_directory()?;
