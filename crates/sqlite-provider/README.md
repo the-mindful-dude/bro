@@ -16,7 +16,9 @@ The provider explicitly advertises restart-safe idempotency and fencing for Crea
 
 - Discover and Read resource descriptors.
 - Create one or many opaque resource locators using the provider-neutral `targets` contract, or create a prebuilt descriptor for host integrations.
-- Copy, Move, Delete and Write resource descriptors.
+- Copy and Move to a new opaque destination locator, accepting both the generic CLI `destination` parameter and the direct-provider `new_id` parameter.
+- Write UTF-8 CLI content or opaque payload bytes to existing resources.
+- Delete resources permanently. The CLI host requires explicit `--permanent` because recoverable deletion is not yet configured for this backend.
 - Store and retrieve opaque content payloads through Write and Read.
 - Atomic batch Write and Delete validation within a transaction.
 - Provider operation status reconciliation.
