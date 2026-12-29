@@ -197,9 +197,12 @@ impl DialectRegistry {
                 return Err(IrDialectError::new("IR_DIALECT_OPERATION_INVALID", format!("dialect '{}' contains an empty or duplicate operation id", descriptor.id)));
             }
             if operation.operands.iter().any(|ty| matches!(ty, IrType::Unit) || ty.validate().is_err())
-                || operation.result.as_ref().is_some_and(|ty| ty.validate().is_err())
+                || operation.result.as_ref().is_some_and(|ty| matches!(ty, IrType::Unit) || ty.validate().is_err())
             {
                 return Err(IrDialectError::new("IR_DIALECT_TYPE_INVALID", format!("operation '{}.{}' contains an invalid operand or result type", descriptor.id, operation.id)));
+            }
+            if operation.effects.iter().any(|effect| EffectId::new(effect.0.clone()).is_err()) {
+                return Err(IrDialectError::new("IR_DIALECT_EFFECT_INVALID", format!("operation '{}.{}' contains an invalid effect identifier", descriptor.id, operation.id)));
             }
             if operation.required_attributes.keys().any(|key| !valid_ir_identifier(key)) {
                 return Err(IrDialectError::new("IR_DIALECT_ATTRIBUTE_INVALID", format!("operation '{}.{}' contains an invalid attribute name", descriptor.id, operation.id)));
