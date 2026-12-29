@@ -7,7 +7,8 @@ use anyhow::{Context, bail};
 use execution::{
     JournalBackupDescriptor, JournalBackupPruneReport as HostBackupPruneReport,
     JournalBackupRetentionPolicy, JournalBackupRestoreReport as HostBackupRestoreReport,
-    JournalInspectionReport as HostInspectionReport, JournalMigrationBatchReport as HostMigrationBatchReport,
+    JournalInspectionReport as HostInspectionReport, JournalMaintenanceCapabilities, JournalMaintenanceCapability,
+    JournalMigrationBatchReport as HostMigrationBatchReport,
     JournalMigrationBlock, JournalMigrationFailure as HostMigrationFailure, JournalMigrationPlan,
     JournalMigrationPreviewReport as HostMigrationPreviewReport, JournalMigrationResult as HostMigrationResult,
     JournalRecordInspection, JournalRecordState, MoveJournalMaintenance, MoveJournalStore,
@@ -722,6 +723,21 @@ impl MoveJournalStore for FilesystemMoveJournalStore {
 }
 
 impl MoveJournalMaintenance for FilesystemMoveJournalStore {
+    fn capabilities(&self) -> JournalMaintenanceCapabilities {
+        JournalMaintenanceCapabilities {
+            contract_version: 1,
+            operations: vec![
+                JournalMaintenanceCapability::Inspect,
+                JournalMaintenanceCapability::MigrationPreview,
+                JournalMaintenanceCapability::MigrateOne,
+                JournalMaintenanceCapability::MigrateAll,
+                JournalMaintenanceCapability::BackupInventory,
+                JournalMaintenanceCapability::BackupRestore,
+                JournalMaintenanceCapability::BackupPrune,
+            ],
+        }
+    }
+
     fn inspect_records(&self) -> anyhow::Result<HostInspectionReport> {
         let report = FilesystemMoveJournalStore::inspect_all(self)?;
         Ok(HostInspectionReport {
@@ -744,8 +760,27 @@ impl MoveJournalMaintenance for FilesystemMoveJournalStore {
     }
 
     fn migrate_operation(&self, operation_id: &str) -> anyhow::Result<HostMigrationResult> {
-        let report = FilesystemMoveJournalStore::migrate_pending(self, operation_id)?
-            .ok_or_else(|| anyhow::anyhow!("journal '{operation_id}' is missing or already at the current schema"))?;
+        let report = match FilesystemMoveJournalStore::migrate_pending(self, operation_id)? {
+            Some(report) => report,
+            None => {
+                let inspection = FilesystemMoveJournalStore::inspect_all(self)?;
+                let record = inspection.entries.into_iter()
+                    .find(|entry| entry.operation_id.as_deref() == Some(operation_id))
+                    .ok_or_else(|| anyhow::anyhow!("journal '{operation_id}' does not exist"))?;
+                anyhow::ensure!(
+                    record.state == JournalInspectionState::Current,
+                    "journal '{operation_id}' cannot be migrated: {:?}",
+                    record.state
+                );
+                return Ok(HostMigrationResult {
+                    operation_id: operation_id.to_owned(),
+                    original_version: CURRENT_JOURNAL_SCHEMA_VERSION,
+                    current_version: CURRENT_JOURNAL_SCHEMA_VERSION,
+                    applied: Vec::new(),
+                    backup_id: None,
+                });
+            }
+        };
         Ok(HostMigrationResult {
             operation_id: report.operation_id,
             original_version: report.original_version,
