@@ -220,6 +220,32 @@ impl<'a> MoveJournalMaintenanceService<'a> {
         self.store.inspect_records()
     }
 
+    /// Inspect one operation without requiring callers to filter adapter data.
+    pub fn inspect_operation(&self, operation_id: &str) -> Result<Option<JournalRecordInspection>> {
+        anyhow::ensure!(!operation_id.trim().is_empty(), "operation identifier cannot be empty");
+        Ok(self.store.inspect_records()?.records.into_iter()
+            .find(|record| record.operation_id.as_deref() == Some(operation_id)))
+    }
+
+    /// Verify one operation's persisted record. A missing operation is explicit.
+    pub fn verify_operation(&self, operation_id: &str) -> Result<JournalRecordInspection> {
+        let record = self.inspect_operation(operation_id)?
+            .ok_or_else(|| anyhow::anyhow!("journal '{operation_id}' does not exist"))?;
+        anyhow::ensure!(
+            record.state == JournalRecordState::Current,
+            "journal '{operation_id}' is not valid at the current schema: {:?}",
+            record.state
+        );
+        Ok(record)
+    }
+
+    /// Preview only the migration path for one operation.
+    pub fn preview_migration(&self, operation_id: &str) -> Result<Option<JournalMigrationPlan>> {
+        anyhow::ensure!(!operation_id.trim().is_empty(), "operation identifier cannot be empty");
+        Ok(self.store.preview_migrations()?.migratable.into_iter()
+            .find(|plan| plan.operation_id == operation_id))
+    }
+
     pub fn migrate(&self, operation_id: &str) -> Result<JournalMigrationResult> {
         self.store.migrate_operation(operation_id)
     }
