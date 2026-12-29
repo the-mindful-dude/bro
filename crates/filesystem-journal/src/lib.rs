@@ -1216,6 +1216,13 @@ mod tests {
         assert_eq!(inspection.records.len(), 1);
         assert_eq!(inspection.records[0].state, execution::JournalRecordState::NeedsMigration);
         assert!(inspection.records[0].locator.contains("move-"));
+        assert_eq!(service.inspect_operation("host-maintenance").unwrap().unwrap().state,
+            execution::JournalRecordState::NeedsMigration);
+        assert!(service.verify_operation("host-maintenance").is_err());
+        assert!(service.inspect_operation("missing-operation").unwrap().is_none());
+        let targeted_preview = service.preview_migration("host-maintenance").unwrap().unwrap();
+        assert_eq!(targeted_preview.steps, vec![(0, 1)]);
+        assert!(service.preview_migration("missing-operation").unwrap().is_none());
         assert_eq!(service.verify().unwrap(), inspection);
 
         let preview = service.preview_migrations().unwrap();
