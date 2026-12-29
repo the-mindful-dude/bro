@@ -126,9 +126,34 @@ impl SqliteProvider {
                 "SQLite provider received duplicate input resource '{}'", resource.id);
         }
         match operation.request.kind {
-            OperationKind::Discover | OperationKind::Create => {
+            OperationKind::Discover => {
                 anyhow::ensure!(operation.request.inputs.is_empty(),
                     "SQLite '{}' does not accept input resources", operation.request.kind.as_str());
+            }
+            OperationKind::Create => {
+                anyhow::ensure!(operation.request.inputs.is_empty(),
+                    "SQLite create does not accept input resources");
+                if let Some(resource) = operation.request.parameters.get("resource") {
+                    let resource: ResourceDescriptor = serde_json::from_value(resource.clone())
+                        .context("SQLite create parameter 'resource' must be a resource descriptor")?;
+                    resource.validate()?;
+                } else {
+                    let targets = operation.request.parameters.get("targets")
+                        .and_then(Value::as_array)
+                        .context("SQLite create requires an array parameter 'targets'")?;
+                    anyhow::ensure!(!targets.is_empty(), "SQLite create requires at least one target");
+                    let mut target_ids = std::collections::BTreeSet::new();
+                    for target in targets {
+                        let target = target.as_str().context("SQLite create targets must be strings")?;
+                        anyhow::ensure!(!target.trim().is_empty(), "SQLite create target cannot be empty");
+                        anyhow::ensure!(target_ids.insert(target),
+                            "SQLite create received duplicate target '{target}'");
+                    }
+                    if let Some(kind) = operation.request.parameters.get("kind") {
+                        anyhow::ensure!(kind.as_str().is_some_and(|value| !value.trim().is_empty()),
+                            "SQLite create parameter 'kind' must be a non-empty string");
+                    }
+                }
             }
             OperationKind::Read | OperationKind::Delete | OperationKind::Write => {
                 anyhow::ensure!(!operation.request.inputs.is_empty(),
@@ -228,16 +253,35 @@ impl SqliteProvider {
                 }
             }
             OperationKind::Create => {
-                let value = operation.request.parameters.get("resource")
-                    .context("SQLite create requires parameter 'resource'")?;
-                let mut resource: ResourceDescriptor = serde_json::from_value(value.clone())
-                    .context("SQLite create parameter 'resource' must be a resource descriptor")?;
-                anyhow::ensure!(resource.provider.as_deref().is_none_or(|id| id == SQLITE_PROVIDER_ID),
-                    "SQLite provider cannot create a resource owned by another provider");
-                resource.provider = Some(SQLITE_PROVIDER_ID.to_owned());
-                resource.validate()?;
-                Self::insert_resource(transaction, &resource, None, None)?;
-                output.resources.push(resource);
+                if let Some(value) = operation.request.parameters.get("resource") {
+                    // Preserve the low-level descriptor API used by provider hosts.
+                    let mut resource: ResourceDescriptor = serde_json::from_value(value.clone())
+                        .context("SQLite create parameter 'resource' must be a resource descriptor")?;
+                    anyhow::ensure!(resource.provider.as_deref().is_none_or(|id| id == SQLITE_PROVIDER_ID),
+                        "SQLite provider cannot create a resource owned by another provider");
+                    resource.provider = Some(SQLITE_PROVIDER_ID.to_owned());
+                    resource.validate()?;
+                    Self::insert_resource(transaction, &resource, None, None)?;
+                    output.resources.push(resource);
+                } else {
+                    // The generic CLI create contract is a list of opaque locators
+                    // plus an optional provider-defined kind. Resolve no filesystem
+                    // semantics here; persist each locator as the resource identity.
+                    let targets = operation.request.parameters["targets"].as_array()
+                        .expect("targets validated");
+                    let kind = operation.request.parameters.get("kind")
+                        .and_then(Value::as_str).unwrap_or("resource");
+                    for target in targets {
+                        let locator = target.as_str().expect("targets validated");
+                        let resource = ResourceDescriptor::new(
+                            locator,
+                            kind,
+                            Some(locator.to_owned()),
+                        )?.with_provider(SQLITE_PROVIDER_ID);
+                        Self::insert_resource(transaction, &resource, None, None)?;
+                        output.resources.push(resource);
+                    }
+                }
             }
             OperationKind::Read => {
                 for input in &operation.request.inputs {
@@ -554,6 +598,24 @@ mod tests {
             Some(provider::ProviderGuaranteeDurability::RestartSafe));
         assert_eq!(capabilities.fencing_durability(OperationKind::Delete),
             Some(provider::ProviderGuaranteeDurability::RestartSafe));
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_provider_creates_multiple_opaque_targets_and_rejects_duplicates() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let provider = SqliteProvider::open(directory.path().join("targets.sqlite"))?;
+        let created = run(&provider, OperationRequest::new(OperationKind::Create)
+            .with_parameter("targets", serde_json::json!(["queue://jobs/one", "queue://jobs/two"]))
+            .with_parameter("kind", "queue_record"))?;
+        assert_eq!(created.resources.len(), 2);
+        assert!(created.resources.iter().all(|resource|
+            resource.provider.as_deref() == Some(SQLITE_PROVIDER_ID)
+                && resource.kind.as_str() == "queue_record"));
+        let discovered = run(&provider, OperationRequest::new(OperationKind::Discover))?;
+        assert_eq!(discovered.resources.len(), 2);
+        assert!(run(&provider, OperationRequest::new(OperationKind::Create)
+            .with_parameter("targets", serde_json::json!(["queue://jobs/one", "queue://jobs/one"]))).is_err());
         Ok(())
     }
 
