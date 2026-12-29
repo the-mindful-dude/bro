@@ -1050,11 +1050,11 @@ mod configuration_adapter_registry_tests {
         let temp = tempdir().unwrap();
         let mut context = app(temp.path().join("config.json")).context;
         context.config.set_setting("provider.backend", serde_json::Value::from("unknown")).unwrap();
-        assert!(Application::from_config(context).unwrap_err().to_string().contains("unsupported provider.backend"));
+        assert!(Application::from_config(context).err().unwrap().to_string().contains("unsupported provider.backend"));
 
         let mut context = app(temp.path().join("config.json")).context;
         context.config.set_setting("provider.backend", serde_json::Value::from("sqlite")).unwrap();
         context.config.set_setting("provider.sqlite.path", serde_json::Value::from(" ")).unwrap();
-        assert!(Application::from_config(context).unwrap_err().to_string().contains("cannot be empty"));
+        assert!(Application::from_config(context).err().unwrap().to_string().contains("cannot be empty"));
     }
 }
