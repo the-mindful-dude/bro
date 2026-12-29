@@ -289,18 +289,23 @@ func TestNewWithOptionsRejectsNegativeConcurrency(t *testing.T) {
 }
 
 func TestEventSinkIsBufferedAndSlowObserversCannotBlockExecution(t *testing.T) {
+ initialized:=make(chan struct{})
  entered:=make(chan struct{})
  release:=make(chan struct{})
  var once sync.Once
  sink:=EventSinkFunc(func(event Event){
+  if event.Name=="initialize" { close(initialized) }
   if event.Name=="execution" { once.Do(func(){close(entered)}); <-release }
  })
  bridge:=&fakeBridge{response:ExecutionResponse{Result:map[string]any{"ok":true}}}
  h,err:=NewWithOptions(bridge,Capabilities{},Options{EventSink:sink,EventBuffer:1})
  if err!=nil { t.Fatal(err) }
  initHandler(t,h)
+ // Initialization telemetry must leave the single-slot queue before execution
+ // telemetry is submitted; otherwise the execution event may be dropped by design.
+ select { case <-initialized: case <-time.After(time.Second): t.Fatal("initialization event was not delivered") }
  if _,err:=h.execute(context.Background(),validRequest());err!=nil { t.Fatal(err) }
- <-entered
+ select { case <-entered: case <-time.After(time.Second): t.Fatal("execution event was not delivered") }
  if _,err:=h.execute(context.Background(),validRequest());err!=nil { t.Fatalf("buffered observer blocked second execution: %v",err) }
  if _,err:=h.execute(context.Background(),validRequest());err!=nil { t.Fatalf("full observer queue blocked third execution: %v",err) }
  if dropped:=h.Snapshot().DroppedEvents;dropped==0 { t.Fatal("expected bounded telemetry queue to report dropped events") }
