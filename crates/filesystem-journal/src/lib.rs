@@ -837,8 +837,14 @@ impl MoveJournalMaintenance for FilesystemMoveJournalStore {
         }).collect())
     }
 
-    fn restore_backup(&self, operation_id: &str, schema_version: u32) -> anyhow::Result<HostBackupRestoreReport> {
-        let report = FilesystemMoveJournalStore::restore_backup(self, operation_id, schema_version)?;
+    fn restore_backup(&self, operation_id: &str, backup_id: &str) -> anyhow::Result<HostBackupRestoreReport> {
+        anyhow::ensure!(!backup_id.trim().is_empty(), "backup identifier cannot be empty");
+        let backup = FilesystemMoveJournalStore::list_backups(self)?.into_iter()
+            .find(|entry| entry.operation_id == operation_id
+                && entry.path.to_string_lossy() == backup_id)
+            .ok_or_else(|| anyhow::anyhow!("backup identifier does not belong to operation '{operation_id}'"))?;
+        let report = FilesystemMoveJournalStore::restore_backup(self, operation_id, backup.schema_version)?;
+        anyhow::ensure!(report.backup_path == backup.path, "selected backup changed during restore");
         Ok(HostBackupRestoreReport {
             operation_id: report.operation_id,
             restored_schema_version: report.restored_schema_version,
@@ -1238,7 +1244,7 @@ mod tests {
         assert_eq!(backups.len(), 1);
         assert_eq!(backups[0].operation_id, "host-maintenance");
         assert_eq!(backups[0].schema_version, 0);
-        let restored = service.restore_backup("host-maintenance", 0).unwrap();
+        let restored = service.restore_backup("host-maintenance", &backups[0].backup_id).unwrap();
         assert_eq!(restored.restored_schema_version, 0);
         assert!(restored.backup_id.contains(".bak"));
         assert!(restored.preserved_active_id.unwrap().contains("pre-restore"));
