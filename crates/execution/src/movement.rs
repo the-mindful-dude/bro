@@ -297,6 +297,79 @@ pub trait MoveJournalStore: Send + Sync {
     }
 }
 
+/// A time-bounded claim on one move-recovery operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveRecoveryLease {
+    pub operation_id: String,
+    pub owner_id: String,
+    /// Monotonically increasing per operation; never reused after expiry/release.
+    pub fencing_token: u64,
+    pub expires_at_unix_ms: u128,
+}
+
+/// Host-owned cross-process recovery coordination contract.
+///
+/// Implementations must serialize acquire/renew/release atomically. Time is
+/// supplied by the caller so hosts can use a consistent clock source and tests
+/// can exercise expiry deterministically.
+pub trait MoveRecoveryLeaseStore: Send + Sync {
+    fn acquire(&self, operation_id: &str, owner_id: &str, now_unix_ms: u128, ttl_ms: u128)
+        -> anyhow::Result<Option<MoveRecoveryLease>>;
+    fn renew(&self, lease: &MoveRecoveryLease, now_unix_ms: u128, ttl_ms: u128)
+        -> anyhow::Result<Option<MoveRecoveryLease>>;
+    fn release(&self, lease: &MoveRecoveryLease) -> anyhow::Result<bool>;
+}
+
+/// Process-local reference implementation. Use a durable adapter for
+/// coordination across process restarts or hosts.
+#[derive(Default)]
+pub struct InMemoryMoveRecoveryLeaseStore {
+    leases: std::sync::Mutex<std::collections::BTreeMap<String, (u64, Option<MoveRecoveryLease>)>>,
+}
+
+impl MoveRecoveryLeaseStore for InMemoryMoveRecoveryLeaseStore {
+    fn acquire(&self, operation_id: &str, owner_id: &str, now_unix_ms: u128, ttl_ms: u128)
+        -> anyhow::Result<Option<MoveRecoveryLease>> {
+        anyhow::ensure!(!operation_id.trim().is_empty(), "recovery operation id cannot be empty");
+        anyhow::ensure!(!owner_id.trim().is_empty(), "recovery lease owner cannot be empty");
+        anyhow::ensure!(ttl_ms > 0, "recovery lease duration must be positive");
+        let expires_at_unix_ms = now_unix_ms.checked_add(ttl_ms).context("recovery lease expiry overflow")?;
+        let mut leases = self.leases.lock().map_err(|_| anyhow::anyhow!("recovery lease lock poisoned"))?;
+        let entry = leases.entry(operation_id.to_owned()).or_insert((0, None));
+        if entry.1.as_ref().is_some_and(|active| active.expires_at_unix_ms > now_unix_ms) {
+            return Ok(None);
+        }
+        entry.0 = entry.0.checked_add(1).context("recovery fencing token overflow")?;
+        let lease = MoveRecoveryLease { operation_id: operation_id.to_owned(), owner_id: owner_id.to_owned(),
+            fencing_token: entry.0, expires_at_unix_ms };
+        entry.1 = Some(lease.clone());
+        Ok(Some(lease))
+    }
+
+    fn renew(&self, lease: &MoveRecoveryLease, now_unix_ms: u128, ttl_ms: u128)
+        -> anyhow::Result<Option<MoveRecoveryLease>> {
+        anyhow::ensure!(ttl_ms > 0, "recovery lease duration must be positive");
+        let expires_at_unix_ms = now_unix_ms.checked_add(ttl_ms).context("recovery lease expiry overflow")?;
+        let mut leases = self.leases.lock().map_err(|_| anyhow::anyhow!("recovery lease lock poisoned"))?;
+        let Some((_, Some(active))) = leases.get_mut(&lease.operation_id) else { return Ok(None) };
+        if active.owner_id != lease.owner_id || active.fencing_token != lease.fencing_token
+            || active.expires_at_unix_ms <= now_unix_ms { return Ok(None); }
+        active.expires_at_unix_ms = expires_at_unix_ms;
+        Ok(Some(active.clone()))
+    }
+
+    fn release(&self, lease: &MoveRecoveryLease) -> anyhow::Result<bool> {
+        let mut leases = self.leases.lock().map_err(|_| anyhow::anyhow!("recovery lease lock poisoned"))?;
+        let Some((_, active)) = leases.get_mut(&lease.operation_id) else { return Ok(false) };
+        if active.as_ref().is_some_and(|current| current.owner_id == lease.owner_id
+            && current.fencing_token == lease.fencing_token) {
+            *active = None;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
 /// Thread-safe in-memory journal store for tests and ephemeral hosts.
 /// It is not durable across process restarts.
 #[derive(Default)]
