@@ -166,7 +166,7 @@ impl SqliteProvider {
         Ok((descriptor, record.1, record.2))
     }
 
-    fn save_resource(
+    fn insert_resource(
         transaction: &Transaction<'_>,
         resource: &ResourceDescriptor,
         payload: Option<&[u8]>,
@@ -176,13 +176,28 @@ impl SqliteProvider {
         let encoded = serde_json::to_string(resource)?;
         transaction.execute(
             "INSERT INTO resources(id, descriptor_json, payload, media_type)
-             VALUES(?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET
-               descriptor_json = excluded.descriptor_json,
-               payload = COALESCE(excluded.payload, resources.payload),
-               media_type = COALESCE(excluded.media_type, resources.media_type)",
+             VALUES(?1, ?2, ?3, ?4)",
             params![resource.id, encoded, payload, media_type],
         )?;
+        Ok(())
+    }
+
+    fn save_resource(
+        transaction: &Transaction<'_>,
+        resource: &ResourceDescriptor,
+        payload: Option<&[u8]>,
+        media_type: Option<&str>,
+    ) -> anyhow::Result<()> {
+        resource.validate()?;
+        let encoded = serde_json::to_string(resource)?;
+        transaction.execute(
+            "UPDATE resources SET descriptor_json = ?2,
+               payload = COALESCE(?3, payload),
+               media_type = COALESCE(?4, media_type)
+             WHERE id = ?1",
+            params![resource.id, encoded, payload, media_type],
+        )?;
+        anyhow::ensure!(transaction.changes() == 1, "SQLite resource '{}' disappeared during update", resource.id);
         Ok(())
     }
 
@@ -205,7 +220,7 @@ impl SqliteProvider {
                     "SQLite provider cannot create a resource owned by another provider");
                 resource.provider = Some(SQLITE_PROVIDER_ID.to_owned());
                 resource.validate()?;
-                Self::save_resource(transaction, &resource, None, None)?;
+                Self::insert_resource(transaction, &resource, None, None)?;
                 output.resources.push(resource);
             }
             OperationKind::Read => {
@@ -228,7 +243,7 @@ impl SqliteProvider {
                     anyhow::ensure!(!location.trim().is_empty(), "SQLite copy parameter 'new_location' cannot be empty");
                     resource.location = Some(location.to_owned());
                 }
-                Self::save_resource(transaction, &resource, payload.as_deref(), media_type.as_deref())?;
+                Self::insert_resource(transaction, &resource, payload.as_deref(), media_type.as_deref())?;
                 output.resources.push(resource);
             }
             OperationKind::Move => {
@@ -242,9 +257,11 @@ impl SqliteProvider {
                     resource.location = Some(location.to_owned());
                 }
                 if resource.id != input.id {
+                    Self::insert_resource(transaction, &resource, payload.as_deref(), media_type.as_deref())?;
                     transaction.execute("DELETE FROM resources WHERE id = ?1", [&input.id])?;
+                } else {
+                    Self::save_resource(transaction, &resource, payload.as_deref(), media_type.as_deref())?;
                 }
-                Self::save_resource(transaction, &resource, payload.as_deref(), media_type.as_deref())?;
                 output.resources.push(resource);
             }
             OperationKind::Delete => {
@@ -428,17 +445,6 @@ mod tests {
             .map(|resource| resource.with_attribute("status", "new"))
     }
 
-    fn execute(provider: &SqliteProvider, request: OperationRequest) -> anyhow::Result<ProviderExecutionOutput> {
-        let step = plan_operation(provider, request)?;
-        let mut plan = ExecutionPlan::new();
-        plan.push(step);
-        let mut registry = ProviderRegistry::new();
-        registry.register(Arc::new(SqliteProvider::open(provider.path())?))?;
-        registry.execute(&plan).map(|results| {
-            let result = results.into_iter().next().expect("one plan step");
-            ProviderExecutionOutput { resources: result.output, payloads: result.payloads, metadata: result.metadata }
-        })
-    }
 
     #[test]
     fn durable_mutation_idempotency_and_fencing_survive_reopen() -> anyhow::Result<()> {
@@ -485,13 +491,6 @@ mod tests {
                 .with_parameter("resource", serde_json::to_value(&initial)?),
         };
         provider.execute_with_data(&create)?;
-        let failed = PlannedOperation {
-            provider: SQLITE_PROVIDER_ID.to_owned(),
-            request: OperationRequest::new(OperationKind::Move)
-                .with_inputs([initial.clone()])
-                .with_parameter("new_id", "records/missing-target")
-                .with_fencing("scope", 20),
-        };
         // Force a transactional failure by colliding with an existing resource.
         let second = resource("records/2")?.with_provider(SQLITE_PROVIDER_ID);
         provider.execute_with_data(&PlannedOperation {
@@ -520,7 +519,6 @@ mod tests {
                 .with_inputs([resource("records/1")?.with_provider(SQLITE_PROVIDER_ID)]),
         };
         assert_eq!(provider.execute_with_data(&read)?.resources.len(), 1);
-        let _ = failed;
         Ok(())
     }
 
