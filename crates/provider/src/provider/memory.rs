@@ -699,6 +699,35 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn memory_provider_passes_reusable_fencing_conformance_suite() -> anyhow::Result<()> {
+        use crate::provider::testing::run_provider_fencing_conformance;
+        let provider: Arc<dyn ResourceProvider> = Arc::new(MemoryProvider::new());
+        let initial = resource("records/fencing-conformance")?;
+        let create = PlannedOperation {
+            provider: MEMORY_PROVIDER_ID.into(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(&initial)?)
+                .with_idempotency_key("fencing-conformance-create"),
+        };
+        let created = provider.execute_with_data(&create)?.resources.remove(0);
+        let request = OperationRequest::new(OperationKind::Delete)
+            .with_inputs([created])
+            .with_idempotency_key("fencing-conformance-delete");
+        let report = run_provider_fencing_conformance(
+            provider,
+            request,
+            "move-fencing-conformance",
+            10,
+        )?;
+        assert_eq!(report.initial_token, 10);
+        assert_eq!(report.successor_token, 11);
+        assert!(report.stale_token_rejected);
+        Ok(())
+    }
+
+
     #[test]
     fn fencing_token_advances_even_when_operation_fails() -> anyhow::Result<()> {
         let provider = MemoryProvider::new();
