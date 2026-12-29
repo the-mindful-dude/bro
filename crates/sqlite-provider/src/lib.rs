@@ -6,7 +6,7 @@
 
 use anyhow::{Context, bail};
 use provider::{
-    FencingToken, OperationKind, OperationRequest, PlannedOperation,
+    OperationKind, OperationRequest, PlannedOperation,
     ProviderCapabilities, ProviderExecutionOutput, ProviderOperationStatus,
     ResourcePayload, ResourceProvider,
 };
@@ -607,6 +607,32 @@ mod tests {
                 .with_fencing("concurrent", 5),
         })?;
         assert!(matches!(status, ProviderOperationStatus::Committed(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn idempotency_key_cannot_be_reused_for_a_different_mutation() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let path = directory.path().join("idempotency.sqlite");
+        let provider = SqliteProvider::open(&path)?;
+        let created = run(&provider, OperationRequest::new(OperationKind::Create)
+            .with_parameter("resource", serde_json::to_value(resource("records/1")?)?))?;
+        let first = OperationRequest::new(OperationKind::Write)
+            .with_inputs(created.resources.clone())
+            .with_parameter("attributes", serde_json::json!({"status":"first"}))
+            .with_idempotency_key("same-key");
+        let committed = run(&provider, first)?;
+        assert_eq!(committed.resources[0].attributes["status"], "first");
+
+        let conflicting = OperationRequest::new(OperationKind::Write)
+            .with_inputs(created.resources.clone())
+            .with_parameter("attributes", serde_json::json!({"status":"different"}))
+            .with_idempotency_key("same-key");
+        assert!(run(&provider, conflicting).unwrap_err().to_string().contains("different logical request"));
+
+        let read = run(&provider, OperationRequest::new(OperationKind::Read)
+            .with_inputs(created.resources))?;
+        assert_eq!(read.resources[0].attributes["status"], "first");
         Ok(())
     }
 
