@@ -35,6 +35,9 @@ pub struct MemoryProvider {
     // provider is ephemeral, so its idempotency guarantee is process-local.
     idempotency_gate: Mutex<()>,
     idempotency_results: Mutex<BTreeMap<String, CompletedIdempotentOperation>>,
+    // Highest accepted fencing token per scope. The operation gate serializes
+    // token advancement with every fencing-aware mutation in this provider.
+    fencing_tokens: Mutex<BTreeMap<String, u64>>,
 }
 
 impl MemoryProvider {
@@ -229,18 +232,30 @@ impl MemoryProvider {
     }
 
     fn execute_idempotent(&self, operation: &PlannedOperation) -> anyhow::Result<ProviderExecutionOutput> {
-        let Some(key) = operation.request.idempotency_key.as_deref() else {
+        let key = operation.request.idempotency_key.as_deref();
+        if key.is_none() && operation.request.fencing.is_none() {
             return self.execute_uncached(operation).map(ProviderExecutionOutput::resources);
-        };
-        anyhow::ensure!(!key.trim().is_empty(), "memory provider received an empty idempotency key");
+        }
+        if let Some(key) = key { anyhow::ensure!(!key.trim().is_empty(), "memory provider received an empty idempotency key"); }
         let _gate = self.idempotency_gate.lock()
-            .map_err(|_| anyhow::anyhow!("memory provider idempotency gate was poisoned"))?;
+            .map_err(|_| anyhow::anyhow!("memory provider operation gate was poisoned"))?;
+        if let Some(fencing) = &operation.request.fencing {
+            let mut tokens = self.fencing_tokens.lock()
+                .map_err(|_| anyhow::anyhow!("memory provider fencing state was poisoned"))?;
+            let highest = tokens.get(&fencing.scope).copied().unwrap_or(0);
+            anyhow::ensure!(fencing.token >= highest,
+                "stale fencing token {} for scope '{}' (highest accepted token is {})",
+                fencing.token, fencing.scope, highest);
+            if fencing.token > highest { tokens.insert(fencing.scope.clone(), fencing.token); }
+        }
         let mut logical_request = operation.request.clone();
         logical_request.idempotency_key = None;
+        // Fencing generation changes ownership, not the logical mutation.
+        logical_request.fencing = None;
         {
             let cache = self.idempotency_results.lock()
                 .map_err(|_| anyhow::anyhow!("memory provider idempotency cache was poisoned"))?;
-            if let Some(completed) = cache.get(key) {
+            if let Some(key) = key && let Some(completed) = cache.get(key) {
                 anyhow::ensure!(completed.request == logical_request,
                     "idempotency key '{}' was already used for a different logical request", key);
                 return Ok(completed.output.clone());
@@ -248,12 +263,14 @@ impl MemoryProvider {
         }
         // A failed mutation is not cached and can be retried with the same key.
         let output = ProviderExecutionOutput::resources(self.execute_uncached(operation)?);
-        self.idempotency_results.lock()
-            .map_err(|_| anyhow::anyhow!("memory provider idempotency cache was poisoned"))?
-            .insert(key.to_owned(), CompletedIdempotentOperation {
-                request: logical_request,
-                output: output.clone(),
-            });
+        if let Some(key) = key {
+            self.idempotency_results.lock()
+                .map_err(|_| anyhow::anyhow!("memory provider idempotency cache was poisoned"))?
+                .insert(key.to_owned(), CompletedIdempotentOperation {
+                    request: logical_request,
+                    output: output.clone(),
+                });
+        }
         Ok(output)
     }
 
@@ -288,6 +305,9 @@ impl ResourceProvider for MemoryProvider {
         .with_idempotency(OperationKind::Move)
         .with_idempotency(OperationKind::Delete)
         .with_idempotency(OperationKind::Write)
+        .with_fencing(OperationKind::Delete)
+        .with_fencing(OperationKind::Write)
+        .with_fencing(OperationKind::Move)
     }
 
     fn execute(&self, operation: &PlannedOperation) -> anyhow::Result<Vec<ResourceDescriptor>> {
@@ -304,6 +324,7 @@ impl ResourceProvider for MemoryProvider {
         };
         let mut logical_request = operation.request.clone();
         logical_request.idempotency_key = None;
+        logical_request.fencing = None;
         let cache = self.idempotency_results.lock()
             .map_err(|_| anyhow::anyhow!("memory provider idempotency cache was poisoned"))?;
         match cache.get(key) {
