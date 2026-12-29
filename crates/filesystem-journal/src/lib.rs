@@ -744,13 +744,14 @@ impl MoveJournalMaintenance for FilesystemMoveJournalStore {
     }
 
     fn migrate_operation(&self, operation_id: &str) -> anyhow::Result<HostMigrationResult> {
-        let report = FilesystemMoveJournalStore::migrate_pending(self, operation_id)?;
+        let report = FilesystemMoveJournalStore::migrate_pending(self, operation_id)?
+            .ok_or_else(|| anyhow::anyhow!("journal '{operation_id}' is missing or already at the current schema"))?;
         Ok(HostMigrationResult {
             operation_id: report.operation_id,
             original_version: report.original_version,
             current_version: report.current_version,
             applied: report.applied,
-            backup_id: report.backup_path.map(|path| path.to_string_lossy().into_owned()),
+            backup_id: Some(report.backup_path.to_string_lossy().into_owned()),
         })
     }
 
