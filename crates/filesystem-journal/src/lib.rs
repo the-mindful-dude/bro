@@ -169,7 +169,7 @@ impl std::fmt::Display for JournalRecordError {
 impl std::error::Error for JournalRecordError {}
 
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct RecoveryLeaseState {
     #[serde(default)]
     next_fencing_token: u64,
