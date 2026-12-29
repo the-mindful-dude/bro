@@ -58,6 +58,22 @@ impl ResourceBinding for SqliteResourceBinding {
     fn resolve_locator(&self, context: &AppContext, locator: &str) -> anyhow::Result<String> {
         Ok(context.resolve_path(locator).to_string_lossy().into_owned())
     }
+    fn describe(
+        &self,
+        context: &AppContext,
+        locator: &str,
+        kind: &str,
+    ) -> anyhow::Result<platform::resource::ResourceDescriptor> {
+        // SQLite persists resource identity independently from the caller's
+        // relative spelling. Resolve once so Create, Read, Write, Copy, Move,
+        // and Delete address the same stored identity.
+        let location = self.resolve_locator(context, locator)?;
+        platform::resource::ResourceDescriptor::new(
+            location.clone(),
+            kind,
+            Some(location),
+        ).map(|resource| resource.with_provider(self.provider_id()))
+    }
 }
 
 pub type CommandInvocationHandler =
