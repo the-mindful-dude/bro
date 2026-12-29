@@ -15,6 +15,7 @@ members = [
 ]
 default-members = [
     "apps/cli",
+    "crates/sqlite-provider",
     "crates/config",
     "crates/platform",
     "crates/diagnostics",
