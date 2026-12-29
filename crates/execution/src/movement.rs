@@ -1043,7 +1043,7 @@ mod tests {
         else { panic!("expected persisted move") };
         engine.fail_delete.store(false, Ordering::SeqCst);
         let mut delete = ExecutionPlan::new();
-        delete.push(source_delete_operation(&pending.journal));
+        delete.push(source_delete_operation(&pending.journal, None));
         engine.execute(&delete).unwrap();
         engine.set_status(provider::ProviderOperationStatus::Committed(
             provider::ProviderExecutionOutput::resources([source.clone()])
