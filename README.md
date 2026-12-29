@@ -13,9 +13,9 @@ Bro is being built as an independent platform for defining languages and buildin
 
 ## What Bro aims to provide
 
-Bro aims to let language authors build independent frontends while sharing a common foundation for semantic representation, verification, transformation, compiler integration, and tooling.
+Bro lets language authors build independent frontends while sharing a common foundation for semantic representation and verification; transformation, compiler integration, and broader tooling are being implemented against those contracts.
 
-The foundation is a common intermediate representation implemented and owned by Bro. It will define program structure, types, operations, effects, interfaces, and source provenance. It will also define verification rules and controlled extension points. Language frontends will lower valid programs into this representation. Compiler backends will declare which representations and semantics they support and produce identified artifacts. Hosts will choose the appropriate execution mechanism.
+The foundation is a common intermediate representation implemented and owned by Bro. Its initial schema-1 implementation defines modules, functions, typed SSA values, basic blocks, primitive operations, control-flow edges, and source spans, with a verifier and versioned serialization. The IR is deliberately bounded: effects, dialect interfaces, richer types, and transformation contracts are the next extensions. Language frontends have an optional lowering contract, and the language profile verifies emitted IR before downstream compiler work. Compiler backends will declare which representations and semantics they support and produce identified artifacts. Hosts will choose the appropriate execution mechanism.
 
 This separation is intended to make implementation replacement practical without pretending that different compilers are automatically equivalent. Semantic versions, supported features, interfaces, targets, and conformance evidence must establish compatibility. Unsupported behavior must fail clearly rather than disappear during compilation.
 
