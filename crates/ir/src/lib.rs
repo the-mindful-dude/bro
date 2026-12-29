@@ -31,6 +31,19 @@ impl IrType {
     fn is_numeric(&self) -> bool {
         matches!(self, Self::I64 | Self::F64)
     }
+
+    fn validate(&self) -> Result<(), String> {
+        if let Self::Named { namespace, name } = self {
+            if namespace.trim().is_empty() || name.trim().is_empty() {
+                return Err("named types require non-empty namespace and name".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn supports_equality(&self) -> bool {
+        matches!(self, Self::Bool | Self::I64 | Self::F64 | Self::String)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -50,6 +63,13 @@ impl Literal {
             Self::F64(_) => IrType::F64,
             Self::String(_) => IrType::String,
         }
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if matches!(self, Self::F64(value) if !value.is_finite()) {
+            return Err("floating-point constants must be finite IEEE-754 binary64 values".into());
+        }
+        Ok(())
     }
 }
 
@@ -240,13 +260,20 @@ impl ProgramModule {
                     diagnostics.push(IrDiagnostic::function(function, "IR_SOURCE_SPAN_INVALID", message));
                 }
             }
+            let mut parameter_names = BTreeSet::new();
             for parameter in &function.parameters {
-                if parameter.name.trim().is_empty() {
-                    diagnostics.push(IrDiagnostic::function(function, "IR_PARAMETER_NAME_EMPTY", "function parameter name cannot be empty"));
+                if parameter.name.trim().is_empty() || !parameter_names.insert(parameter.name.as_str()) {
+                    diagnostics.push(IrDiagnostic::function(function, "IR_PARAMETER_NAME_INVALID", "function parameter name is empty or duplicated"));
                 }
                 if matches!(parameter.ty, IrType::Unit) {
                     diagnostics.push(IrDiagnostic::function(function, "IR_PARAMETER_UNIT_TYPE", "function parameters cannot have unit type"));
                 }
+                if let Err(message) = parameter.ty.validate() {
+                    diagnostics.push(IrDiagnostic::function(function, "IR_TYPE_INVALID", message));
+                }
+            }
+            if let Err(message) = function.result_type.validate() {
+                diagnostics.push(IrDiagnostic::function(function, "IR_TYPE_INVALID", message));
             }
         }
 
@@ -333,11 +360,17 @@ fn verify_function(
         diagnostics.push(IrDiagnostic::block(function, entry, "IR_ENTRY_SIGNATURE_MISMATCH", "entry block parameters must match the function signature in count and type"));
     }
 
+    let mut function_value_ids = BTreeSet::new();
     for block in &function.blocks {
         let mut values: BTreeMap<ValueId, IrType> = BTreeMap::new();
         for parameter in &block.parameters {
-            if parameter.id.0.trim().is_empty() || values.insert(parameter.id.clone(), parameter.ty.clone()).is_some() {
-                diagnostics.push(IrDiagnostic::block(function, block, "IR_VALUE_ID_DUPLICATE", "block parameter value id is empty or duplicated"));
+            if parameter.id.0.trim().is_empty() || !function_value_ids.insert(parameter.id.clone()) {
+                diagnostics.push(IrDiagnostic::block(function, block, "IR_VALUE_ID_DUPLICATE", "SSA value id is empty or duplicated within the function"));
+            } else {
+                values.insert(parameter.id.clone(), parameter.ty.clone());
+            }
+            if let Err(message) = parameter.ty.validate() {
+                diagnostics.push(IrDiagnostic::block(function, block, "IR_TYPE_INVALID", message));
             }
             if matches!(parameter.ty, IrType::Unit) {
                 diagnostics.push(IrDiagnostic::block(function, block, "IR_VALUE_UNIT_TYPE", "SSA values cannot have unit type"));
@@ -365,6 +398,9 @@ fn verify_function(
                     if !instruction.operands.is_empty() {
                         diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_CONSTANT_ARITY", "constant instruction cannot have operands"));
                     }
+                    if let Err(message) = literal.validate() {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_LITERAL_INVALID", message));
+                    }
                     Some(literal.ty())
                 }
                 InstructionKind::Add => {
@@ -376,6 +412,9 @@ fn verify_function(
                 InstructionKind::Equal => {
                     if operand_types.len() != 2 || operand_types.first() != operand_types.get(1) {
                         diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_EQUAL_TYPES", "equal requires two operands of the same type"));
+                        None
+                    } else if !operand_types.first().is_some_and(IrType::supports_equality) {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_EQUAL_UNSUPPORTED_TYPE", "equality is defined only for bool, i64, f64, and string"));
                         None
                     } else { Some(IrType::Bool) }
                 }
@@ -400,8 +439,13 @@ fn verify_function(
 
             match (&instruction.result, expected_result) {
                 (Some(result), Some(expected)) if result.ty == expected => {
-                    if result.id.0.trim().is_empty() || values.insert(result.id.clone(), result.ty.clone()).is_some() {
-                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_VALUE_ID_DUPLICATE", "instruction result id is empty or duplicated"));
+                    if result.id.0.trim().is_empty() || !function_value_ids.insert(result.id.clone()) {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_VALUE_ID_DUPLICATE", "SSA value id is empty or duplicated within the function"));
+                    } else {
+                        values.insert(result.id.clone(), result.ty.clone());
+                    }
+                    if let Err(message) = result.ty.validate() {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_TYPE_INVALID", message));
                     }
                 }
                 (Some(_), Some(_)) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_RESULT_TYPE_MISMATCH", "instruction result type does not match operation type")),
@@ -587,6 +631,44 @@ mod tests {
         };
         module.functions.push(caller);
         assert!(module.verify().iter().any(|d| d.code == "IR_CALL_ARGUMENTS"));
+    }
+
+    #[test]
+    fn enforces_function_wide_ssa_identity_and_rejects_non_finite_literals() {
+        let mut module = add_module();
+        module.functions[0].blocks.push(Block {
+            id: BlockId("other".into()),
+            parameters: vec![value("v.left", IrType::I64)],
+            instructions: vec![Instruction {
+                result: Some(value("v.nan", IrType::F64)),
+                operation: InstructionKind::Constant { literal: Literal::F64(f64::NAN) },
+                operands: vec![],
+                source: None,
+            }],
+            terminator: Some(BlockTerminator {
+                operation: TerminatorKind::Return { value: Some(ValueId("v.left".into())) },
+                source: None,
+            }),
+            source: None,
+        });
+        let diagnostics = module.verify();
+        assert!(diagnostics.iter().any(|d| d.code == "IR_VALUE_ID_DUPLICATE"));
+        assert!(diagnostics.iter().any(|d| d.code == "IR_LITERAL_INVALID"));
+    }
+
+    #[test]
+    fn equality_rejects_opaque_named_types_without_a_dialect_contract() {
+        let mut module = add_module();
+        let block = &mut module.functions[0].blocks[0];
+        block.parameters[0].ty = IrType::Named { namespace: "domain".into(), name: "Order".into() };
+        block.parameters[1].ty = IrType::Named { namespace: "domain".into(), name: "Order".into() };
+        block.instructions[0].operation = InstructionKind::Equal;
+        block.instructions[0].result = Some(value("v.equal", IrType::Bool));
+        block.terminator.as_mut().unwrap().operation = TerminatorKind::Return { value: Some(ValueId("v.equal".into())) };
+        module.functions[0].result_type = IrType::Bool;
+        module.functions[0].parameters[0].ty = block.parameters[0].ty.clone();
+        module.functions[0].parameters[1].ty = block.parameters[1].ty.clone();
+        assert!(module.verify().iter().any(|d| d.code == "IR_EQUAL_UNSUPPORTED_TYPE"));
     }
 
     #[test]
