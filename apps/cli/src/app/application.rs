@@ -1003,4 +1003,58 @@ mod configuration_adapter_registry_tests {
         assert_eq!(report.messages[0].text, "host config adapter");
         assert!(!path.exists());
     }
+
+    #[test]
+    fn configured_sqlite_backend_executes_and_persists_cli_resource_operations() -> anyhow::Result<()> {
+        use execution::ExecutionEngine;
+        use provider::{ExecutionPlan, OperationKind, OperationRequest, PlannedOperation};
+
+        let temp = tempdir()?;
+        let database = temp.path().join("state/resources.sqlite");
+        let mut configuration = ConfigFile::default();
+        configuration.set_setting("provider.backend", serde_json::Value::from("sqlite"))?;
+        configuration.set_setting("provider.sqlite.path",
+            serde_json::Value::from("state/resources.sqlite"))?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(),
+            config_path: None,
+            config: configuration,
+            env: Default::default(),
+            verbose: false, quiet: true, force: false, recursive: false,
+            yes: true, json: true, dry_run: false, excludes: vec![],
+            exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let application = Application::from_config(context)?;
+
+        let create = Cli::try_parse_from(["bro", "create", "file", "records/one.json"])?;
+        let Commands::Create(create) = create.command else { unreachable!() };
+        let report = application.execute(Commands::Create(create))?;
+        assert_eq!(report.exit_code, 0, "{:?}", report.messages);
+        assert!(!temp.path().join("records/one.json").exists());
+        assert!(database.exists());
+
+        let engine = sqlite_provider::SqliteProvider::open_engine(&database)?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation {
+            provider: sqlite_provider::SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Discover),
+        });
+        let discovered = engine.execute(&plan)?;
+        assert_eq!(discovered[0].output.len(), 1);
+        assert_eq!(discovered[0].output[0].id, "records/one.json");
+        Ok(())
+    }
+
+    #[test]
+    fn configured_provider_backend_rejects_unknown_and_empty_database_settings() {
+        let temp = tempdir().unwrap();
+        let mut context = app(temp.path().join("config.json")).context;
+        context.config.set_setting("provider.backend", serde_json::Value::from("unknown")).unwrap();
+        assert!(Application::from_config(context).unwrap_err().to_string().contains("unsupported provider.backend"));
+
+        let mut context = app(temp.path().join("config.json")).context;
+        context.config.set_setting("provider.backend", serde_json::Value::from("sqlite")).unwrap();
+        context.config.set_setting("provider.sqlite.path", serde_json::Value::from(" ")).unwrap();
+        assert!(Application::from_config(context).unwrap_err().to_string().contains("cannot be empty"));
+    }
 }
