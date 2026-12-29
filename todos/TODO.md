@@ -389,3 +389,15 @@ Implementation: [61a2db4](https://github.com/the-mindful-dude/bro/commit/61a2db4
 - [ ] Add crash-process injection at SQLite transaction commit boundaries and verify recovery behavior under forced process termination.
 
 Implementation: [afc7dc6](https://github.com/the-mindful-dude/bro/commit/afc7dc6ff8e667407c0c1779aaba34eea2231301), [66d6811](https://github.com/the-mindful-dude/bro/commit/66d68116d7bcaec588bd8a4f90a218350ced6a6a), [65ed12e](https://github.com/the-mindful-dude/bro/commit/65ed12ea2240fbdc16e9b6c2c5499f9e18a43728), [f85de6f](https://github.com/the-mindful-dude/bro/commit/f85de6fb2b55c38f599974fa2b0c3b9b0cbd98b3). CI pending.
+
+
+### SQLite provider crash and host integration
+
+- [x] Add subprocess crash injection immediately before and after the SQLite commit boundary.
+- [x] Verify pre-commit abort leaves no resource, idempotency outcome, or fencing update visible after reopening.
+- [x] Verify post-commit abort preserves both the mutation and its idempotency outcome after reopening.
+- [x] Expose `SqliteProvider::open_engine` for direct injection into Bro hosts and Xiron executor hosts.
+- [x] Document programmatic usage and clarify that CLI provider selection is not implicitly enabled.
+- [ ] Add an explicit CLI host configuration mechanism for selecting persistent providers without hard-coding backend behavior into language semantics.
+
+Implementation: [e672c6e](https://github.com/the-mindful-dude/bro/commit/e672c6ebb9a1d7be9320a22097f827060e834d1b), [e22ecfd](https://github.com/the-mindful-dude/bro/commit/e22ecfd23e8ebd1056b36eeaa4d0a3273b8e11bc), [a6158c1](https://github.com/the-mindful-dude/bro/commit/a6158c1110dc465bc1c95a98e43b9cdec763e6e2). CI pending.
