@@ -1440,4 +1440,56 @@ mod tests {
         assert!(!store.remove_pending("remove-me").unwrap());
         assert!(store.list_pending().unwrap().is_empty());
     }
+
+    #[test]
+    fn maintenance_service_emits_structured_success_failure_and_batch_events() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        let mut legacy = serde_json::to_value(journal("event-legacy")).unwrap();
+        legacy.as_object_mut().unwrap().remove("schema_version");
+        legacy.as_object_mut().unwrap().remove("revision");
+        std::fs::write(store.record_path("event-legacy").unwrap(), serde_json::to_vec(&legacy).unwrap()).unwrap();
+        store.save_pending(&journal("event-current")).unwrap();
+        std::fs::write(store.record_path("event-corrupt").unwrap(), b"{broken").unwrap();
+
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let service = execution::MoveJournalMaintenanceService::new(&store)
+            .with_event_sink(std::sync::Arc::new(move |event: &execution::JournalMaintenanceEvent| {
+                captured.lock().unwrap().push(event.clone());
+            }));
+
+        service.inspect().unwrap();
+        let batch = service.migrate_all().unwrap();
+        assert_eq!(batch.migrated.len(), 1);
+        assert_eq!(batch.already_current.len(), 1);
+        assert_eq!(batch.failed.len(), 1);
+        assert!(service.verify_operation("event-corrupt").is_err());
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].action, "inspect");
+        assert_eq!(events[0].outcome, execution::JournalMaintenanceOutcome::Succeeded);
+        assert_eq!(events[1].action, "migrate_all");
+        assert_eq!(events[1].batch, Some(execution::JournalMaintenanceBatchCounts {
+            migrated: 1, already_current: 1, failed: 1,
+        }));
+        assert_eq!(events[2].action, "verify_operation");
+        assert_eq!(events[2].operation_id.as_deref(), Some("event-corrupt"));
+        assert_eq!(events[2].outcome, execution::JournalMaintenanceOutcome::Failed);
+        assert!(events[2].detail.as_deref().unwrap().contains("not valid"));
+    }
+
+    #[test]
+    fn maintenance_event_observer_panic_does_not_change_operation_result() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        store.save_pending(&journal("observer-panic")).unwrap();
+        let service = execution::MoveJournalMaintenanceService::new(&store)
+            .with_event_sink(std::sync::Arc::new(|_: &execution::JournalMaintenanceEvent| {
+                panic!("observer failure must be isolated");
+            }));
+        assert_eq!(service.inspect().unwrap().records.len(), 1);
+    }
+
 }
