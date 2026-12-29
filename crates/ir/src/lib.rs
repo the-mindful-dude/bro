@@ -811,9 +811,11 @@ impl IrPass for ConstantFoldPass {
             for block in &mut function.blocks {
                 let mut constants = BTreeMap::<ValueId, Literal>::new();
                 for instruction in &mut block.instructions {
-                    match &instruction.operation {
-                        InstructionKind::Constant { literal } if instruction.result.is_some() => {
-                            constants.insert(instruction.result.as_ref().unwrap().id.clone(), literal.clone());
+                    match instruction.operation.clone() {
+                        InstructionKind::Constant { literal } => {
+                            if let Some(result) = &instruction.result {
+                                constants.insert(result.id.clone(), literal);
+                            }
                         }
                         InstructionKind::Add if instruction.operands.len() == 2 => {
                             let left = constants.get(&instruction.operands[0]);
