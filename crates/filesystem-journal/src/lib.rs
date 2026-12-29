@@ -1625,6 +1625,43 @@ mod tests {
     }
 
     #[test]
+    fn filesystem_recovery_leases_are_durable_expiring_and_fenced() {
+        let directory = tempfile::tempdir().unwrap();
+        let first_store = FilesystemMoveJournalStore::new(directory.path());
+        let second_store = FilesystemMoveJournalStore::new(directory.path());
+        let first = first_store.acquire("lease-move", "worker-a", 1_000, 100).unwrap().unwrap();
+        assert_eq!(first.fencing_token, 1);
+        assert!(second_store.acquire("lease-move", "worker-b", 1_050, 100).unwrap().is_none());
+        let renewed = second_store.renew(&first, 1_060, 200).unwrap().unwrap();
+        assert_eq!(renewed.expires_at_unix_ms, 1_260);
+        assert!(first_store.acquire("lease-move", "worker-b", 1_259, 100).unwrap().is_none());
+        let second = first_store.acquire("lease-move", "worker-b", 1_260, 100).unwrap().unwrap();
+        assert_eq!(second.fencing_token, 2);
+        assert!(!second_store.release(&first).unwrap(), "stale owner must not release successor lease");
+        assert!(second_store.renew(&first, 1_270, 100).unwrap().is_none());
+        assert!(second_store.release(&second).unwrap());
+        let third = first_store.acquire("lease-move", "worker-c", 1_300, 100).unwrap().unwrap();
+        assert_eq!(third.fencing_token, 3, "fencing token must survive release");
+    }
+
+    #[test]
+    fn filesystem_recovery_lease_acquisition_is_single_winner_across_store_instances() {
+        let directory = tempfile::tempdir().unwrap();
+        let stores = (0..8).map(|_| FilesystemMoveJournalStore::new(directory.path())).collect::<Vec<_>>();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(stores.len()));
+        let workers = stores.into_iter().enumerate().map(|(index, store)| {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                store.acquire("contended-move", &format!("worker-{index}"), 5_000, 10_000).unwrap()
+            })
+        }).collect::<Vec<_>>();
+        let winners = workers.into_iter().filter_map(|worker| worker.join().unwrap()).collect::<Vec<_>>();
+        assert_eq!(winners.len(), 1);
+        assert_eq!(winners[0].fencing_token, 1);
+    }
+
+    #[test]
     fn maintenance_event_observer_panic_does_not_change_operation_result() {
         let directory = tempfile::tempdir().unwrap();
         let store = FilesystemMoveJournalStore::new(directory.path());
