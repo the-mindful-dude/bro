@@ -6,7 +6,7 @@
 
 use crate::{
     ExecutionPlan, ExecutionStepResult, OperationKind, OperationRequest, PlannedOperation,
-    ProviderCapabilities, ProviderOperationStatus, ProviderRegistry, ResourceProvider,
+    ProviderCapabilities, ProviderGuaranteeDurability, ProviderOperationStatus, ProviderRegistry, ResourceProvider,
 };
 use anyhow::{Context, bail};
 use std::sync::Arc;
@@ -79,6 +79,16 @@ where
     anyhow::ensure!(capabilities.supports(operation), "provider '{}' does not advertise '{}'", provider_id, operation.as_str());
     anyhow::ensure!(capabilities.supports_idempotency(operation), "provider '{}' does not advertise idempotency for '{}'", provider_id, operation.as_str());
     anyhow::ensure!(capabilities.supports_fencing(operation), "provider '{}' does not advertise fencing for '{}'", provider_id, operation.as_str());
+    anyhow::ensure!(
+        capabilities.idempotency_durability(operation) == Some(ProviderGuaranteeDurability::RestartSafe),
+        "provider '{}' does not declare restart-safe idempotency for '{}'",
+        provider_id, operation.as_str()
+    );
+    anyhow::ensure!(
+        capabilities.fencing_durability(operation) == Some(ProviderGuaranteeDurability::RestartSafe),
+        "provider '{}' does not declare restart-safe fencing for '{}'",
+        provider_id, operation.as_str()
+    );
 
     let successor_token = initial_token + 1;
     let execute = |provider: &Arc<dyn ResourceProvider>, token| -> anyhow::Result<Vec<ExecutionStepResult>> {
@@ -101,6 +111,8 @@ where
     anyhow::ensure!(reopened_capabilities.supports(operation), "reopened provider no longer advertises '{}'", operation.as_str());
     anyhow::ensure!(reopened_capabilities.supports_idempotency(operation), "reopened provider no longer advertises idempotency for '{}'", operation.as_str());
     anyhow::ensure!(reopened_capabilities.supports_fencing(operation), "reopened provider no longer advertises fencing for '{}'", operation.as_str());
+    anyhow::ensure!(reopened_capabilities.idempotency_durability(operation) == Some(ProviderGuaranteeDurability::RestartSafe), "reopened provider lost restart-safe idempotency declaration");
+    anyhow::ensure!(reopened_capabilities.fencing_durability(operation) == Some(ProviderGuaranteeDurability::RestartSafe), "reopened provider lost restart-safe fencing declaration");
     let mut status_request = request.clone();
     status_request.fencing = Some(crate::FencingToken { scope: scope.clone(), token: initial_token });
     let status_operation = PlannedOperation { provider: provider_id.clone(), request: status_request };
@@ -163,7 +175,7 @@ mod tests {
             ).unwrap().with_provider("memory")])
             .with_idempotency_key("restart-check:delete");
         let result = run_provider_restart_conformance(memory_provider_with_seed, request, "restart-check", 10);
-        assert!(result.unwrap_err().to_string().contains("lost its idempotency record across restart"));
+        assert!(result.unwrap_err().to_string().contains("does not declare restart-safe idempotency"));
     }
 
     #[test]
