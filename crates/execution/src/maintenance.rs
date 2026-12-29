@@ -286,17 +286,28 @@ impl<'a> MoveJournalMaintenanceService<'a> {
 
     fn finish<T>(&self, action: &str, operation_id: Option<&str>, started: Instant,
         result: Result<T>, batch: Option<JournalMaintenanceBatchCounts>) -> Result<T> {
-        if let Some(sink) = &self.event_sink {
+        if self.event_sink.is_some() || self.audit_history.is_some() {
             let event = match &result {
-                Ok(_) => JournalMaintenanceEvent { event_version: JOURNAL_MAINTENANCE_EVENT_VERSION, action: action.to_owned(),
+                Ok(_) => JournalMaintenanceEvent {
+                    event_version: JOURNAL_MAINTENANCE_EVENT_VERSION,
+                    action: action.to_owned(),
                     operation_id: operation_id.map(str::to_owned),
                     outcome: if batch.is_some_and(|counts| counts.failed > 0 || counts.blocked > 0) {
                         JournalMaintenanceOutcome::Partial
                     } else { JournalMaintenanceOutcome::Succeeded },
-                    duration_ms: started.elapsed().as_millis(), detail: None, batch },
-                Err(error) => JournalMaintenanceEvent { event_version: JOURNAL_MAINTENANCE_EVENT_VERSION, action: action.to_owned(),
-                    operation_id: operation_id.map(str::to_owned), outcome: JournalMaintenanceOutcome::Failed,
-                    duration_ms: started.elapsed().as_millis(), detail: Some(format!("{error:#}")), batch },
+                    duration_ms: started.elapsed().as_millis(),
+                    detail: None,
+                    batch,
+                },
+                Err(error) => JournalMaintenanceEvent {
+                    event_version: JOURNAL_MAINTENANCE_EVENT_VERSION,
+                    action: action.to_owned(),
+                    operation_id: operation_id.map(str::to_owned),
+                    outcome: JournalMaintenanceOutcome::Failed,
+                    duration_ms: started.elapsed().as_millis(),
+                    detail: Some(format!("{error:#}")),
+                    batch,
+                },
             };
             if let Some((capacity, history)) = &self.audit_history {
                 if *capacity > 0 {
@@ -306,7 +317,9 @@ impl<'a> MoveJournalMaintenanceService<'a> {
                     }
                 }
             }
-            let _ = catch_unwind(AssertUnwindSafe(|| sink.record(&event)));
+            if let Some(sink) = &self.event_sink {
+                let _ = catch_unwind(AssertUnwindSafe(|| sink.record(&event)));
+            }
         }
         result
     }
