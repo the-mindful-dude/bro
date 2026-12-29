@@ -5,6 +5,7 @@
 //! independent provider instances and processes using the same database file.
 
 use anyhow::{Context, bail};
+use execution::ProviderExecutionEngine;
 use provider::{
     OperationKind, OperationRequest, PlannedOperation,
     ProviderCapabilities, ProviderExecutionOutput, ProviderOperationStatus,
