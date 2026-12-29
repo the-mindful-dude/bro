@@ -7,7 +7,7 @@
 use crate::ExecutionEngine;
 use provider::{
     ExecutionPlan, OperationKind, OperationRequest,
-    PlannedOperation, ResourcePayload,
+    FencingToken, PlannedOperation, ResourcePayload,
 };
 use resource::ResourceDescriptor;
 use serde::{Deserialize, Serialize};
@@ -222,6 +222,17 @@ pub fn resume_resource_move(
     engine: &dyn ExecutionEngine,
     journal: ResourceMoveJournal,
 ) -> ResourceMoveOutcome {
+    resume_resource_move_with_fencing(engine, journal, None)
+}
+
+/// Resume a move while presenting a provider-enforced fencing generation for
+/// the source deletion. Providers that do not advertise fencing reject it
+/// during complete-plan preflight, before any mutation.
+pub fn resume_resource_move_with_fencing(
+    engine: &dyn ExecutionEngine,
+    journal: ResourceMoveJournal,
+    fencing: Option<FencingToken>,
+) -> ResourceMoveOutcome {
     if let Err(error) = validate_journal(&journal) {
         return ResourceMoveOutcome::SourceRetained(ResourceMovePending {
             journal,
@@ -233,12 +244,7 @@ pub fn resume_resource_move(
         provider: journal.destination_provider.clone(),
         request: OperationRequest::new(OperationKind::Read).with_inputs([journal.destination.clone()]),
     });
-    preflight.push(PlannedOperation {
-        provider: journal.source_provider.clone(),
-        request: OperationRequest::new(OperationKind::Delete)
-            .with_idempotency_key(format!("{}:source-delete", journal.operation_id))
-            .with_inputs([journal.source.clone()]),
-    });
+    preflight.push(source_delete_operation(&journal, fencing.clone()));
     if let Err(error) = engine.preview(&preflight).context("move recovery preflight failed") {
         return ResourceMoveOutcome::SourceRetained(ResourceMovePending { journal, reason: format!("{error:#}") });
     }
@@ -248,12 +254,11 @@ pub fn resume_resource_move(
             reason: format!("destination is not verified; source was retained: {error:#}"),
         });
     }
+    let delete = source_delete_operation(&journal, fencing);
     match single_result(
         engine,
         &journal.source_provider,
-        OperationRequest::new(OperationKind::Delete)
-            .with_idempotency_key(format!("{}:source-delete", journal.operation_id))
-            .with_inputs([journal.source.clone()]),
+        delete.request,
         "source deletion failed after destination commit",
     ) {
         Ok(result) if result.output.iter().any(|resource|
@@ -501,13 +506,12 @@ pub struct MoveRecoveryInspection {
     pub reason: Option<String>,
 }
 
-fn source_delete_operation(journal: &ResourceMoveJournal) -> PlannedOperation {
-    PlannedOperation {
-        provider: journal.source_provider.clone(),
-        request: OperationRequest::new(OperationKind::Delete)
-            .with_idempotency_key(format!("{}:source-delete", journal.operation_id))
-            .with_inputs([journal.source.clone()]),
-    }
+fn source_delete_operation(journal: &ResourceMoveJournal, fencing: Option<FencingToken>) -> PlannedOperation {
+    let mut request = OperationRequest::new(OperationKind::Delete)
+        .with_idempotency_key(format!("{}:source-delete", journal.operation_id))
+        .with_inputs([journal.source.clone()]);
+    if let Some(fencing) = fencing { request.fencing = Some(fencing); }
+    PlannedOperation { provider: journal.source_provider.clone(), request }
 }
 
 /// Inspect one move without mutating resources. Destination verification is a
@@ -527,7 +531,7 @@ pub fn inspect_resource_move_recovery(
         };
     }
 
-    let delete = source_delete_operation(&journal);
+    let delete = source_delete_operation(&journal, None);
     let mut preflight = ExecutionPlan::new();
     preflight.push(PlannedOperation {
         provider: journal.destination_provider.clone(),
@@ -601,6 +605,15 @@ fn reconcile_move_inspection(
     store: &dyn MoveJournalStore,
     inspection: MoveRecoveryInspection,
 ) -> (String, MoveRecoveryAttempt) {
+    reconcile_move_inspection_with_fencing(engine, store, inspection, None)
+}
+
+fn reconcile_move_inspection_with_fencing(
+    engine: &dyn ExecutionEngine,
+    store: &dyn MoveJournalStore,
+    inspection: MoveRecoveryInspection,
+    fencing: Option<FencingToken>,
+) -> (String, MoveRecoveryAttempt) {
     let operation_id = inspection.operation_id.clone();
     let attempt = match inspection.eligibility {
         MoveRecoveryEligibility::SourceDeletionCommitted => {
@@ -621,7 +634,7 @@ fn reconcile_move_inspection(
         MoveRecoveryEligibility::SafeToResume => {
             let journal = inspection.journal;
             let revision = journal.revision;
-            match resume_resource_move(engine, journal.clone()) {
+            match resume_resource_move_with_fencing(engine, journal.clone(), fencing) {
                 ResourceMoveOutcome::SourceRetained(pending) => MoveRecoveryAttempt::StillPending(pending),
                 ResourceMoveOutcome::Completed(receipt) => match store.compare_and_swap_pending(&operation_id, revision, None) {
                     Ok(true) => MoveRecoveryAttempt::Completed { receipt, journal_removed: true },
@@ -723,7 +736,14 @@ impl<'a> MoveRecoveryService<'a> {
         let Some(lease) = leases.acquire(operation_id, owner_id, now_unix_ms, ttl_ms)? else {
             return Ok(MoveRecoveryLeaseOutcome::Busy);
         };
-        let attempt = self.recover(operation_id);
+        let attempt = match self.inspect(operation_id) {
+            Ok(Some(inspection)) => Ok(Some(reconcile_move_inspection_with_fencing(
+                self.engine, self.store, inspection,
+                Some(FencingToken { scope: operation_id.to_owned(), token: lease.fencing_token }),
+            ))),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
+        };
         let release = leases.release(&lease);
         match (attempt, release) {
             (Ok(Some((_, attempt))), Ok(_)) => Ok(MoveRecoveryLeaseOutcome::Recovered { lease, attempt }),
