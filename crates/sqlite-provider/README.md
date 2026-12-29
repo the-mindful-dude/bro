@@ -1,0 +1,44 @@
+# SQLite provider
+
+The `sqlite-provider` crate supplies a persistent implementation of Bro's provider contract. It is an optional backend; the provider-neutral core does not depend on SQLite.
+
+## Guarantees
+
+`SqliteProvider::open(path)` opens or creates a SQLite database. The provider enables WAL mode, full synchronous commits, foreign-key enforcement, and a bounded busy timeout.
+
+Resource descriptors, opaque payload bytes, idempotency outcomes, and fencing generations are stored in the same database. Each mutating request uses an IMMEDIATE transaction. The mutation and its idempotency output are committed together; fencing generation advancement is in that same transaction. If a fenced mutation fails, its resource changes are rolled back while the accepted fencing generation is retained, preventing an older worker from acting after the failed newer attempt.
+
+SQLite serializes writers across independently opened provider instances and processes. A duplicate idempotency key with the same logical request returns the original output. Reusing a key for a different request is rejected. Operation status is read-only and returns the original committed output.
+
+The provider explicitly advertises restart-safe idempotency and fencing for Create, Copy, Move, Delete, and Write. These declarations are backed by SQLite transaction semantics rather than process-local caches.
+
+## Supported operations
+
+- Discover and Read resource descriptors.
+- Create, Copy, Move, Delete and Write resource descriptors.
+- Store and retrieve opaque content payloads through Write and Read.
+- Atomic batch Write and Delete validation within a transaction.
+- Provider operation status reconciliation.
+
+Search is not implemented and is not advertised.
+
+## Use
+
+```rust
+use provider::{OperationKind, OperationRequest, PlannedOperation, ResourceProvider};
+use sqlite_provider::SqliteProvider;
+
+let provider = SqliteProvider::open("./state/resources.sqlite")?;
+let operation = PlannedOperation {
+    provider: "sqlite".to_owned(),
+    request: OperationRequest::new(OperationKind::Discover),
+};
+let resources = provider.execute(&operation)?;
+# Ok::<(), anyhow::Error>(())
+```
+
+Register the provider with `ProviderRegistry` like any other provider. Callers remain free to select a different backend without changing language or execution contracts.
+
+## Validation
+
+The crate tests cover restart-boundary conformance using the shared provider harness, independent-connection concurrency, durable operation-status reconciliation, stale fencing rejection after a failed mutation, payload persistence, and transactional resource lifecycle behavior. The restart conformance harness mutates its database and must only be run against a disposable test database.
