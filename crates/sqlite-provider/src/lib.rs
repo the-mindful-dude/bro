@@ -331,7 +331,10 @@ impl SqliteProvider {
                 let new_id = operation.request.parameters.get("new_id")
                     .or_else(|| operation.request.parameters.get("destination"))
                     .and_then(Value::as_str).expect("destination validated").to_owned();
-                resource.id = new_id;
+                resource.id = new_id.clone();
+                if let Some(destination) = operation.request.parameters.get("destination").and_then(Value::as_str) {
+                    resource.location = Some(destination.to_owned());
+                }
                 if let Some(location) = operation.request.parameters.get("new_location") {
                     let location = location.as_str().context("SQLite copy parameter 'new_location' must be a string")?;
                     anyhow::ensure!(!location.trim().is_empty(), "SQLite copy parameter 'new_location' cannot be empty");
@@ -346,7 +349,10 @@ impl SqliteProvider {
                 let new_id = operation.request.parameters.get("new_id")
                     .or_else(|| operation.request.parameters.get("destination"))
                     .and_then(Value::as_str).expect("destination validated").to_owned();
-                resource.id = new_id;
+                resource.id = new_id.clone();
+                if let Some(destination) = operation.request.parameters.get("destination").and_then(Value::as_str) {
+                    resource.location = Some(destination.to_owned());
+                }
                 if let Some(location) = operation.request.parameters.get("new_location") {
                     let location = location.as_str().context("SQLite move parameter 'new_location' must be a string")?;
                     anyhow::ensure!(!location.trim().is_empty(), "SQLite move parameter 'new_location' cannot be empty");
