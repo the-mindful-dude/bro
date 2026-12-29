@@ -211,6 +211,78 @@ pub fn run_provider_idempotency_conformance(
 }
 
 
+/// Outcome of an executable provider fencing conformance check.
+#[derive(Debug)]
+pub struct ProviderFencingReport {
+    pub provider: String,
+    pub operation: OperationKind,
+    pub scope: String,
+    pub initial_token: u64,
+    pub successor_token: u64,
+    pub stale_token_rejected: bool,
+}
+
+/// Verify that a provider enforces monotonic fencing at its mutation boundary.
+///
+/// The request must be a real idempotent mutation with a stable key. The
+/// harness executes generation N, reconciles the same logical operation under
+/// generation N+1, then submits the old generation again. The final request
+/// must be rejected even though its idempotency key already has a committed
+/// result. Use a disposable provider instance.
+pub fn run_provider_fencing_conformance(
+    provider: Arc<dyn ResourceProvider>,
+    request: OperationRequest,
+    scope: impl Into<String>,
+    initial_token: u64,
+) -> anyhow::Result<ProviderFencingReport> {
+    let provider_id = provider.id().trim().to_owned();
+    let scope = scope.into();
+    anyhow::ensure!(!provider_id.is_empty(), "provider identifier cannot be empty");
+    anyhow::ensure!(!scope.trim().is_empty(), "fencing conformance scope cannot be empty");
+    anyhow::ensure!(initial_token > 0 && initial_token < u64::MAX,
+        "fencing conformance initial token must be positive and leave room for a successor");
+    let capabilities = provider.capabilities();
+    anyhow::ensure!(capabilities.supports_fencing(request.kind),
+        "provider '{}' does not advertise fencing for '{}'",
+        provider_id, request.kind.as_str());
+    anyhow::ensure!(capabilities.supports_idempotency(request.kind),
+        "provider '{}' must advertise idempotency for fencing conformance",
+        provider_id);
+    anyhow::ensure!(request.idempotency_key.as_deref().is_some_and(|key| !key.trim().is_empty()),
+        "fencing conformance request must include a non-empty idempotency key");
+    anyhow::ensure!(request.fencing.is_none(),
+        "fencing conformance request must not already contain a fencing token");
+
+    let successor_token = initial_token + 1;
+    let execute = |token| -> anyhow::Result<Vec<ExecutionStepResult>> {
+        let mut plan = ExecutionPlan::new();
+        let mut fenced = request.clone();
+        fenced.fencing = Some(super::FencingToken { scope: scope.clone(), token });
+        plan.push(PlannedOperation { provider: provider_id.clone(), request: fenced });
+        execute_plan(&plan, &HashMap::from([(provider_id.clone(), provider.clone())]))
+    };
+    let initial = execute(initial_token)
+        .context("provider rejected initial fencing generation")?;
+    let successor = execute(successor_token)
+        .context("provider rejected successor fencing generation or logical replay")?;
+    anyhow::ensure!(successor == initial,
+        "provider '{}' changed the result while reconciling a fenced logical operation", provider_id);
+    let stale = execute(initial_token);
+    anyhow::ensure!(stale.is_err(),
+        "provider '{}' accepted stale fencing generation {} after accepting {}",
+        provider_id, initial_token, successor_token);
+
+    Ok(ProviderFencingReport {
+        provider: provider_id,
+        operation: request.kind,
+        scope,
+        initial_token,
+        successor_token,
+        stale_token_rejected: true,
+    })
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
