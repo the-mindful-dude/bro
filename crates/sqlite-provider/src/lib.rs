@@ -14,7 +14,7 @@ use resource::ResourceDescriptor;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const SQLITE_PROVIDER_ID: &str = "sqlite";
@@ -86,6 +86,17 @@ impl SqliteProvider {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Open this provider and return a provider-backed execution engine.
+    ///
+    /// The returned engine can be injected into a Bro host or composed with
+    /// additional providers by registering them on the engine before sharing it.
+    pub fn open_engine(path: impl AsRef<Path>) -> anyhow::Result<ProviderExecutionEngine> {
+        let provider = Arc::new(Self::open(path)?);
+        let mut engine = ProviderExecutionEngine::empty();
+        engine.register_provider(provider)?;
+        Ok(engine)
     }
 
     fn lock(&self) -> anyhow::Result<std::sync::MutexGuard<'_, Connection>> {
@@ -516,6 +527,32 @@ mod tests {
                 assert!(discovery.resources.is_empty());
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn open_engine_executes_plans_and_exposes_restart_safe_capabilities() -> anyhow::Result<()> {
+        use execution::ExecutionEngine;
+
+        let directory = tempdir()?;
+        let engine = SqliteProvider::open_engine(directory.path().join("engine.sqlite"))?;
+        let operation = PlannedOperation {
+            provider: SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(resource("engine/record")?)?),
+        };
+        let mut plan = provider::ExecutionPlan::new();
+        plan.push(operation);
+        let preview = engine.preview(&plan)?;
+        assert_eq!(preview.steps.len(), 1);
+        let result = engine.execute(&plan)?;
+        assert_eq!(result[0].output[0].id, "engine/record");
+        let capabilities = engine.providers().get(SQLITE_PROVIDER_ID)
+            .context("SQLite provider was not registered")?.capabilities();
+        assert_eq!(capabilities.idempotency_durability(OperationKind::Create),
+            Some(provider::ProviderGuaranteeDurability::RestartSafe));
+        assert_eq!(capabilities.fencing_durability(OperationKind::Delete),
+            Some(provider::ProviderGuaranteeDurability::RestartSafe));
         Ok(())
     }
 
