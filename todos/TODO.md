@@ -329,3 +329,5 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Add operation-scoped journal inspection, current-schema verification, and migration preview methods to the host maintenance service.
 - [x] Test valid lookup, missing operation, non-current verification rejection, and targeted migration preview.
+
+- [x] Add a host-injected, storage-neutral journal maintenance event sink with per-operation success/failure details, elapsed time, and batch migration/backup-retention counters; isolate observer panics and test observer failure cannot alter maintenance results.
