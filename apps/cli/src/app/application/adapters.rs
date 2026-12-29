@@ -68,11 +68,12 @@ impl Application {
         let inputs = arguments.iter()
             .map(|input| self.resource_binding.describe(&self.context, input, kind))
             .collect::<anyhow::Result<Vec<_>>>()?;
+        let permanent = invocation.options.iter().any(|option| option.name == "permanent");
+        if self.resource_binding.provider_id() == sqlite_provider::SQLITE_PROVIDER_ID && !permanent {
+            anyhow::bail!("SQLite currently supports permanent deletion only; pass --permanent. Recoverable deletion requires a configured journal backend.");
+        }
         let mut request = OperationRequest::new(OperationKind::Delete).with_inputs(inputs)
-            .with_parameter(
-                "permanent",
-                invocation.options.iter().any(|option| option.name == "permanent"),
-            );
+            .with_parameter("permanent", permanent);
         if let Some(kind) = invocation_option(invocation, "kind") {
             request = request.with_parameter("kind", kind);
         }
