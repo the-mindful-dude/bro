@@ -793,6 +793,7 @@ mod tests {
         operation_status: Mutex<provider::ProviderOperationStatus>,
         delete_calls: std::sync::atomic::AtomicUsize,
         observed_idempotency: Mutex<Vec<(OperationKind, Option<String>)>>,
+        observed_fencing: Mutex<Vec<Option<FencingToken>>>,
     }
 
     impl SagaEngine {
@@ -806,7 +807,7 @@ mod tests {
             destination_store.resources.insert(destination.id.clone(), destination.clone());
             stores.insert(source.provider.clone().unwrap(), source_store);
             stores.insert(destination.provider.clone().unwrap(), destination_store);
-            Self { stores: Mutex::new(stores), fail_delete: AtomicBool::new(false), fail_write: AtomicBool::new(false), operation_status: Mutex::new(provider::ProviderOperationStatus::Unsupported), delete_calls: std::sync::atomic::AtomicUsize::new(0), observed_idempotency: Mutex::new(Vec::new()) }
+            Self { stores: Mutex::new(stores), fail_delete: AtomicBool::new(false), fail_write: AtomicBool::new(false), operation_status: Mutex::new(provider::ProviderOperationStatus::Unsupported), delete_calls: std::sync::atomic::AtomicUsize::new(0), observed_idempotency: Mutex::new(Vec::new()), observed_fencing: Mutex::new(Vec::new()) }
         }
         fn has_resource(&self, provider: &str, id: &str) -> bool {
             self.stores.lock().unwrap().get(provider).is_some_and(|store| store.resources.contains_key(id))
@@ -822,6 +823,7 @@ mod tests {
         fn preview(&self, plan: &ExecutionPlan) -> anyhow::Result<ExecutionPlanPreview> {
             plan.validate()?;
             self.observed_idempotency.lock().unwrap().extend(plan.steps.iter().map(|step| (step.request.kind, step.request.idempotency_key.clone())));
+            self.observed_fencing.lock().unwrap().extend(plan.steps.iter().map(|step| step.request.fencing.clone()));
             let stores = self.stores.lock().unwrap();
             let mut steps = Vec::new();
             for (index, step) in plan.steps.iter().enumerate() {
