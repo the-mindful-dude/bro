@@ -84,3 +84,8 @@ Maintenance capability discovery is explicit and versioned. `MoveJournalMaintena
 
 
 For operational tooling, the service also provides operation-scoped `inspect_operation`, `verify_operation`, and `preview_migration` methods. These return a single operation's state, reject verification unless the record is current and valid, and avoid requiring hosts to filter store-wide reports. Missing records are distinguishable from unsupported maintenance capabilities.
+
+
+## Maintenance audit events
+
+Hosts may attach a JournalMaintenanceEventSink to MoveJournalMaintenanceService with with_event_sink. The observer receives storage-neutral events for inspections, verification, previews, migrations, backup inventory, restore, and pruning. Events identify the action and optional operation, classify success or failure, include elapsed time and error detail, and include aggregate counters for batch migration and backup pruning. The service isolates observer panics so telemetry cannot change the result of a maintenance operation. The sink is host-owned; the execution crate does not select a logging, telemetry, or persistence backend.
