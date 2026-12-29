@@ -16,6 +16,7 @@ path = "src/lib.rs"
 anyhow = "1.0.105"
 diagnostics = { path = "../diagnostics" }
 execution = { path = "../execution" }
+ir = { path = "../ir" }
 language = { path = "../language" }
 provider = { path = "../provider" }
 resource = { path = "../resource" }
