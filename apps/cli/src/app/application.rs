@@ -1051,7 +1051,7 @@ mod configuration_adapter_registry_tests {
         });
         let discovered = engine.execute(&plan)?;
         assert_eq!(discovered[0].output.len(), 1);
-        assert_eq!(discovered[0].output[0].id, temp.path().join("records/one.json").to_string_lossy());
+        assert_eq!(discovered[0].output[0].id, temp.path().join("records/one.json").to_string_lossy().into_owned());
         Ok(())
     }
 
