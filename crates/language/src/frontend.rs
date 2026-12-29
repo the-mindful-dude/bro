@@ -9,7 +9,7 @@ use crate::{
     LexResult, CommandCatalog,
 };
 use serde::{Deserialize, Serialize};
-use ir::{IrDiagnostic, ProgramModule};
+use ir::{DialectDescriptor, DialectRegistry, IrDiagnostic, ProgramModule};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -56,7 +56,7 @@ pub struct LanguageDescriptor {
     pub entry_conventions: Vec<String>,
     /// Required dialect IDs mapped to exact dialect contract versions.
     #[serde(default)]
-    pub required_dialects: BTreeMap<String, LanguageVersion>,
+    pub required_dialects: BTreeMap<String, u32>,
     #[serde(default)]
     pub dependencies: Vec<LanguageDependency>,
     pub documentation: Option<String>,
@@ -228,6 +228,7 @@ impl LanguageFrontend for BuiltinLanguageFrontend {
 #[derive(Default, Clone)]
 pub struct LanguageRegistry {
     frontends: BTreeMap<String, Arc<dyn LanguageFrontend>>,
+    dialects: DialectRegistry,
 }
 
 impl LanguageRegistry {
@@ -260,6 +261,14 @@ impl LanguageRegistry {
         Ok(self.frontends.insert(descriptor.id.clone(), frontend))
     }
 
+    /// Register a versioned IR dialect required by one or more language frontends.
+    /// Duplicate registration is rejected; replacement requires a new host registry.
+    pub fn register_dialect(&mut self, descriptor: DialectDescriptor) -> Result<(), LanguageRegistryError> {
+        self.dialects.register(descriptor).map_err(|error| {
+            LanguageRegistryError::new("LANG_DIALECT_REGISTRATION_FAILED", error.to_string())
+        })
+    }
+
     pub fn get(&self, language_id: &str) -> Option<&Arc<dyn LanguageFrontend>> {
         self.frontends.get(language_id)
     }
@@ -280,7 +289,7 @@ impl LanguageRegistry {
         for id in requested {
             self.resolve_one(id.as_ref(), &mut visiting, &mut selected)?;
         }
-        Ok(LanguageProfile { frontends: selected })
+        Ok(LanguageProfile { frontends: selected, dialects: self.dialects.clone() })
     }
 
     fn resolve_one(
@@ -294,6 +303,20 @@ impl LanguageRegistry {
             "LANG_NOT_REGISTERED",
             format!("language '{id}' is not registered"),
         ))?;
+        for (dialect_id, required_version) in &frontend.descriptor().required_dialects {
+            let Some(dialect) = self.dialects.get(dialect_id) else {
+                return Err(LanguageRegistryError::new(
+                    "LANG_DIALECT_NOT_REGISTERED",
+                    format!("language '{id}' requires unregistered dialect '{dialect_id}' version {required_version}"),
+                ));
+            };
+            if dialect.contract_version != *required_version {
+                return Err(LanguageRegistryError::new(
+                    "LANG_DIALECT_VERSION_MISMATCH",
+                    format!("language '{id}' requires dialect '{dialect_id}' version {required_version}, but version {} is registered", dialect.contract_version),
+                ));
+            }
+        }
         if !visiting.insert(id.to_owned()) {
             return Err(LanguageRegistryError::new(
                 "LANG_DEPENDENCY_CYCLE",
@@ -334,6 +357,7 @@ impl LanguageRegistry {
 #[derive(Clone, Default)]
 pub struct LanguageProfile {
     frontends: BTreeMap<String, Arc<dyn LanguageFrontend>>,
+    dialects: DialectRegistry,
 }
 
 impl fmt::Debug for LanguageProfile {
@@ -364,7 +388,7 @@ impl LanguageProfile {
             LanguageLoweringError::LanguageNotSelected { language_id: language_id.to_owned() }
         })?;
         let module = frontend.lower(source)?;
-        let diagnostics = module.verify();
+        let diagnostics = module.verify_with_dialects(&self.dialects);
         if diagnostics.is_empty() { Ok(module) } else { Err(LanguageLoweringError::InvalidIr(diagnostics)) }
     }
 
@@ -509,6 +533,47 @@ mod tests {
         commands: CommandCatalog,
     ) -> Arc<dyn LanguageFrontend> {
         Arc::new(TestFrontend { descriptor, commands, invalid_lowering: false })
+    }
+
+    #[test]
+    fn language_resolution_requires_exact_registered_dialect_contracts() {
+        let mut descriptor = descriptor("sample.dialect-language");
+        descriptor.required_dialects.insert("sample.effects".into(), 3);
+        let mut registry = LanguageRegistry::new();
+        registry.register(frontend(descriptor)).unwrap();
+        let missing = registry.resolve(["sample.dialect-language"]).unwrap_err();
+        assert_eq!(missing.code, "LANG_DIALECT_NOT_REGISTERED");
+
+        registry.register_dialect(DialectDescriptor {
+            id: "sample.effects".into(),
+            contract_version: 2,
+            operations: vec![ir::DialectOperation {
+                id: "emit".into(),
+                operands: vec![],
+                result: None,
+                effects: BTreeSet::new(),
+                required_attributes: BTreeMap::new(),
+            }],
+        }).unwrap();
+        let mismatch = registry.resolve(["sample.dialect-language"]).unwrap_err();
+        assert_eq!(mismatch.code, "LANG_DIALECT_VERSION_MISMATCH");
+
+        let mut exact_registry = LanguageRegistry::new();
+        let mut descriptor = descriptor("sample.dialect-language");
+        descriptor.required_dialects.insert("sample.effects".into(), 3);
+        exact_registry.register(frontend(descriptor)).unwrap();
+        exact_registry.register_dialect(DialectDescriptor {
+            id: "sample.effects".into(),
+            contract_version: 3,
+            operations: vec![ir::DialectOperation {
+                id: "emit".into(),
+                operands: vec![],
+                result: None,
+                effects: BTreeSet::new(),
+                required_attributes: BTreeMap::new(),
+            }],
+        }).unwrap();
+        assert!(exact_registry.resolve(["sample.dialect-language"]).is_ok());
     }
 
     #[test]
