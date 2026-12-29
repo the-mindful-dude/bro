@@ -1301,6 +1301,8 @@ mod tests {
     fn unsupported_host_maintenance_capabilities_fail_closed() {
         let store = execution::InMemoryMoveJournalStore::default();
         let service = execution::MoveJournalMaintenanceService::new(&store);
+        assert!(service.capabilities().operations.is_empty());
+        assert_eq!(service.capabilities().contract_version, 1);
         assert!(service.inspect().unwrap_err().to_string().contains("does not support"));
         assert!(service.list_backups().unwrap_err().to_string().contains("does not support"));
     }
