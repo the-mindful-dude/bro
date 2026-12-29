@@ -21,7 +21,7 @@ Bro is not a wrapper around LLVM, MLIR, Xiron, or a runtime. Those systems can b
 
 A language frontend parses and analyses source, then lowers valid declarations into a structured representation. Bro verifies that representation and runs explicit lowering passes. A compiler backend consumes a supported representation and produces opaque, identified artifacts with diagnostics and provenance.
 
-The current implementation has a source language service and a composition representation with typed component ports, explicit boundaries, dependency validation, and compiler backend dispatch. The broader semantic IR, dialect conversion pipeline, production toolchain adapters, linker, and artifact cache remain v1 implementation work. Documentation must not suggest otherwise.
+The current implementation has source-language services, a Bro-owned typed SSA ProgramIR subset with a verifier, a composition representation with typed component ports and explicit boundaries, and an initial compiler backend registry. Language frontends now have an explicit lowering hook, and the language profile verifies emitted ProgramIR before exposing it to downstream compiler work. The built-in command frontend does not yet lower general-purpose programs. Dialect conversion, effects, production toolchain adapters, linker, artifact cache, and a general program engine remain v1 implementation work.
 
 ## Distinct execution concerns
 
@@ -53,4 +53,4 @@ The built in filesystem CLI is a host application that consumes reusable package
 
 The public library, source language service, composition representation, compiler registry, resource contract, provider registry, provider operation engine, and filesystem CLI exist in the inspected implementation. They are isolated into workspace packages.
 
-The next major work is completing one authoritative grammar pipeline, a real semantic common IR with dialects and lowering, versioned language contracts, real optional compiler backends, reproducible artifacts, and end to end conformance tests.
+The next major work is extending the bounded semantic IR with effects and dialect contracts, implementing at least one independently authored general-purpose frontend that lowers to it, and building a verified lowering pipeline and real optional compiler backend. Provider and resource integrations remain one capability of the wider platform, not its defining scope.
