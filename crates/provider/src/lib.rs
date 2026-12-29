@@ -6,3 +6,7 @@
 extern crate resource as resource;
 mod provider;
 pub use provider::*;
+
+/// Restart-boundary conformance tests for persistent provider implementations.
+#[path = "provider/restart_testing.rs"]
+pub mod restart_testing;
