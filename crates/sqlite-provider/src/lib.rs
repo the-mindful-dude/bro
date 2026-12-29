@@ -255,10 +255,33 @@ impl SqliteProvider {
         let mut output = ProviderExecutionOutput::default();
         match operation.request.kind {
             OperationKind::Discover => {
+                let root = operation.request.parameters.get("root").and_then(Value::as_str);
+                let kind = operation.request.parameters.get("kind").and_then(Value::as_str);
+                let recursive = operation.request.parameters.get("recursive")
+                    .and_then(Value::as_bool).unwrap_or(true);
                 let mut statement = transaction.prepare("SELECT descriptor_json FROM resources ORDER BY id")?;
                 let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
                 for row in rows {
-                    output.resources.push(serde_json::from_str(&row?)?);
+                    let resource: ResourceDescriptor = serde_json::from_str(&row?)?;
+                    if kind.is_some_and(|kind| resource.kind.as_str() != kind) {
+                        continue;
+                    }
+                    if let Some(root) = root {
+                        let locator = resource.location.as_deref().unwrap_or(&resource.id);
+                        let root = root.trim_end_matches('/');
+                        let Some(relative) = locator.strip_prefix(root) else {
+                            if locator == root { output.resources.push(resource); }
+                            continue;
+                        };
+                        if !relative.is_empty() && !relative.starts_with('/') && !relative.starts_with("://") {
+                            continue;
+                        }
+                        let relative = relative.trim_start_matches('/');
+                        if !recursive && relative.contains('/') {
+                            continue;
+                        }
+                    }
+                    output.resources.push(resource);
                 }
             }
             OperationKind::Create => {
@@ -641,6 +664,27 @@ mod tests {
         assert_eq!(discovered.resources.len(), 2);
         assert!(run(&provider, OperationRequest::new(OperationKind::Create)
             .with_parameter("targets", serde_json::json!(["queue://jobs/one", "queue://jobs/one"]))).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_discover_applies_opaque_locator_prefix_and_kind_filters() -> anyhow::Result<()> {
+        let directory = tempdir()?;
+        let provider = SqliteProvider::open(directory.path().join("discover.sqlite"))?;
+        run(&provider, OperationRequest::new(OperationKind::Create)
+            .with_parameter("targets", serde_json::json!([
+                "queue://jobs/one",
+                "queue://jobs/two",
+                "queue://jobs/archive/three",
+                "queue://users/one"
+            ]))
+            .with_parameter("kind", "queue_record"))?;
+        let listed = run(&provider, OperationRequest::new(OperationKind::Discover)
+            .with_parameter("root", "queue://jobs")
+            .with_parameter("kind", "queue_record")
+            .with_parameter("recursive", false))?;
+        assert_eq!(listed.resources.iter().map(|resource| resource.id.as_str()).collect::<Vec<_>>(),
+            vec!["queue://jobs/one", "queue://jobs/two"]);
         Ok(())
     }
 
