@@ -670,4 +670,51 @@ mod tests {
     }
 
 
+    #[test]
+    fn fencing_rejects_stale_workers_and_allows_newer_generation_replay() -> anyhow::Result<()> {
+        let provider = MemoryProvider::new();
+        let initial = resource("records/fenced")?;
+        let create = PlannedOperation {
+            provider: MEMORY_PROVIDER_ID.into(),
+            request: OperationRequest::new(OperationKind::Create)
+                .with_parameter("resource", serde_json::to_value(&initial)?)
+                .with_idempotency_key("fenced-create"),
+        };
+        let created = provider.execute_with_data(&create)?.resources.remove(0);
+        let delete = |token| PlannedOperation {
+            provider: MEMORY_PROVIDER_ID.into(),
+            request: OperationRequest::new(OperationKind::Delete)
+                .with_inputs([created.clone()])
+                .with_idempotency_key("move-42:source-delete")
+                .with_fencing("move-42", token),
+        };
+        let first = provider.execute_with_data(&delete(1))?;
+        assert_eq!(first.resources[0].id, "records/fenced");
+        // A later lease generation can safely reconcile the same logical delete.
+        assert_eq!(provider.execute_with_data(&delete(2))?, first);
+        // A paused worker from the old lease is rejected even though its key committed.
+        let stale = provider.execute_with_data(&delete(1)).unwrap_err();
+        assert!(stale.to_string().contains("stale fencing token"));
+        assert_eq!(provider.len()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn fencing_token_advances_even_when_operation_fails() -> anyhow::Result<()> {
+        let provider = MemoryProvider::new();
+        let missing = resource("records/missing")?;
+        let request = |token| PlannedOperation {
+            provider: MEMORY_PROVIDER_ID.into(),
+            request: OperationRequest::new(OperationKind::Delete)
+                .with_inputs([missing.clone()])
+                .with_idempotency_key("failed-delete")
+                .with_fencing("move-43", token),
+        };
+        assert!(provider.execute_with_data(&request(5)).is_err());
+        let stale = provider.execute_with_data(&request(4)).unwrap_err();
+        assert!(stale.to_string().contains("stale fencing token"));
+        Ok(())
+    }
+
+
 }
