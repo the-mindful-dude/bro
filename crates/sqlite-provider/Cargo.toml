@@ -12,6 +12,7 @@ categories = ["database", "development-tools"]
 [dependencies]
 anyhow = "1.0.105"
 provider = { path = "../provider" }
+execution = { path = "../execution" }
 resource = { path = "../resource" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = "1.0"
