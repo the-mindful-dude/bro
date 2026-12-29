@@ -1471,8 +1471,9 @@ mod tests {
         assert_eq!(events[0].action, "inspect");
         assert_eq!(events[0].outcome, execution::JournalMaintenanceOutcome::Succeeded);
         assert_eq!(events[1].action, "migrate_all");
+        assert_eq!(events[1].outcome, execution::JournalMaintenanceOutcome::Partial);
         assert_eq!(events[1].batch, Some(execution::JournalMaintenanceBatchCounts {
-            completed: 1, unchanged: 1, failed: 1,
+            completed: 1, unchanged: 1, failed: 1, blocked: 0,
         }));
         assert_eq!(events[2].action, "verify_operation");
         assert_eq!(events[2].operation_id.as_deref(), Some("event-corrupt"));
