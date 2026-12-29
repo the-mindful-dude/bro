@@ -65,7 +65,7 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
 
 - [x] Define a versioned LanguageDescriptor with identity, syntax version, semantic version, features, entry conventions, exact language dependencies, required dialect versions, and documentation.
-- [x] Extend LanguageFrontend with independent lexing, parsing, and AST construction hooks; semantic analysis, diagnostics, completion, and hover remain host-facing services. IR lowering and explicit source-map interfaces remain open.
+- [x] Extend LanguageFrontend with independent lexing, parsing, AST construction, and optional ProgramIR lowering hooks; LanguageProfile verifies lowered IR before exposing it. Explicit source-map interfaces remain open.
 - [x] Implement deterministic language registration, selection, duplicate conflict detection, explicit replacement, exact dependency compatibility checks, and cycle detection.
 - [x] Build immutable language profile snapshots so resolving one project's languages cannot mutate another project's selected frontend set.
 - [ ] Define composable extension points for lexical rules, grammar productions, AST builders, type rules, semantic passes, editor services, and lowering.
@@ -79,12 +79,12 @@ Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
 Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 
 - [ ] Extract the existing composition-level CompilationUnit into a dedicated composition crate without conflating it with semantic ProgramIR.
-- [ ] Create ir with a real, serializable, typed semantic ProgramIR owned by Bro.
-- [ ] Define the initial supported semantic subset before expanding the IR; every operation must have specified meaning and verifier invariants.
+- [x] Create ir with a real, serializable, typed semantic ProgramIR owned by Bro (schema v1).
+- [x] Define and implement the initial typed SSA subset: functions, primitive/named types, constants, addition, equality, direct calls, block parameters, branches, conditional branches, returns, and source spans.
 - [ ] Define modules, symbols, values, typed operations, control/data flow, effects, and source provenance.
 - [ ] Define a namespaced dialect registry and explicit dialect dependencies.
 - [ ] Define dialect-owned operations, types, attributes, verifiers, and interfaces without allowing them to mutate core semantics.
-- [ ] Implement deterministic verification and diagnostics for IR modules.
+- [x] Implement deterministic verification and diagnostics for IR modules, including function/block/value identity, SSA use-before-definition, call signatures, branch argument types, terminators, return types, and source spans.
 - [ ] Implement conversion/lowering passes with declared source and target dialect requirements.
 - [ ] Reject unsupported semantics rather than silently dropping them.
 - [ ] Define module/package imports, symbol visibility, dependency constraints, and stable identity.
