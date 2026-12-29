@@ -201,8 +201,8 @@ pub enum JournalMaintenanceOutcome { Succeeded, Failed }
 /// Aggregate counters attached to batch maintenance events.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct JournalMaintenanceBatchCounts {
-    pub migrated: usize,
-    pub already_current: usize,
+    pub completed: usize,
+    pub unchanged: usize,
     pub failed: usize,
 }
 
@@ -319,7 +319,7 @@ impl<'a> MoveJournalMaintenanceService<'a> {
         let started = Instant::now();
         let result = self.store.migrate_all();
         let counts = result.as_ref().ok().map(|report| JournalMaintenanceBatchCounts {
-            migrated: report.migrated.len(), already_current: report.already_current.len(), failed: report.failed.len(),
+            completed: report.migrated.len(), unchanged: report.already_current.len(), failed: report.failed.len(),
         });
         self.finish("migrate_all", None, started, result, counts)
     }
@@ -343,7 +343,7 @@ impl<'a> MoveJournalMaintenanceService<'a> {
         let started = Instant::now();
         let result = self.store.prune_backups(policy);
         let counts = result.as_ref().ok().map(|report| JournalMaintenanceBatchCounts {
-            migrated: report.removed.len(), already_current: report.retained.len(), failed: report.skipped_unverified.len(),
+            completed: report.removed.len(), unchanged: report.retained.len(), failed: report.skipped_unverified.len(),
         });
         self.finish("prune_backups", None, started, result, counts)
     }
