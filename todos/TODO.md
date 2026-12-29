@@ -364,3 +364,14 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [ ] Implement and run the suite against a production provider whose resource mutation, idempotency result, and fencing generation are committed atomically.
 
 Implementation: [503ab67](https://github.com/the-mindful-dude/bro/commit/503ab67b467d8820a565556dd4e4d1aa41929dd0), [1463751](https://github.com/the-mindful-dude/bro/commit/1463751ffaac8b66d998035c53cf6e07002db5a3), [1d941cd](https://github.com/the-mindful-dude/bro/commit/1d941cd53f7d69e8bc7a98586ac177f1eef8db3d). CI pending.
+
+
+### Explicit provider guarantee durability
+
+- [x] Distinguish process-local from restart-safe idempotency and fencing declarations in ProviderCapabilities.
+- [x] Add explicit durable builders that require atomic coupling between provider mutation and persisted idempotency/fencing state.
+- [x] Keep older serialized capability records backward-compatible and classify omitted durability metadata as process-local.
+- [x] Require restart-boundary conformance to see explicit restart-safe declarations before performing mutations.
+- [x] Test process-local vs restart-safe classification and legacy serialization behavior.
+
+Implementation: [61a2db4](https://github.com/the-mindful-dude/bro/commit/61a2db44a5cbd07044761850fc32feaf8bd20f8c), [5dcd65d](https://github.com/the-mindful-dude/bro/commit/5dcd65df20138b7aa1069275c2bb48abad261e90), [2dce3ad](https://github.com/the-mindful-dude/bro/commit/2dce3ad4573fb218f2f81f0c37b69719f51dba2e). CI pending.
