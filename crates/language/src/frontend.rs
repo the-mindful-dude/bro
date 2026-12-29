@@ -553,6 +553,9 @@ mod tests {
 
     #[test]
     fn language_resolution_requires_exact_registered_dialect_contracts() {
+        let mut invalid = descriptor("sample.invalid-dialect-language");
+        invalid.required_dialects.insert("sample.effects".into(), 0);
+        assert_eq!(invalid.validate().unwrap_err().code, "LANG_INVALID_DIALECT_VERSION");
         let mut descriptor = descriptor("sample.dialect-language");
         descriptor.required_dialects.insert("sample.effects".into(), 3);
         let mut registry = LanguageRegistry::new();
