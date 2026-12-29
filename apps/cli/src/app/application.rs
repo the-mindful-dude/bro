@@ -1133,6 +1133,10 @@ mod configuration_adapter_registry_tests {
             provider: sqlite_provider::SQLITE_PROVIDER_ID.to_owned(),
             request: OperationRequest::new(OperationKind::Discover),
         });
+        let remaining = engine.execute(&discover)?;
+        assert_eq!(remaining[0].output.len(), 1, "copy must preserve the original resource");
+        assert_eq!(remaining[0].output[0].id, temp.path().join("records/one.json").to_string_lossy().into_owned());
+        assert_eq!(execute(&["delete", "records/one.json", "--permanent"])?.exit_code, 0);
         assert!(engine.execute(&discover)?[0].output.is_empty());
         Ok(())
     }
