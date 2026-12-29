@@ -11,3 +11,19 @@ The application consumes the `platform`, `config`, `diagnostics`, and `filesyste
 Primary create/copy/move/delete/find/list/write execution consumes the validated language `CommandInvocation` and constructs provider-neutral operation requests from its normalized values. Clap remains responsible for process-level options and the remaining unmigrated nested command families; it is not the semantic source for the migrated execution path.
 
 Verify with `cargo build -p cli --bin bro` and `cargo test -p cli`.
+
+
+## Configured resource providers
+
+The CLI host defaults to the filesystem provider. A persistent SQLite provider can be selected explicitly through the existing configuration command:
+
+```sh
+bro config set provider.backend sqlite
+bro config set provider.sqlite.path .bro/resources.sqlite
+bro create file records/one.json
+bro list .
+```
+
+The database path is resolved relative to the selected working directory unless it is absolute. The default SQLite path is `.bro/resources.sqlite`. Set `provider.backend` to `filesystem` to restore the default behavior.
+
+This setting selects the execution provider at the host boundary; it does not change Bro language syntax or provider-neutral operation contracts. The SQLite backend currently implements resource discovery, read, create, copy, move, write, and delete with transactional persistence, idempotency, and fencing. Filesystem-specific recovery commands (`recover` and `restore`) remain tied to the filesystem recovery store and should not be treated as SQLite recovery commands. Provider capabilities are checked before execution, so unsupported operations fail rather than silently falling back to the filesystem.
