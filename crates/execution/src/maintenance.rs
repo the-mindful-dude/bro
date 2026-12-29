@@ -5,7 +5,7 @@
 
 use crate::MoveJournalStore;
 use anyhow::Result;
-use std::{panic::{catch_unwind, AssertUnwindSafe}, sync::Arc, time::{Duration, Instant}};
+use std::{collections::VecDeque, panic::{catch_unwind, AssertUnwindSafe}, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 /// Storage-independent classification of a persisted journal record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,17 +240,48 @@ where F: Fn(&JournalMaintenanceEvent) + Send + Sync {
 pub struct MoveJournalMaintenanceService<'a> {
     store: &'a dyn MoveJournalMaintenance,
     event_sink: Option<Arc<dyn JournalMaintenanceEventSink>>,
+    audit_history: Option<(usize, Arc<Mutex<VecDeque<JournalMaintenanceEvent>>>)>,
+    recovery_engine: Option<&'a dyn crate::ExecutionEngine>,
 }
 
 impl<'a> MoveJournalMaintenanceService<'a> {
     pub fn new(store: &'a dyn MoveJournalMaintenance) -> Self {
-        Self { store, event_sink: None }
+        Self { store, event_sink: None, audit_history: None, recovery_engine: None }
     }
 
     /// Attach a host-owned audit observer without coupling the store to logging.
     pub fn with_event_sink(mut self, sink: Arc<dyn JournalMaintenanceEventSink>) -> Self {
         self.event_sink = Some(sink);
         self
+    }
+
+    /// Enable bounded, process-local audit history. Durable audit retention remains host-owned.
+    pub fn with_audit_history(mut self, capacity: usize) -> Self {
+        self.audit_history = Some((capacity, Arc::new(Mutex::new(VecDeque::with_capacity(capacity)))));
+        self
+    }
+
+    /// Attach an execution engine to expose the move saga recovery service.
+    pub fn with_recovery_engine(mut self, engine: &'a dyn crate::ExecutionEngine) -> Self {
+        self.recovery_engine = Some(engine);
+        self
+    }
+
+    /// Return the newest audit events, optionally restricted to one operation.
+    /// Results are returned in chronological order.
+    pub fn audit_events(&self, operation_id: Option<&str>, limit: usize) -> Vec<JournalMaintenanceEvent> {
+        let Some((_, history)) = &self.audit_history else { return Vec::new() };
+        if limit == 0 { return Vec::new(); }
+        let Ok(history) = history.lock() else { return Vec::new() };
+        history.iter()
+            .filter(|event| operation_id.is_none_or(|id| event.operation_id.as_deref() == Some(id)))
+            .rev()
+            .take(limit)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
     }
 
     fn finish<T>(&self, action: &str, operation_id: Option<&str>, started: Instant,
@@ -267,9 +298,72 @@ impl<'a> MoveJournalMaintenanceService<'a> {
                     operation_id: operation_id.map(str::to_owned), outcome: JournalMaintenanceOutcome::Failed,
                     duration_ms: started.elapsed().as_millis(), detail: Some(format!("{error:#}")), batch },
             };
+            if let Some((capacity, history)) = &self.audit_history {
+                if *capacity > 0 {
+                    if let Ok(mut history) = history.lock() {
+                        history.push_back(event.clone());
+                        while history.len() > *capacity { history.pop_front(); }
+                    }
+                }
+            }
             let _ = catch_unwind(AssertUnwindSafe(|| sink.record(&event)));
         }
         result
+    }
+
+    /// Inspect one pending move using the injected engine; never replays mutations.
+    pub fn inspect_recovery(&self, operation_id: &str) -> Result<Option<crate::MoveRecoveryInspection>> {
+        let started = Instant::now();
+        let result = match self.recovery_engine {
+            Some(engine) => crate::MoveRecoveryService::new(engine, self.store).inspect(operation_id),
+            None => anyhow::bail!("move recovery requires an injected execution engine"),
+        };
+        self.finish("inspect_recovery", Some(operation_id), started, result, None)
+    }
+
+    /// Inspect every pending move without executing source deletion.
+    pub fn inspect_all_recoveries(&self) -> Result<Vec<crate::MoveRecoveryInspection>> {
+        let started = Instant::now();
+        let result = match self.recovery_engine {
+            Some(engine) => crate::MoveRecoveryService::new(engine, self.store).inspect_all(),
+            None => anyhow::bail!("move recovery requires an injected execution engine"),
+        };
+        let counts = result.as_ref().ok().map(|items| JournalMaintenanceBatchCounts {
+            completed: items.iter().filter(|item| item.eligibility == crate::MoveRecoveryEligibility::SourceDeletionCommitted).count(),
+            unchanged: items.iter().filter(|item| item.eligibility == crate::MoveRecoveryEligibility::SafeToResume).count(),
+            failed: items.iter().filter(|item| matches!(item.eligibility, crate::MoveRecoveryEligibility::Blocked | crate::MoveRecoveryEligibility::InvalidJournal)).count(),
+            blocked: items.iter().filter(|item| matches!(item.eligibility, crate::MoveRecoveryEligibility::AwaitingProvider | crate::MoveRecoveryEligibility::DestinationNotVerified | crate::MoveRecoveryEligibility::PreflightRejected)).count(),
+        });
+        self.finish("inspect_all_recoveries", None, started, result, counts)
+    }
+
+    /// Recover exactly one operation; unrelated pending journals are untouched.
+    pub fn recover_operation(&self, operation_id: &str) -> Result<Option<(String, crate::MoveRecoveryAttempt)>> {
+        let started = Instant::now();
+        let result = match self.recovery_engine {
+            Some(engine) => crate::MoveRecoveryService::new(engine, self.store).recover(operation_id),
+            None => anyhow::bail!("move recovery requires an injected execution engine"),
+        };
+        let counts = result.as_ref().ok().and_then(|attempt| attempt.as_ref()).map(|(_, attempt)| {
+            let completed = usize::from(matches!(attempt, crate::MoveRecoveryAttempt::Completed { .. }));
+            JournalMaintenanceBatchCounts { completed, unchanged: 0, failed: usize::from(matches!(attempt, crate::MoveRecoveryAttempt::StillPending(_))),
+                blocked: usize::from(matches!(attempt, crate::MoveRecoveryAttempt::JournalRemovalFailed { .. })) }
+        });
+        self.finish("recover_operation", Some(operation_id), started, result, counts)
+    }
+
+    /// Recover all pending move operations and return the service aggregate report.
+    pub fn recover_all(&self) -> Result<crate::MoveRecoveryReport> {
+        let started = Instant::now();
+        let result = match self.recovery_engine {
+            Some(engine) => crate::MoveRecoveryService::new(engine, self.store).recover_all(),
+            None => anyhow::bail!("move recovery requires an injected execution engine"),
+        };
+        let counts = result.as_ref().ok().map(|report| JournalMaintenanceBatchCounts {
+            completed: report.completed, unchanged: 0, failed: report.still_pending,
+            blocked: report.journal_removal_failed,
+        });
+        self.finish("recover_all", None, started, result, counts)
     }
 
     pub fn capabilities(&self) -> JournalMaintenanceCapabilities {
