@@ -875,6 +875,7 @@ mod tests {
                     FunctionParameter { name: "right".into(), ty: IrType::I64 },
                 ],
                 result_type: IrType::I64,
+                effects: BTreeSet::new(),
                 entry: BlockId("entry".into()),
                 blocks: vec![Block {
                     id: BlockId("entry".into()),
