@@ -384,39 +384,63 @@ impl FilesystemMoveJournalStore {
         let target = self.record_path(operation_id)?;
         let backup = target.with_extension(format!("json.v{schema_version}.bak"));
         let lock = self.lock()?;
+        let result = self.restore_backup_locked(operation_id, schema_version, &target, &backup);
+        Self::finish(result, lock)
+    }
+
+    /// Restore the exact backup selected from inventory while holding one store lock.
+    /// This prevents a prune/replace race between backup lookup and publication.
+    pub fn restore_backup_by_id(&self, operation_id: &str, backup_id: &str) -> anyhow::Result<JournalBackupRestoreReport> {
+        anyhow::ensure!(!backup_id.trim().is_empty(), "backup identifier cannot be empty");
+        let target = self.record_path(operation_id)?;
+        let lock = self.lock()?;
         let result = (|| -> anyhow::Result<JournalBackupRestoreReport> {
-            let original = fs::read(&backup).with_context(|| format!("read journal backup '{}'", backup.display()))?;
-            let value: serde_json::Value = serde_json::from_slice(&original).context("parse journal backup")?;
-            let found = match value.get("schema_version") { None => 0, Some(raw) => raw.as_u64().context("backup schema_version must be an unsigned integer")? };
-            anyhow::ensure!(found == u64::from(schema_version), "backup schema version does not match requested version");
-            anyhow::ensure!(schema_version <= CURRENT_JOURNAL_SCHEMA_VERSION, "cannot restore a backup from a schema newer than this adapter");
-            let (validated, _) = self.migrations.migrate(value, schema_version)?;
-            let journal: ResourceMoveJournal = serde_json::from_value(validated).context("validate restorable journal backup")?;
-            anyhow::ensure!(journal.operation_id == operation_id, "backup operation identity does not match requested operation");
-            let preserved_active_path = if target.exists() {
-                let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-                let path = target.with_extension(format!("json.pre-restore-{stamp}.bak"));
-                let mut file = OpenOptions::new().write(true).create_new(true).open(&path).context("create pre-restore safety copy")?;
-                file.write_all(&fs::read(&target)?).context("write pre-restore safety copy")?;
-                file.sync_all().context("synchronize pre-restore safety copy")?;
-                self.sync_directory()?;
-                Some(path)
-            } else { None };
-            let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            let temporary = self.directory.join(format!(".restore-{}-{sequence}.tmp", std::process::id()));
-            let publish = (|| -> anyhow::Result<()> {
-                let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).context("create restore temporary file")?;
-                file.write_all(&original).context("write restored journal")?;
-                file.sync_all().context("synchronize restored journal")?;
-                fs::rename(&temporary, &target).context("atomically publish restored journal")?;
-                self.sync_directory()?;
-                Ok(())
-            })();
-            if publish.is_err() { let _ = fs::remove_file(&temporary); }
-            publish?;
-            Ok(JournalBackupRestoreReport { operation_id: operation_id.into(), restored_schema_version: schema_version, backup_path: backup.clone(), preserved_active_path })
+            let backup = self.list_backups_unlocked()?.into_iter()
+                .find(|entry| entry.operation_id == operation_id
+                    && entry.path.to_string_lossy() == backup_id)
+                .ok_or_else(|| anyhow::anyhow!("backup identifier does not belong to operation '{operation_id}'"))?;
+            self.restore_backup_locked(operation_id, backup.schema_version, &target, &backup.path)
         })();
         Self::finish(result, lock)
+    }
+
+    fn restore_backup_locked(
+        &self,
+        operation_id: &str,
+        schema_version: u32,
+        target: &Path,
+        backup: &Path,
+    ) -> anyhow::Result<JournalBackupRestoreReport> {
+        let original = fs::read(backup).with_context(|| format!("read journal backup '{}'", backup.display()))?;
+        let value: serde_json::Value = serde_json::from_slice(&original).context("parse journal backup")?;
+        let found = match value.get("schema_version") { None => 0, Some(raw) => raw.as_u64().context("backup schema_version must be an unsigned integer")? };
+        anyhow::ensure!(found == u64::from(schema_version), "backup schema version does not match requested version");
+        anyhow::ensure!(schema_version <= CURRENT_JOURNAL_SCHEMA_VERSION, "cannot restore a backup from a schema newer than this adapter");
+        let (validated, _) = self.migrations.migrate(value, schema_version)?;
+        let journal: ResourceMoveJournal = serde_json::from_value(validated).context("validate restorable journal backup")?;
+        anyhow::ensure!(journal.operation_id == operation_id, "backup operation identity does not match requested operation");
+        let preserved_active_path = if target.exists() {
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+            let path = target.with_extension(format!("json.pre-restore-{stamp}.bak"));
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&path).context("create pre-restore safety copy")?;
+            file.write_all(&fs::read(target)?).context("write pre-restore safety copy")?;
+            file.sync_all().context("synchronize pre-restore safety copy")?;
+            self.sync_directory()?;
+            Some(path)
+        } else { None };
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temporary = self.directory.join(format!(".restore-{}-{sequence}.tmp", std::process::id()));
+        let publish = (|| -> anyhow::Result<()> {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).context("create restore temporary file")?;
+            file.write_all(&original).context("write restored journal")?;
+            file.sync_all().context("synchronize restored journal")?;
+            fs::rename(&temporary, target).context("atomically publish restored journal")?;
+            self.sync_directory()?;
+            Ok(())
+        })();
+        if publish.is_err() { let _ = fs::remove_file(&temporary); }
+        publish?;
+        Ok(JournalBackupRestoreReport { operation_id: operation_id.into(), restored_schema_version: schema_version, backup_path: backup.to_path_buf(), preserved_active_path })
     }
 
     /// Prune old backups only when the active journal validates at the current schema.
@@ -839,12 +863,7 @@ impl MoveJournalMaintenance for FilesystemMoveJournalStore {
 
     fn restore_backup(&self, operation_id: &str, backup_id: &str) -> anyhow::Result<HostBackupRestoreReport> {
         anyhow::ensure!(!backup_id.trim().is_empty(), "backup identifier cannot be empty");
-        let backup = FilesystemMoveJournalStore::list_backups(self)?.into_iter()
-            .find(|entry| entry.operation_id == operation_id
-                && entry.path.to_string_lossy() == backup_id)
-            .ok_or_else(|| anyhow::anyhow!("backup identifier does not belong to operation '{operation_id}'"))?;
-        let report = FilesystemMoveJournalStore::restore_backup(self, operation_id, backup.schema_version)?;
-        anyhow::ensure!(report.backup_path == backup.path, "selected backup changed during restore");
+        let report = FilesystemMoveJournalStore::restore_backup_by_id(self, operation_id, backup_id)?;
         Ok(HostBackupRestoreReport {
             operation_id: report.operation_id,
             restored_schema_version: report.restored_schema_version,
