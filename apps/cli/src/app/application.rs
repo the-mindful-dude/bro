@@ -1056,6 +1056,72 @@ mod configuration_adapter_registry_tests {
     }
 
     #[test]
+    fn sqlite_cli_write_copy_move_and_permanent_delete_use_provider_contracts() -> anyhow::Result<()> {
+        use platform::execution::ExecutionEngine;
+        use platform::language::{BuiltinLanguageFrontend, LanguageRegistry, parse_command_tokens};
+        use platform::provider::{ExecutionPlan, OperationKind, OperationRequest, PlannedOperation};
+        use platform::resource::ResourceDescriptor;
+
+        let temp = tempdir()?;
+        let database = temp.path().join("state/resources.sqlite");
+        let mut configuration = ConfigFile::default();
+        configuration.set_setting("provider.backend", serde_json::Value::from("sqlite"))?;
+        configuration.set_setting("provider.sqlite.path", serde_json::Value::from("state/resources.sqlite"))?;
+        let context = AppContext {
+            cwd: temp.path().to_path_buf(),
+            config_path: None,
+            config: configuration,
+            env: Default::default(),
+            verbose: false, quiet: true, force: false, recursive: false,
+            yes: true, json: true, dry_run: false, excludes: vec![],
+            exclude_defaults: false, ui: Ui::new(true, false),
+        };
+        let application = Application::from_config(context)?;
+        let mut registry = LanguageRegistry::new();
+        registry.register(Arc::new(BuiltinLanguageFrontend::bro()))
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let profile = registry.resolve(["bro.native"])
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let catalog = profile.command_catalog()
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let execute = |tokens: &[&str]| -> anyhow::Result<CommandReport> {
+            let values = tokens.iter().map(|token| (*token).to_owned()).collect::<Vec<_>>();
+            let invocation = parse_command_tokens(&values, &catalog)
+                .map_err(|diagnostics| anyhow::anyhow!("{diagnostics:?}"))?;
+            application.execute_invocation(&invocation)
+        };
+
+        assert_eq!(execute(&["create", "file", "records/one.json"])?.exit_code, 0);
+        assert_eq!(execute(&["write", "records/one.json", "--content", "sqlite-payload"])?.exit_code, 0);
+        assert_eq!(execute(&["copy", "records/one.json", "records/two.json"])?.exit_code, 0);
+        assert_eq!(execute(&["move", "records/two.json", "records/three.json"])?.exit_code, 0);
+
+        let engine = sqlite_provider::SqliteProvider::open_engine(&database)?;
+        let final_id = temp.path().join("records/three.json").to_string_lossy().into_owned();
+        let resource = ResourceDescriptor::new(&final_id, "file", Some(final_id.clone()))?
+            .with_provider(sqlite_provider::SQLITE_PROVIDER_ID);
+        let mut read_plan = ExecutionPlan::new();
+        read_plan.push(PlannedOperation {
+            provider: sqlite_provider::SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Read).with_inputs([resource]),
+        });
+        let read = engine.execute(&read_plan)?;
+        assert_eq!(read[0].payloads[0].bytes, b"sqlite-payload");
+
+        assert!(execute(&["delete", "records/three.json"]).is_err(),
+            "SQLite must not turn a default recoverable delete into a permanent delete");
+        assert_eq!(execute(&["delete", "records/three.json", "--permanent"])?.exit_code, 0);
+
+        let mut discover = ExecutionPlan::new();
+        discover.push(PlannedOperation {
+            provider: sqlite_provider::SQLITE_PROVIDER_ID.to_owned(),
+            request: OperationRequest::new(OperationKind::Discover),
+        });
+        assert!(engine.execute(&discover)?[0].output.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn configured_provider_backend_rejects_unknown_and_empty_database_settings() {
         let temp = tempdir().unwrap();
         let mut context = app(temp.path().join("config.json")).context;
