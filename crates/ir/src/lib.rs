@@ -543,6 +543,7 @@ mod tests {
                     }),
                     source: None,
                 }],
+                source: None,
             }],
         }
     }
@@ -576,6 +577,7 @@ mod tests {
     #[test]
     fn verifies_control_flow_edges_and_block_parameters() {
         let mut module = add_module();
+        {
         let function = &mut module.functions[0];
         function.blocks.push(Block {
             id: BlockId("exit".into()),
@@ -594,8 +596,9 @@ mod tests {
             },
             source: None,
         });
+        }
         assert!(module.verify().is_empty());
-        function.blocks[0].terminator.as_mut().unwrap().operation = TerminatorKind::Branch {
+        module.functions[0].blocks[0].terminator.as_mut().unwrap().operation = TerminatorKind::Branch {
             target: BlockId("exit".into()),
             arguments: vec![],
         };
