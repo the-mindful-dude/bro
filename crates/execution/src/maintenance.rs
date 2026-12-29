@@ -351,7 +351,7 @@ impl<'a> MoveJournalMaintenanceService<'a> {
         let started = Instant::now();
         let result = self.store.prune_backups(policy);
         let counts = result.as_ref().ok().map(|report| JournalMaintenanceBatchCounts {
-            completed: report.removed.len(), unchanged: report.retained.len(), failed: report.skipped_unverified.len(),
+            completed: report.removed.len(), unchanged: report.retained.len(), failed: 0, blocked: report.skipped_unverified.len(),
         });
         self.finish("prune_backups", None, started, result, counts)
     }
