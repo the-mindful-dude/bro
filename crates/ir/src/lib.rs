@@ -390,7 +390,7 @@ fn verify_function(
                 Ok(types) => types,
                 Err(message) => {
                     diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_SSA_USE_BEFORE_DEF", message));
-                    continue;
+                    Vec::new()
                 }
             };
             let expected_result = match &instruction.operation {
@@ -448,9 +448,29 @@ fn verify_function(
                         diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_TYPE_INVALID", message));
                     }
                 }
-                (Some(_), Some(_)) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_RESULT_TYPE_MISMATCH", "instruction result type does not match operation type")),
+                (Some(result), Some(_)) => {
+                    diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_RESULT_TYPE_MISMATCH", "instruction result type does not match operation type"));
+                    if result.id.0.trim().is_empty() || !function_value_ids.insert(result.id.clone()) {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_VALUE_ID_DUPLICATE", "SSA value id is empty or duplicated within the function"));
+                    } else {
+                        values.insert(result.id.clone(), result.ty.clone());
+                    }
+                    if let Err(message) = result.ty.validate() {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_TYPE_INVALID", message));
+                    }
+                }
                 (None, Some(_)) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_RESULT_MISSING", "value-producing instruction must define a result")),
-                (Some(_), None) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_RESULT_UNEXPECTED", "unit or invalid instruction cannot define a result")),
+                (Some(result), None) => {
+                    diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_RESULT_UNEXPECTED", "unit or invalid instruction cannot define a result"));
+                    if result.id.0.trim().is_empty() || !function_value_ids.insert(result.id.clone()) {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_VALUE_ID_DUPLICATE", "SSA value id is empty or duplicated within the function"));
+                    } else {
+                        values.insert(result.id.clone(), result.ty.clone());
+                    }
+                    if let Err(message) = result.ty.validate() {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_TYPE_INVALID", message));
+                    }
+                }
                 (None, None) => {}
             }
         }
