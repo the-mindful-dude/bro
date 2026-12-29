@@ -14,6 +14,7 @@ use super::context::AppContext;
 use crate::language::PipelineStage;
 use platform::language::CommandInvocation;
 use std::collections::HashMap;
+use serde_json::Value;
 #[cfg(test)]
 use platform::provider::OperationKind;
 #[cfg(test)]
@@ -51,6 +52,14 @@ impl ResourceBinding for FilesystemResourceBinding {
     }
 }
 
+struct SqliteResourceBinding;
+impl ResourceBinding for SqliteResourceBinding {
+    fn provider_id(&self) -> &str { sqlite_provider::SQLITE_PROVIDER_ID }
+    fn resolve_locator(&self, context: &AppContext, locator: &str) -> anyhow::Result<String> {
+        Ok(context.resolve_path(locator).to_string_lossy().into_owned())
+    }
+}
+
 pub type CommandInvocationHandler =
     dyn Fn(&AppContext, &CommandInvocation) -> anyhow::Result<CommandReport> + Send + Sync;
 
@@ -65,6 +74,33 @@ pub struct Application {
 impl Application {
     pub fn new(context: AppContext) -> Self {
         Self::build(context, None)
+    }
+
+    /// Construct the CLI host from provider settings in the loaded Bro config.
+    ///
+    /// Supported settings:
+    /// - provider.backend = "filesystem" (default) or "sqlite"
+    /// - provider.sqlite.path = database path (default: .bro/resources.sqlite)
+    pub fn from_config(context: AppContext) -> anyhow::Result<Self> {
+        let backend = context.config.get_setting("provider.backend")
+            .and_then(Value::as_str).unwrap_or("filesystem");
+        match backend {
+            "filesystem" => Ok(Self::new(context)),
+            "sqlite" => {
+                let configured_path = context.config.get_setting("provider.sqlite.path")
+                    .and_then(Value::as_str).unwrap_or(".bro/resources.sqlite");
+                anyhow::ensure!(!configured_path.trim().is_empty(),
+                    "provider.sqlite.path cannot be empty");
+                let database_path = context.resolve_path(configured_path);
+                let engine = sqlite_provider::SqliteProvider::open_engine(database_path)?;
+                Ok(Self::with_execution_engine(context, Arc::new(engine))
+                    .with_resource_binding(Arc::new(SqliteResourceBinding)))
+            }
+            other => anyhow::bail!(
+                "unsupported provider.backend '{}'; supported values are 'filesystem' and 'sqlite'",
+                other
+            ),
+        }
     }
 
     fn build(context: AppContext, engine: Option<Arc<dyn ExecutionEngine>>) -> Self {
