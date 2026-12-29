@@ -929,6 +929,34 @@ mod tests {
 
 
     #[test]
+    fn recovery_service_requires_a_lease_and_reports_fencing_identity() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![7, 8, 9]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let journals = InMemoryMoveJournalStore::default();
+        let ManagedMoveOutcome::PendingPersisted(_) =
+            move_resource_content_managed(&engine, &journals, "leased-recovery", source, destination).unwrap()
+        else { panic!("expected persisted pending move") };
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        let leases = InMemoryMoveRecoveryLeaseStore::default();
+        let competing = leases.acquire("leased-recovery", "worker-a", 10_000, 5_000).unwrap().unwrap();
+        let service = MoveRecoveryService::new(&engine, &journals);
+        let before = engine.delete_calls.load(Ordering::SeqCst);
+        assert_eq!(service.recover_claimed("leased-recovery", &leases, "worker-b", 10_100, 5_000).unwrap(),
+            MoveRecoveryLeaseOutcome::Busy);
+        assert_eq!(engine.delete_calls.load(Ordering::SeqCst), before);
+        assert!(leases.release(&competing).unwrap());
+        let outcome = service.recover_claimed("leased-recovery", &leases, "worker-b", 10_200, 5_000).unwrap();
+        let MoveRecoveryLeaseOutcome::Recovered { lease, attempt } = outcome else {
+            panic!("expected leased recovery")
+        };
+        assert_eq!(lease.fencing_token, 2);
+        assert_eq!(lease.owner_id, "worker-b");
+        assert!(matches!(attempt, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
+        assert!(journals.list_pending().unwrap().is_empty());
+    }
+
+    #[test]
     fn inspection_is_read_only_and_marks_in_progress_provider_work() {
         let (source, destination) = resources();
         let engine = SagaEngine::new(source.clone(), destination.clone(), vec![3, 4, 5]);
