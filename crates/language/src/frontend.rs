@@ -502,13 +502,14 @@ mod tests {
         descriptor: LanguageDescriptor,
         commands: CommandCatalog,
         invalid_lowering: bool,
+        lowered_module: Option<ProgramModule>,
     }
 
     impl LanguageFrontend for TestFrontend {
         fn descriptor(&self) -> &LanguageDescriptor { &self.descriptor }
         fn command_catalog(&self) -> CommandCatalog { self.commands.clone() }
         fn lower(&self, _source: &str) -> Result<ProgramModule, LanguageLoweringError> {
-            let mut module = ProgramModule::new("frontend.test");
+            let mut module = self.lowered_module.clone().unwrap_or_else(|| ProgramModule::new("frontend.test"));
             if self.invalid_lowering { module.schema_version = PROGRAM_IR_SCHEMA_VERSION + 1; }
             Ok(module)
         }
@@ -525,14 +526,23 @@ mod tests {
     }
 
     fn frontend(descriptor: LanguageDescriptor) -> Arc<dyn LanguageFrontend> {
-        Arc::new(TestFrontend { descriptor, commands: CommandCatalog::default(), invalid_lowering: false })
+        Arc::new(TestFrontend { descriptor, commands: CommandCatalog::default(), invalid_lowering: false, lowered_module: None })
     }
 
     fn frontend_with_commands(
         descriptor: LanguageDescriptor,
         commands: CommandCatalog,
     ) -> Arc<dyn LanguageFrontend> {
-        Arc::new(TestFrontend { descriptor, commands, invalid_lowering: false })
+        Arc::new(TestFrontend { descriptor, commands, invalid_lowering: false, lowered_module: None })
+    }
+
+    fn frontend_lowering_module(descriptor: LanguageDescriptor, module: ProgramModule) -> Arc<dyn LanguageFrontend> {
+        Arc::new(TestFrontend {
+            descriptor,
+            commands: CommandCatalog::default(),
+            invalid_lowering: false,
+            lowered_module: Some(module),
+        })
     }
 
     #[test]
@@ -574,6 +584,59 @@ mod tests {
             }],
         }).unwrap();
         assert!(exact_registry.resolve(["sample.dialect-language"]).is_ok());
+    }
+
+    #[test]
+    fn language_profile_verifies_frontend_lowering_with_selected_dialect_registry() {
+        let dialect = DialectDescriptor {
+            id: "sample.compute".into(),
+            contract_version: 4,
+            operations: vec![ir::DialectOperation {
+                id: "double".into(),
+                operands: vec![ir::IrType::I64],
+                result: Some(ir::IrType::I64),
+                effects: BTreeSet::new(),
+                required_attributes: BTreeMap::new(),
+            }],
+        };
+        let mut module = ProgramModule::new("dialect.module");
+        module.functions.push(ir::Function {
+            id: "fn.main".into(),
+            name: "main".into(),
+            visibility: ir::Visibility::Public,
+            parameters: vec![ir::FunctionParameter { name: "input".into(), ty: ir::IrType::I64 }],
+            result_type: ir::IrType::I64,
+            effects: BTreeSet::new(),
+            entry: ir::BlockId("entry".into()),
+            blocks: vec![ir::Block {
+                id: ir::BlockId("entry".into()),
+                parameters: vec![ir::ValueDefinition { id: ir::ValueId("v.input".into()), ty: ir::IrType::I64 }],
+                instructions: vec![ir::Instruction {
+                    result: Some(ir::ValueDefinition { id: ir::ValueId("v.output".into()), ty: ir::IrType::I64 }),
+                    operation: ir::InstructionKind::Dialect {
+                        dialect: "sample.compute".into(),
+                        dialect_version: 4,
+                        operation: "double".into(),
+                        attributes: BTreeMap::new(),
+                    },
+                    operands: vec![ir::ValueId("v.input".into())],
+                    source: None,
+                }],
+                terminator: Some(ir::BlockTerminator {
+                    operation: ir::TerminatorKind::Return { value: Some(ir::ValueId("v.output".into())) },
+                    source: None,
+                }),
+                source: None,
+            }],
+            source: None,
+        });
+        let mut descriptor = descriptor("sample.frontend");
+        descriptor.required_dialects.insert("sample.compute".into(), 4);
+        let mut registry = LanguageRegistry::new();
+        registry.register(frontend_lowering_module(descriptor, module.clone())).unwrap();
+        registry.register_dialect(dialect).unwrap();
+        let profile = registry.resolve(["sample.frontend"]).unwrap();
+        assert_eq!(profile.lower("sample.frontend", "input").unwrap(), module);
     }
 
     #[test]
