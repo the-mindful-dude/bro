@@ -1161,6 +1161,32 @@ mod tests {
     }
 
     #[test]
+    fn recovery_leases_exclude_live_owners_and_issue_monotonic_fencing_tokens() {
+        let store = InMemoryMoveRecoveryLeaseStore::default();
+        let first = store.acquire("move-1", "worker-a", 1_000, 500).unwrap().unwrap();
+        assert_eq!(first.fencing_token, 1);
+        assert!(store.acquire("move-1", "worker-b", 1_100, 500).unwrap().is_none());
+        let renewed = store.renew(&first, 1_200, 800).unwrap().unwrap();
+        assert_eq!(renewed.expires_at_unix_ms, 2_000);
+        assert!(store.acquire("move-1", "worker-b", 1_999, 100).unwrap().is_none());
+        assert!(store.acquire("move-1", "worker-b", 2_000, 100).unwrap().is_some_and(|lease| lease.fencing_token == 2));
+    }
+
+    #[test]
+    fn expired_or_superseded_recovery_lease_cannot_renew_or_release_successor() {
+        let store = InMemoryMoveRecoveryLeaseStore::default();
+        let first = store.acquire("move-2", "worker-a", 100, 50).unwrap().unwrap();
+        assert!(store.renew(&first, 150, 100).unwrap().is_none());
+        let second = store.acquire("move-2", "worker-b", 150, 100).unwrap().unwrap();
+        assert_eq!(second.fencing_token, 2);
+        assert!(store.release(&first).unwrap() == false);
+        assert!(store.renew(&first, 160, 100).unwrap().is_none());
+        assert!(store.release(&second).unwrap());
+        let third = store.acquire("move-2", "worker-c", 170, 100).unwrap().unwrap();
+        assert_eq!(third.fencing_token, 3);
+    }
+
+    #[test]
     fn recovery_rejects_tampered_provider_ownership_before_deletion() {
         let (source, destination) = resources();
         let engine = SagaEngine::new(source.clone(), destination.clone(), vec![6, 7]);
