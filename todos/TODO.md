@@ -386,7 +386,7 @@ Implementation: [61a2db4](https://github.com/the-mindful-dude/bro/commit/61a2db4
 - [x] Implement Discover, Read, Create, Copy, Move, Delete, Write, and operation-status reconciliation.
 - [x] Pass the restart-boundary conformance harness against a reopened database.
 - [x] Add integration coverage for concurrent duplicate requests, stale fencing after failed mutation, payload persistence, and full resource lifecycle.
-- [ ] Add crash-process injection at SQLite transaction commit boundaries and verify recovery behavior under forced process termination.
+- [x] Add crash-process injection at SQLite transaction commit boundaries and verify recovery behavior under forced process termination.
 
 Implementation: [afc7dc6](https://github.com/the-mindful-dude/bro/commit/afc7dc6ff8e667407c0c1779aaba34eea2231301), [66d6811](https://github.com/the-mindful-dude/bro/commit/66d68116d7bcaec588bd8a4f90a218350ced6a6a), [65ed12e](https://github.com/the-mindful-dude/bro/commit/65ed12ea2240fbdc16e9b6c2c5499f9e18a43728), [f85de6f](https://github.com/the-mindful-dude/bro/commit/f85de6fb2b55c38f599974fa2b0c3b9b0cbd98b3). CI pending.
 
@@ -409,7 +409,8 @@ Implementation: [e672c6e](https://github.com/the-mindful-dude/bro/commit/e672c6e
 - [x] Keep filesystem as the default and reject unknown backend identifiers.
 - [x] Configure the SQLite database path independently of the current working directory, resolving relative paths against the selected CLI working directory.
 - [x] Route standalone commands and pipeline execution through the configured host factory.
-- [x] Add CLI-level integration tests that create a resource through the configured SQLite backend, reopen the database, and discover the persisted resource.
+- [x] Add CLI-level integration tests that create resources through the configured SQLite backend using the validated language invocation path, reopen the database, and discover the persisted resource.
+- [x] Align SQLite Create with the provider-neutral CLI contract: accept multiple opaque `targets` and optional provider-defined `kind`, while retaining the host-level descriptor form.
 - [x] Document the configuration commands and current SQLite operation boundary.
 - [ ] Add host-level journal and recovery configuration for non-filesystem providers; filesystem `recover`/`restore` must not be presented as generic provider recovery.
 
