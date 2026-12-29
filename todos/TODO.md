@@ -401,3 +401,16 @@ Implementation: [afc7dc6](https://github.com/the-mindful-dude/bro/commit/afc7dc6
 - [ ] Add an explicit CLI host configuration mechanism for selecting persistent providers without hard-coding backend behavior into language semantics.
 
 Implementation: [e672c6e](https://github.com/the-mindful-dude/bro/commit/e672c6ebb9a1d7be9320a22097f827060e834d1b), [e22ecfd](https://github.com/the-mindful-dude/bro/commit/e22ecfd23e8ebd1056b36eeaa4d0a3273b8e11bc), [a6158c1](https://github.com/the-mindful-dude/bro/commit/a6158c1110dc465bc1c95a98e43b9cdec763e6e2). CI pending.
+
+
+### Configuration-driven CLI provider selection
+
+- [x] Add an application host factory that selects the filesystem or SQLite provider from typed Bro configuration.
+- [x] Keep filesystem as the default and reject unknown backend identifiers.
+- [x] Configure the SQLite database path independently of the current working directory, resolving relative paths against the selected CLI working directory.
+- [x] Route standalone commands and pipeline execution through the configured host factory.
+- [x] Add CLI-level integration tests that create a resource through the configured SQLite backend, reopen the database, and discover the persisted resource.
+- [x] Document the configuration commands and current SQLite operation boundary.
+- [ ] Add host-level journal and recovery configuration for non-filesystem providers; filesystem `recover`/`restore` must not be presented as generic provider recovery.
+
+Implementation: [0d1974d](https://github.com/the-mindful-dude/bro/commit/0d1974dc5c866b39da0750db3f45c6bd0524f450), [47db57b](https://github.com/the-mindful-dude/bro/commit/47db57bd211b3f174be6105c9e9450b1ad8fa7eb), [7ade5c7](https://github.com/the-mindful-dude/bro/commit/7ade5c7d9d9a61882a7d7d95a11765d7d617fcd3), [05b43e7](https://github.com/the-mindful-dude/bro/commit/05b43e74cf9f2d68672a2865c057b2919d95b111). CI pending.
