@@ -37,8 +37,27 @@ let resources = provider.execute(&operation)?;
 # Ok::<(), anyhow::Error>(())
 ```
 
-Register the provider with `ProviderRegistry` like any other provider. Callers remain free to select a different backend without changing language or execution contracts.
+For a ready-to-inject engine, use `SqliteProvider::open_engine`:
+
+```rust
+use execution::ExecutionEngine;
+use provider::{ExecutionPlan, OperationKind, OperationRequest, PlannedOperation};
+use sqlite_provider::SqliteProvider;
+
+let engine = SqliteProvider::open_engine("./state/resources.sqlite")?;
+let mut plan = ExecutionPlan::new();
+plan.push(PlannedOperation {
+    provider: "sqlite".to_owned(),
+    request: OperationRequest::new(OperationKind::Discover),
+});
+let resources = engine.execute(&plan)?;
+# Ok::<(), anyhow::Error>(())
+```
+
+A host can inject this engine into Bro's application or an Xiron executor host. It can also construct the provider directly and register it alongside other providers. The CLI's default provider remains the filesystem adapter; selecting SQLite from the CLI is a separate host-configuration feature, not an implicit behavior.
+
+Callers remain free to select a different backend without changing language or execution contracts.
 
 ## Validation
 
-The crate tests cover restart-boundary conformance using the shared provider harness, independent-connection concurrency, durable operation-status reconciliation, stale fencing rejection after a failed mutation, payload persistence, and transactional resource lifecycle behavior. The restart conformance harness mutates its database and must only be run against a disposable test database.
+The crate tests cover restart-boundary conformance using the shared provider harness, independent-connection concurrency, durable operation-status reconciliation, stale fencing rejection after a failed mutation, payload persistence, and transactional resource lifecycle behavior. A subprocess crash test aborts immediately before and after the SQLite commit boundary: pre-commit changes must be absent after reopening, while post-commit mutation and idempotency outcome must both be visible. The restart conformance harness mutates its database and must only be run against a disposable test database.
