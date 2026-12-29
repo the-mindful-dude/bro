@@ -790,6 +790,7 @@ mod tests {
         stores: Mutex<BTreeMap<String, Store>>,
         fail_delete: AtomicBool,
         fail_write: AtomicBool,
+        supports_fencing: AtomicBool,
         operation_status: Mutex<provider::ProviderOperationStatus>,
         delete_calls: std::sync::atomic::AtomicUsize,
         observed_idempotency: Mutex<Vec<(OperationKind, Option<String>)>>,
@@ -807,7 +808,7 @@ mod tests {
             destination_store.resources.insert(destination.id.clone(), destination.clone());
             stores.insert(source.provider.clone().unwrap(), source_store);
             stores.insert(destination.provider.clone().unwrap(), destination_store);
-            Self { stores: Mutex::new(stores), fail_delete: AtomicBool::new(false), fail_write: AtomicBool::new(false), operation_status: Mutex::new(provider::ProviderOperationStatus::Unsupported), delete_calls: std::sync::atomic::AtomicUsize::new(0), observed_idempotency: Mutex::new(Vec::new()), observed_fencing: Mutex::new(Vec::new()) }
+            Self { stores: Mutex::new(stores), fail_delete: AtomicBool::new(false), fail_write: AtomicBool::new(false), supports_fencing: AtomicBool::new(true), operation_status: Mutex::new(provider::ProviderOperationStatus::Unsupported), delete_calls: std::sync::atomic::AtomicUsize::new(0), observed_idempotency: Mutex::new(Vec::new()), observed_fencing: Mutex::new(Vec::new()) }
         }
         fn has_resource(&self, provider: &str, id: &str) -> bool {
             self.stores.lock().unwrap().get(provider).is_some_and(|store| store.resources.contains_key(id))
@@ -824,6 +825,7 @@ mod tests {
             plan.validate()?;
             self.observed_idempotency.lock().unwrap().extend(plan.steps.iter().map(|step| (step.request.kind, step.request.idempotency_key.clone())));
             self.observed_fencing.lock().unwrap().extend(plan.steps.iter().map(|step| step.request.fencing.clone()));
+            anyhow::ensure!(self.supports_fencing.load(Ordering::SeqCst) || plan.steps.iter().all(|step| step.request.fencing.is_none()), "provider does not enforce fencing");
             let stores = self.stores.lock().unwrap();
             let mut steps = Vec::new();
             for (index, step) in plan.steps.iter().enumerate() {
@@ -979,6 +981,32 @@ mod tests {
         assert!(matches!(attempt, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
         assert!(journals.list_pending().unwrap().is_empty());
     }
+
+
+    #[test]
+    fn claimed_recovery_fails_closed_when_source_provider_lacks_fencing() {
+        let (source, destination) = resources();
+        let engine = SagaEngine::new(source.clone(), destination.clone(), vec![2, 4, 6]);
+        engine.fail_delete.store(true, Ordering::SeqCst);
+        let journals = InMemoryMoveJournalStore::default();
+        let ManagedMoveOutcome::PendingPersisted(_) =
+            move_resource_content_managed(&engine, &journals, "no-fencing-provider", source, destination).unwrap()
+        else { panic!("expected persisted pending move") };
+        engine.fail_delete.store(false, Ordering::SeqCst);
+        engine.supports_fencing.store(false, Ordering::SeqCst);
+        let leases = InMemoryMoveRecoveryLeaseStore::default();
+        let before = engine.delete_calls.load(Ordering::SeqCst);
+        let outcome = MoveRecoveryService::new(&engine, &journals)
+            .recover_claimed("no-fencing-provider", &leases, "worker", 20_000, 5_000)
+            .unwrap();
+        let MoveRecoveryLeaseOutcome::Recovered { attempt, .. } = outcome else {
+            panic!("expected a completed recovery attempt envelope")
+        };
+        assert!(matches!(attempt, MoveRecoveryAttempt::StillPending(_)));
+        assert_eq!(engine.delete_calls.load(Ordering::SeqCst), before);
+        assert!(journals.load_pending("no-fencing-provider").unwrap().is_some());
+    }
+
 
     #[test]
     fn inspection_is_read_only_and_marks_in_progress_provider_work() {
