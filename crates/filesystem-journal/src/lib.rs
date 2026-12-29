@@ -1483,6 +1483,27 @@ mod tests {
     }
 
     #[test]
+    fn maintenance_audit_history_is_bounded_and_available_without_a_sink() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FilesystemMoveJournalStore::new(directory.path());
+        store.save_pending(&journal("history-one")).unwrap();
+        store.save_pending(&journal("history-two")).unwrap();
+        let service = execution::MoveJournalMaintenanceService::new(&store).with_audit_history(2);
+
+        service.inspect_operation("history-one").unwrap();
+        service.verify_operation("history-one").unwrap();
+        service.inspect_operation("history-two").unwrap();
+
+        let all = service.audit_events(None, 10);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].action, "verify_operation");
+        assert_eq!(all[0].operation_id.as_deref(), Some("history-one"));
+        assert_eq!(all[1].operation_id.as_deref(), Some("history-two"));
+        assert_eq!(service.audit_events(Some("history-one"), 10).len(), 1);
+        assert!(service.audit_events(None, 0).is_empty());
+    }
+
+    #[test]
     fn maintenance_event_observer_panic_does_not_change_operation_result() {
         let directory = tempfile::tempdir().unwrap();
         let store = FilesystemMoveJournalStore::new(directory.path());
