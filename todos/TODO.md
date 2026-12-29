@@ -82,7 +82,10 @@ Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 - [x] Create ir with a real, serializable, typed semantic ProgramIR owned by Bro (schema v1).
 - [x] Define and implement the initial typed SSA subset: functions, primitive/named types, constants, addition, equality, direct calls, block parameters, branches, conditional branches, returns, and source spans.
 - [x] Define modules, function symbols, typed SSA values and operations, explicit control-flow edges, and source provenance in the schema-1 subset.
-- [ ] Define effect sets, richer dataflow semantics, and source-map preservation through transformations.
+- [x] Define function effect sets as upper bounds and verify direct-call and dialect-operation effect requirements.
+- [x] Add a versioned dialect operation registry with exact operand/result contracts and typed required attributes.
+- [ ] Add effect inference/polymorphism, richer dataflow semantics, and source-map preservation through transformations.
+- [ ] Implement dialect conversion interfaces and a verified multi-pass lowering pipeline.
 - [ ] Define a namespaced dialect registry and explicit dialect dependencies.
 - [ ] Define dialect-owned operations, types, attributes, verifiers, and interfaces without allowing them to mutate core semantics.
 - [x] Implement deterministic verification and diagnostics for IR modules, including function/block/function-wide SSA value identity, SSA use-before-definition, call signatures, branch argument types, terminators, return types, source spans, and explicit primitive equality rules.
