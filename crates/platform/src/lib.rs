@@ -8,5 +8,6 @@
 pub use diagnostics as diagnostics;
 pub use execution as execution;
 pub use language as language;
+pub use ir as ir;
 pub use provider as provider;
 pub use resource as resource;
