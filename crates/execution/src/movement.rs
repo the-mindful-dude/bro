@@ -683,7 +683,7 @@ impl MoveRecoveryReport {
 pub enum MoveRecoveryLeaseOutcome {
     Missing,
     Busy,
-    Recovered { lease: MoveRecoveryLease, attempt: MoveRecoveryAttempt },
+    Recovered { lease: MoveRecoveryLease, attempt: Box<MoveRecoveryAttempt> },
 }
 
 /// Host-facing recovery service. It owns no persistence or provider state;
@@ -746,7 +746,7 @@ impl<'a> MoveRecoveryService<'a> {
         };
         let release = leases.release(&lease);
         match (attempt, release) {
-            (Ok(Some((_, attempt))), Ok(_)) => Ok(MoveRecoveryLeaseOutcome::Recovered { lease, attempt }),
+            (Ok(Some((_, attempt))), Ok(_)) => Ok(MoveRecoveryLeaseOutcome::Recovered { lease, attempt: Box::new(attempt) }),
             (Ok(None), Ok(_)) => Ok(MoveRecoveryLeaseOutcome::Missing),
             (Err(error), Ok(_)) => Err(error),
             (Ok(_), Err(error)) => Err(error.context("recovery completed but its lease could not be released")),
@@ -978,7 +978,7 @@ mod tests {
         assert_eq!(lease.owner_id, "worker-b");
         assert!(engine.observed_fencing.lock().unwrap().iter().any(|fence| fence.as_ref().is_some_and(|f| f.scope == "leased-recovery" && f.token == 2)),
             "claimed recovery must pass its lease fencing token to the source provider");
-        assert!(matches!(attempt, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
+        assert!(matches!(*attempt, MoveRecoveryAttempt::Completed { journal_removed: true, .. }));
         assert!(journals.list_pending().unwrap().is_empty());
     }
 
@@ -1002,7 +1002,7 @@ mod tests {
         let MoveRecoveryLeaseOutcome::Recovered { attempt, .. } = outcome else {
             panic!("expected a completed recovery attempt envelope")
         };
-        assert!(matches!(attempt, MoveRecoveryAttempt::StillPending(_)));
+        assert!(matches!(*attempt, MoveRecoveryAttempt::StillPending(_)));
         assert_eq!(engine.delete_calls.load(Ordering::SeqCst), before);
         assert!(journals.load_pending("no-fencing-provider").unwrap().is_some());
     }
@@ -1298,7 +1298,7 @@ mod tests {
         assert!(store.renew(&first, 150, 100).unwrap().is_none());
         let second = store.acquire("move-2", "worker-b", 150, 100).unwrap().unwrap();
         assert_eq!(second.fencing_token, 2);
-        assert!(store.release(&first).unwrap() == false);
+        assert!(!store.release(&first).unwrap());
         assert!(store.renew(&first, 160, 100).unwrap().is_none());
         assert!(store.release(&second).unwrap());
         let third = store.acquire("move-2", "worker-c", 170, 100).unwrap().unwrap();
