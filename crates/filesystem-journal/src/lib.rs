@@ -12,7 +12,7 @@ use execution::{
     JournalMigrationBlock, JournalMigrationFailure as HostMigrationFailure, JournalMigrationPlan,
     JournalMigrationPreviewReport as HostMigrationPreviewReport, JournalMigrationResult as HostMigrationResult,
     JournalRecordInspection, JournalRecordState, MoveJournalMaintenance, MoveJournalStore,
-    ResourceMoveJournal,
+    MoveRecoveryLease, MoveRecoveryLeaseStore, ResourceMoveJournal,
 };
 use fs2::FileExt;
 use std::{
@@ -169,6 +169,14 @@ impl std::fmt::Display for JournalRecordError {
 impl std::error::Error for JournalRecordError {}
 
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct RecoveryLeaseState {
+    #[serde(default)]
+    next_fencing_token: u64,
+    #[serde(default)]
+    active: Option<MoveRecoveryLease>,
+}
+
 /// A durable local journal store.
 ///
 /// All operations are serialized across processes using an advisory lock file.
@@ -215,6 +223,35 @@ impl FilesystemMoveJournalStore {
         anyhow::ensure!(!operation_id.trim().is_empty(), "move journal operation id cannot be empty");
         let encoded = operation_id.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         Ok(self.directory.join(format!("move-{encoded}.json")))
+    }
+
+    fn lease_path(&self, operation_id: &str) -> anyhow::Result<PathBuf> {
+        anyhow::ensure!(!operation_id.trim().is_empty(), "recovery operation id cannot be empty");
+        let encoded = operation_id.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        Ok(self.directory.join(format!("lease-{encoded}.json")))
+    }
+
+    fn read_lease_state(&self, path: &Path) -> anyhow::Result<RecoveryLeaseState> {
+        if !path.exists() { return Ok(RecoveryLeaseState::default()); }
+        let state: RecoveryLeaseState = serde_json::from_reader(BufReader::new(File::open(path)?))
+            .with_context(|| format!("read recovery lease state '{}'", path.display()))?;
+        Ok(state)
+    }
+
+    fn write_lease_state(&self, path: &Path, state: &RecoveryLeaseState) -> anyhow::Result<()> {
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temporary = self.directory.join(format!(".lease-{}-{sequence}.tmp", std::process::id()));
+        let result = (|| -> anyhow::Result<()> {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+            serde_json::to_writer(&mut file, state).context("serialize recovery lease state")?;
+            file.write_all(b"\\n")?;
+            file.sync_all().context("synchronize recovery lease state")?;
+            fs::rename(&temporary, path).context("atomically publish recovery lease state")?;
+            self.sync_directory()?;
+            Ok(())
+        })();
+        if result.is_err() { let _ = fs::remove_file(&temporary); }
+        result
     }
 
     fn sync_directory(&self) -> anyhow::Result<()> {
@@ -743,6 +780,63 @@ impl MoveJournalStore for FilesystemMoveJournalStore {
             Ok(true)
         })();
         Self::finish(result, lock)
+    }
+}
+
+impl MoveRecoveryLeaseStore for FilesystemMoveJournalStore {
+    fn acquire(&self, operation_id: &str, owner_id: &str, now_unix_ms: u128, ttl_ms: u128)
+        -> anyhow::Result<Option<MoveRecoveryLease>> {
+        anyhow::ensure!(!owner_id.trim().is_empty(), "recovery lease owner cannot be empty");
+        anyhow::ensure!(ttl_ms > 0, "recovery lease duration must be positive");
+        let expires_at_unix_ms = now_unix_ms.checked_add(ttl_ms).context("recovery lease expiry overflow")?;
+        let path = self.lease_path(operation_id)?;
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<Option<MoveRecoveryLease>> {
+            let mut state = self.read_lease_state(&path)?;
+            if state.active.as_ref().is_some_and(|active| active.expires_at_unix_ms > now_unix_ms) {
+                return Ok(None);
+            }
+            state.next_fencing_token = state.next_fencing_token.checked_add(1).context("recovery fencing token overflow")?;
+            let lease = MoveRecoveryLease { operation_id: operation_id.into(), owner_id: owner_id.into(),
+                fencing_token: state.next_fencing_token, expires_at_unix_ms };
+            state.active = Some(lease.clone());
+            self.write_lease_state(&path, &state)?;
+            Ok(Some(lease))
+        })();
+        FilesystemMoveJournalStore::finish(result, lock)
+    }
+
+    fn renew(&self, lease: &MoveRecoveryLease, now_unix_ms: u128, ttl_ms: u128)
+        -> anyhow::Result<Option<MoveRecoveryLease>> {
+        anyhow::ensure!(ttl_ms > 0, "recovery lease duration must be positive");
+        let expires_at_unix_ms = now_unix_ms.checked_add(ttl_ms).context("recovery lease expiry overflow")?;
+        let path = self.lease_path(&lease.operation_id)?;
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<Option<MoveRecoveryLease>> {
+            let mut state = self.read_lease_state(&path)?;
+            let Some(active) = state.active.as_mut() else { return Ok(None) };
+            if active.owner_id != lease.owner_id || active.fencing_token != lease.fencing_token
+                || active.expires_at_unix_ms <= now_unix_ms { return Ok(None); }
+            active.expires_at_unix_ms = expires_at_unix_ms;
+            let renewed = active.clone();
+            self.write_lease_state(&path, &state)?;
+            Ok(Some(renewed))
+        })();
+        FilesystemMoveJournalStore::finish(result, lock)
+    }
+
+    fn release(&self, lease: &MoveRecoveryLease) -> anyhow::Result<bool> {
+        let path = self.lease_path(&lease.operation_id)?;
+        let lock = self.lock()?;
+        let result = (|| -> anyhow::Result<bool> {
+            let mut state = self.read_lease_state(&path)?;
+            let Some(active) = state.active.as_ref() else { return Ok(false) };
+            if active.owner_id != lease.owner_id || active.fencing_token != lease.fencing_token { return Ok(false); }
+            state.active = None;
+            self.write_lease_state(&path, &state)?;
+            Ok(true)
+        })();
+        FilesystemMoveJournalStore::finish(result, lock)
     }
 }
 
