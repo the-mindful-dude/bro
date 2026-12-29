@@ -5,7 +5,7 @@
 
 use crate::MoveJournalStore;
 use anyhow::Result;
-use std::time::Duration;
+use std::{panic::{catch_unwind, AssertUnwindSafe}, sync::Arc, time::{Duration, Instant}};
 
 /// Storage-independent classification of a persisted journal record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +194,39 @@ pub trait MoveJournalMaintenance: MoveJournalStore {
 
 impl MoveJournalMaintenance for crate::InMemoryMoveJournalStore {}
 
+/// Result classification emitted by the maintenance service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalMaintenanceOutcome { Succeeded, Failed }
+
+/// Aggregate counters attached to batch maintenance events.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct JournalMaintenanceBatchCounts {
+    pub migrated: usize,
+    pub already_current: usize,
+    pub failed: usize,
+}
+
+/// Structured, storage-neutral audit event for a maintenance operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMaintenanceEvent {
+    pub action: String,
+    pub operation_id: Option<String>,
+    pub outcome: JournalMaintenanceOutcome,
+    pub duration_ms: u128,
+    pub detail: Option<String>,
+    pub batch: Option<JournalMaintenanceBatchCounts>,
+}
+
+/// Host-supplied observer. Panics are isolated from maintenance results.
+pub trait JournalMaintenanceEventSink: Send + Sync {
+    fn record(&self, event: &JournalMaintenanceEvent);
+}
+
+impl<F> JournalMaintenanceEventSink for F
+where F: Fn(&JournalMaintenanceEvent) + Send + Sync {
+    fn record(&self, event: &JournalMaintenanceEvent) { self(event); }
+}
+
 /// Host-facing maintenance facade over an injected journal implementation.
 ///
 /// This facade deliberately has no filesystem, database, or serialization
@@ -201,11 +234,34 @@ impl MoveJournalMaintenance for crate::InMemoryMoveJournalStore {}
 /// maintenance workflows.
 pub struct MoveJournalMaintenanceService<'a> {
     store: &'a dyn MoveJournalMaintenance,
+    event_sink: Option<Arc<dyn JournalMaintenanceEventSink>>,
 }
 
 impl<'a> MoveJournalMaintenanceService<'a> {
     pub fn new(store: &'a dyn MoveJournalMaintenance) -> Self {
-        Self { store }
+        Self { store, event_sink: None }
+    }
+
+    /// Attach a host-owned audit observer without coupling the store to logging.
+    pub fn with_event_sink(mut self, sink: Arc<dyn JournalMaintenanceEventSink>) -> Self {
+        self.event_sink = Some(sink);
+        self
+    }
+
+    fn finish<T>(&self, action: &str, operation_id: Option<&str>, started: Instant,
+        result: Result<T>, batch: Option<JournalMaintenanceBatchCounts>) -> Result<T> {
+        if let Some(sink) = &self.event_sink {
+            let event = match &result {
+                Ok(_) => JournalMaintenanceEvent { action: action.to_owned(),
+                    operation_id: operation_id.map(str::to_owned), outcome: JournalMaintenanceOutcome::Succeeded,
+                    duration_ms: started.elapsed().as_millis(), detail: None, batch },
+                Err(error) => JournalMaintenanceEvent { action: action.to_owned(),
+                    operation_id: operation_id.map(str::to_owned), outcome: JournalMaintenanceOutcome::Failed,
+                    duration_ms: started.elapsed().as_millis(), detail: Some(format!("{error:#}")), batch },
+            };
+            let _ = catch_unwind(AssertUnwindSafe(|| sink.record(&event)));
+        }
+        result
     }
 
     pub fn capabilities(&self) -> JournalMaintenanceCapabilities {
@@ -213,60 +269,80 @@ impl<'a> MoveJournalMaintenanceService<'a> {
     }
 
     pub fn inspect(&self) -> Result<JournalInspectionReport> {
-        self.store.inspect_records()
+        let started = Instant::now();
+        self.finish("inspect", None, started, self.store.inspect_records(), None)
     }
 
     pub fn verify(&self) -> Result<JournalInspectionReport> {
-        self.store.inspect_records()
+        let started = Instant::now();
+        self.finish("verify", None, started, self.store.inspect_records(), None)
     }
 
     /// Inspect one operation without requiring callers to filter adapter data.
     pub fn inspect_operation(&self, operation_id: &str) -> Result<Option<JournalRecordInspection>> {
         anyhow::ensure!(!operation_id.trim().is_empty(), "operation identifier cannot be empty");
-        Ok(self.store.inspect_records()?.records.into_iter()
-            .find(|record| record.operation_id.as_deref() == Some(operation_id)))
+        let started = Instant::now();
+        let result = self.store.inspect_records().map(|report| report.records.into_iter()
+            .find(|record| record.operation_id.as_deref() == Some(operation_id)));
+        self.finish("inspect_operation", Some(operation_id), started, result, None)
     }
 
     /// Verify one operation's persisted record. A missing operation is explicit.
     pub fn verify_operation(&self, operation_id: &str) -> Result<JournalRecordInspection> {
-        let record = self.inspect_operation(operation_id)?
-            .ok_or_else(|| anyhow::anyhow!("journal '{operation_id}' does not exist"))?;
-        anyhow::ensure!(
-            record.state == JournalRecordState::Current,
-            "journal '{operation_id}' is not valid at the current schema: {:?}",
-            record.state
-        );
-        Ok(record)
+        let started = Instant::now();
+        let result = self.inspect_operation(operation_id).and_then(|record| {
+            let record = record.ok_or_else(|| anyhow::anyhow!("journal '{operation_id}' does not exist"))?;
+            anyhow::ensure!(record.state == JournalRecordState::Current,
+                "journal '{operation_id}' is not valid at the current schema: {:?}", record.state);
+            Ok(record)
+        });
+        self.finish("verify_operation", Some(operation_id), started, result, None)
     }
 
     /// Preview only the migration path for one operation.
     pub fn preview_migration(&self, operation_id: &str) -> Result<Option<JournalMigrationPlan>> {
         anyhow::ensure!(!operation_id.trim().is_empty(), "operation identifier cannot be empty");
-        Ok(self.store.preview_migrations()?.migratable.into_iter()
-            .find(|plan| plan.operation_id == operation_id))
+        let started = Instant::now();
+        let result = self.store.preview_migrations().map(|report| report.migratable.into_iter()
+            .find(|plan| plan.operation_id == operation_id));
+        self.finish("preview_migration", Some(operation_id), started, result, None)
     }
 
     pub fn migrate(&self, operation_id: &str) -> Result<JournalMigrationResult> {
-        self.store.migrate_operation(operation_id)
+        let started = Instant::now();
+        self.finish("migrate", Some(operation_id), started, self.store.migrate_operation(operation_id), None)
     }
 
     pub fn migrate_all(&self) -> Result<JournalMigrationBatchReport> {
-        self.store.migrate_all()
+        let started = Instant::now();
+        let result = self.store.migrate_all();
+        let counts = result.as_ref().ok().map(|report| JournalMaintenanceBatchCounts {
+            migrated: report.migrated.len(), already_current: report.already_current.len(), failed: report.failed.len(),
+        });
+        self.finish("migrate_all", None, started, result, counts)
     }
 
     pub fn preview_migrations(&self) -> Result<JournalMigrationPreviewReport> {
-        self.store.preview_migrations()
+        let started = Instant::now();
+        self.finish("preview_migrations", None, started, self.store.preview_migrations(), None)
     }
 
     pub fn list_backups(&self) -> Result<Vec<JournalBackupDescriptor>> {
-        self.store.list_backups()
+        let started = Instant::now();
+        self.finish("list_backups", None, started, self.store.list_backups(), None)
     }
 
     pub fn restore_backup(&self, operation_id: &str, schema_version: u32) -> Result<JournalBackupRestoreReport> {
-        self.store.restore_backup(operation_id, schema_version)
+        let started = Instant::now();
+        self.finish("restore_backup", Some(operation_id), started, self.store.restore_backup(operation_id, schema_version), None)
     }
 
     pub fn prune_backups(&self, policy: JournalBackupRetentionPolicy) -> Result<JournalBackupPruneReport> {
-        self.store.prune_backups(policy)
+        let started = Instant::now();
+        let result = self.store.prune_backups(policy);
+        let counts = result.as_ref().ok().map(|report| JournalMaintenanceBatchCounts {
+            migrated: report.removed.len(), already_current: report.retained.len(), failed: report.skipped_unverified.len(),
+        });
+        self.finish("prune_backups", None, started, result, counts)
     }
 }
