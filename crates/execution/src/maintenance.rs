@@ -123,11 +123,46 @@ pub struct JournalBackupRestoreReport {
     pub preserved_active_id: Option<String>,
 }
 
+/// Individually discoverable maintenance operations supported by a store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum JournalMaintenanceCapability {
+    Inspect,
+    MigrationPreview,
+    MigrateOne,
+    MigrateAll,
+    BackupInventory,
+    BackupRestore,
+    BackupPrune,
+}
+
+/// Versioned capability declaration returned to hosts before dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalMaintenanceCapabilities {
+    pub contract_version: u32,
+    pub operations: Vec<JournalMaintenanceCapability>,
+}
+
+impl Default for JournalMaintenanceCapabilities {
+    fn default() -> Self {
+        Self { contract_version: 1, operations: Vec::new() }
+    }
+}
+
+impl JournalMaintenanceCapabilities {
+    pub fn supports(&self, capability: JournalMaintenanceCapability) -> bool {
+        self.operations.contains(&capability)
+    }
+}
+
 /// Optional maintenance capabilities for a host-owned move journal store.
 ///
 /// Defaults fail closed, preserving compatibility for existing journal stores
 /// that implement persistence but do not expose maintenance operations.
 pub trait MoveJournalMaintenance: MoveJournalStore {
+    fn capabilities(&self) -> JournalMaintenanceCapabilities {
+        JournalMaintenanceCapabilities::default()
+    }
+
     fn inspect_records(&self) -> Result<JournalInspectionReport> {
         anyhow::bail!("journal store does not support maintenance inspection")
     }
@@ -171,6 +206,10 @@ pub struct MoveJournalMaintenanceService<'a> {
 impl<'a> MoveJournalMaintenanceService<'a> {
     pub fn new(store: &'a dyn MoveJournalMaintenance) -> Self {
         Self { store }
+    }
+
+    pub fn capabilities(&self) -> JournalMaintenanceCapabilities {
+        self.store.capabilities()
     }
 
     pub fn inspect(&self) -> Result<JournalInspectionReport> {
