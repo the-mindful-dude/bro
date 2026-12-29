@@ -127,6 +127,106 @@ pub enum InstructionKind {
     Add,
     Equal,
     Call { function: String },
+    /// Operation owned by a registered, versioned dialect contract.
+    Dialect {
+        dialect: String,
+        operation: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        attributes: BTreeMap<String, serde_json::Value>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IrAttributeKind { String, Bool, I64, F64 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialectOperation {
+    pub id: String,
+    pub operands: Vec<IrType>,
+    pub result: Option<IrType>,
+    #[serde(default)]
+    pub required_attributes: BTreeMap<String, IrAttributeKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialectDescriptor {
+    pub id: String,
+    pub contract_version: u32,
+    pub operations: Vec<DialectOperation>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DialectRegistry {
+    dialects: BTreeMap<String, DialectDescriptor>,
+}
+
+impl DialectRegistry {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn register(&mut self, descriptor: DialectDescriptor) -> Result<(), IrDialectError> {
+        if !valid_ir_identifier(&descriptor.id) {
+            return Err(IrDialectError::new("IR_DIALECT_ID_INVALID", "dialect id must be a non-empty identifier"));
+        }
+        if descriptor.contract_version == 0 {
+            return Err(IrDialectError::new("IR_DIALECT_VERSION_INVALID", "dialect contract version must be greater than zero"));
+        }
+        if descriptor.operations.is_empty() {
+            return Err(IrDialectError::new("IR_DIALECT_EMPTY", "dialect must declare at least one operation"));
+        }
+        let mut operation_ids = BTreeSet::new();
+        for operation in &descriptor.operations {
+            if !valid_ir_identifier(&operation.id) || !operation_ids.insert(operation.id.as_str()) {
+                return Err(IrDialectError::new("IR_DIALECT_OPERATION_INVALID", format!("dialect '{}' contains an empty or duplicate operation id", descriptor.id)));
+            }
+            if operation.operands.iter().any(|ty| matches!(ty, IrType::Unit) || ty.validate().is_err())
+                || operation.result.as_ref().is_some_and(|ty| ty.validate().is_err())
+            {
+                return Err(IrDialectError::new("IR_DIALECT_TYPE_INVALID", format!("operation '{}.{}' contains an invalid operand or result type", descriptor.id, operation.id)));
+            }
+            if operation.required_attributes.keys().any(|key| !valid_ir_identifier(key)) {
+                return Err(IrDialectError::new("IR_DIALECT_ATTRIBUTE_INVALID", format!("operation '{}.{}' contains an invalid attribute name", descriptor.id, operation.id)));
+            }
+        }
+        if self.dialects.contains_key(&descriptor.id) {
+            return Err(IrDialectError::new("IR_DIALECT_DUPLICATE", format!("dialect '{}' is already registered", descriptor.id)));
+        }
+        self.dialects.insert(descriptor.id.clone(), descriptor);
+        Ok(())
+    }
+
+    pub fn get(&self, id: &str) -> Option<&DialectDescriptor> { self.dialects.get(id) }
+
+    fn operation(&self, dialect: &str, operation: &str) -> Option<&DialectOperation> {
+        self.get(dialect)?.operations.iter().find(|candidate| candidate.id == operation)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IrDialectError { pub code: String, pub message: String }
+
+impl IrDialectError {
+    fn new(code: &str, message: impl Into<String>) -> Self { Self { code: code.into(), message: message.into() } }
+}
+impl std::fmt::Display for IrDialectError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+impl std::error::Error for IrDialectError {}
+
+fn valid_ir_identifier(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-'))
+}
+
+fn attribute_matches(value: &serde_json::Value, kind: IrAttributeKind) -> bool {
+    match kind {
+        IrAttributeKind::String => value.is_string(),
+        IrAttributeKind::Bool => value.is_boolean(),
+        IrAttributeKind::I64 => value.as_i64().is_some(),
+        IrAttributeKind::F64 => value.as_f64().is_some_and(f64::is_finite),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -227,6 +327,10 @@ impl ProgramModule {
     }
 
     pub fn verify(&self) -> Vec<IrDiagnostic> {
+        self.verify_with_dialects(&DialectRegistry::new())
+    }
+
+    pub fn verify_with_dialects(&self, dialects: &DialectRegistry) -> Vec<IrDiagnostic> {
         let mut diagnostics = Vec::new();
         if self.schema_version != PROGRAM_IR_SCHEMA_VERSION {
             diagnostics.push(IrDiagnostic::module(
@@ -278,7 +382,7 @@ impl ProgramModule {
         }
 
         for function in &self.functions {
-            verify_function(function, &functions_by_name, &mut diagnostics);
+            verify_function(function, &functions_by_name, dialects, &mut diagnostics);
         }
         diagnostics
     }
@@ -333,6 +437,7 @@ impl std::error::Error for IrDecodeError {}
 fn verify_function(
     function: &Function,
     functions: &BTreeMap<&str, &Function>,
+    dialects: &DialectRegistry,
     diagnostics: &mut Vec<IrDiagnostic>,
 ) {
     if function.blocks.is_empty() {
@@ -432,6 +537,29 @@ fn verify_function(
                         }
                     } else {
                         diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_CALL_TARGET_MISSING", format!("called function '{}' is not declared in this module", target)));
+                        None
+                    }
+                },
+                InstructionKind::Dialect { dialect, operation, attributes } => {
+                    if let Some(contract) = dialects.operation(dialect, operation) {
+                        if operand_types != contract.operands {
+                            diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_OPERAND_TYPES", format!("dialect operation '{}.{}' expects operand types {:?}, received {:?}", dialect, operation, contract.operands, operand_types)));
+                        }
+                        for (name, kind) in &contract.required_attributes {
+                            match attributes.get(name) {
+                                Some(value) if attribute_matches(value, *kind) => {}
+                                Some(_) => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_TYPE", format!("attribute '{}' for '{}.{}' has the wrong type", name, dialect, operation))),
+                                None => diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_MISSING", format!("attribute '{}' is required by '{}.{}'", name, dialect, operation))),
+                            }
+                        }
+                        for name in attributes.keys() {
+                            if !contract.required_attributes.contains_key(name) {
+                                diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_ATTRIBUTE_UNKNOWN", format!("attribute '{}' is not declared by '{}.{}'", name, dialect, operation)));
+                            }
+                        }
+                        contract.result.clone()
+                    } else {
+                        diagnostics.push(IrDiagnostic::instruction(function, block, index, "IR_DIALECT_OPERATION_UNKNOWN", format!("dialect operation '{}.{}' is not registered", dialect, operation)));
                         None
                     }
                 }
