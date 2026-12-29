@@ -81,7 +81,8 @@ Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 - [ ] Extract the existing composition-level CompilationUnit into a dedicated composition crate without conflating it with semantic ProgramIR.
 - [x] Create ir with a real, serializable, typed semantic ProgramIR owned by Bro (schema v1).
 - [x] Define and implement the initial typed SSA subset: functions, primitive/named types, constants, addition, equality, direct calls, block parameters, branches, conditional branches, returns, and source spans.
-- [ ] Define modules, symbols, values, typed operations, control/data flow, effects, and source provenance.
+- [x] Define modules, function symbols, typed SSA values and operations, explicit control-flow edges, and source provenance in the schema-1 subset.
+- [ ] Define effect sets, richer dataflow semantics, and source-map preservation through transformations.
 - [ ] Define a namespaced dialect registry and explicit dialect dependencies.
 - [ ] Define dialect-owned operations, types, attributes, verifiers, and interfaces without allowing them to mutate core semantics.
 - [x] Implement deterministic verification and diagnostics for IR modules, including function/block/function-wide SSA value identity, SSA use-before-definition, call signatures, branch argument types, terminators, return types, source spans, and explicit primitive equality rules.
