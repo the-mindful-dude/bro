@@ -10,6 +10,7 @@ members = [
     "crates/language",
     "crates/provider",
     "crates/resource",
+    "crates/sqlite-provider",
     "integrations/xiron-executor",
 ]
 default-members = [
