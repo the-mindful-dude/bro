@@ -50,3 +50,6 @@ The filesystem adapter maps its explicit `migrate_pending` and `migrate_all` ope
 
 
 The filesystem adapter advertises all seven maintenance operations through the versioned capability declaration. `migrate(operation_id)` is idempotent for already-current records and returns an empty transition list without creating an unnecessary backup. A missing operation remains an explicit error. Hosts can discover support before dispatch instead of inferring it from attempted calls.
+
+
+Host-facing backup restoration accepts the exact opaque backup identifier returned by inventory. The filesystem adapter resolves that identifier and publishes the selected snapshot while holding one store lock, preventing a concurrent retention/prune operation from changing the selected backup between lookup and restore. The lower-level schema-version helper remains available for adapter-local compatibility, but hosts should use the identity-based maintenance facade.
