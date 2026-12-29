@@ -290,8 +290,10 @@ impl<'a> MoveJournalMaintenanceService<'a> {
     /// Verify one operation's persisted record. A missing operation is explicit.
     pub fn verify_operation(&self, operation_id: &str) -> Result<JournalRecordInspection> {
         let started = Instant::now();
-        let result = self.inspect_operation(operation_id).and_then(|record| {
-            let record = record.ok_or_else(|| anyhow::anyhow!("journal '{operation_id}' does not exist"))?;
+        let result = self.store.inspect_records().and_then(|report| {
+            let record = report.records.into_iter()
+                .find(|record| record.operation_id.as_deref() == Some(operation_id))
+                .ok_or_else(|| anyhow::anyhow!("journal '{operation_id}' does not exist"))?;
             anyhow::ensure!(record.state == JournalRecordState::Current,
                 "journal '{operation_id}' is not valid at the current schema: {:?}", record.state);
             Ok(record)
