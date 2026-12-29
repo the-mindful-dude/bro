@@ -55,11 +55,13 @@ pub struct ProviderCapabilities {
     payload_write: bool,
     #[serde(default)]
     idempotent_operations: BTreeSet<OperationKind>,
+    #[serde(default)]
+    fenced_operations: BTreeSet<OperationKind>,
 }
 
 impl ProviderCapabilities {
     pub fn new(operations: impl IntoIterator<Item = OperationKind>) -> Self {
-        Self { operations: operations.into_iter().collect(), payload_write: false, idempotent_operations: BTreeSet::new() }
+        Self { operations: operations.into_iter().collect(), payload_write: false, idempotent_operations: BTreeSet::new(), fenced_operations: BTreeSet::new() }
     }
 
     pub fn supports(&self, operation: OperationKind) -> bool {
@@ -82,9 +84,26 @@ impl ProviderCapabilities {
         self.idempotent_operations.contains(&operation)
     }
 
+    /// Advertise atomic enforcement of monotonic fencing tokens for an operation kind.
+    pub fn with_fencing(mut self, operation: OperationKind) -> Self {
+        self.fenced_operations.insert(operation); self
+    }
+    pub fn supports_fencing(&self, operation: OperationKind) -> bool {
+        self.fenced_operations.contains(&operation)
+    }
+
     pub fn operations(&self) -> impl Iterator<Item = OperationKind> + '_ {
         self.operations.iter().copied()
     }
+}
+
+/// Monotonic ownership token for a provider-enforced mutation scope. Providers must
+/// compare and record this token atomically with the mutation; a higher token fences
+/// every lower token for the same scope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FencingToken {
+    pub scope: String,
+    pub token: u64,
 }
 
 /// Provider-neutral operation request. Parameters are interpreted only by the
@@ -102,11 +121,14 @@ pub struct OperationRequest {
     /// Stable caller-generated key for safe retries of a mutating operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
+    /// Optional provider-enforced fencing identity for stale-worker exclusion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fencing: Option<FencingToken>,
 }
 
 impl OperationRequest {
     pub fn new(kind: OperationKind) -> Self {
-        Self { kind, inputs: Vec::new(), parameters: Map::new(), payloads: Vec::new(), idempotency_key: None }
+        Self { kind, inputs: Vec::new(), parameters: Map::new(), payloads: Vec::new(), idempotency_key: None, fencing: None }
     }
 
     pub fn with_inputs(mut self, inputs: impl IntoIterator<Item = ResourceDescriptor>) -> Self {
@@ -124,6 +146,9 @@ impl OperationRequest {
     }
     pub fn with_idempotency_key(mut self, key: impl Into<String>) -> Self {
         self.idempotency_key = Some(key.into()); self
+    }
+    pub fn with_fencing(mut self, scope: impl Into<String>, token: u64) -> Self {
+        self.fencing = Some(FencingToken { scope: scope.into(), token }); self
     }
 }
 
@@ -177,6 +202,10 @@ impl ExecutionPlan {
                     resource.provider
                 );
                 input_ids.insert(resource.id.as_str());
+            }
+            if let Some(fencing) = &step.request.fencing {
+                anyhow::ensure!(!fencing.scope.trim().is_empty(), "execution plan step {} has an empty fencing scope", index + 1);
+                anyhow::ensure!(fencing.token > 0, "execution plan step {} has a zero fencing token", index + 1);
             }
             if let Some(key) = &step.request.idempotency_key {
                 anyhow::ensure!(!key.trim().is_empty(), "execution plan step {} has an empty idempotency key", index + 1);
@@ -386,6 +415,11 @@ pub fn plan_operation(
             provider_id
         );
     }
+    if let Some(fencing) = &request.fencing {
+        anyhow::ensure!(!fencing.scope.trim().is_empty(), "fencing scope cannot be empty");
+        anyhow::ensure!(fencing.token > 0, "fencing token must be greater than zero");
+        anyhow::ensure!(provider.capabilities().supports_fencing(request.kind), "provider '{}' does not enforce fencing for '{}' operations", provider_id, request.kind.as_str());
+    }
     if let Some(key) = &request.idempotency_key {
         anyhow::ensure!(!key.trim().is_empty(), "idempotency key cannot be empty");
         anyhow::ensure!(provider.capabilities().supports_idempotency(request.kind), "provider '{}' does not guarantee idempotency for '{}' operations", provider_id, request.kind.as_str());
@@ -516,6 +550,9 @@ fn preflight_plan(
                 step.request.kind.as_str(),
                 index + 1
             );
+        }
+        if step.request.fencing.is_some() && !capabilities.supports_fencing(step.request.kind) {
+            bail!("provider '{}' does not enforce fencing for '{}' required by execution plan step {}", step.provider, step.request.kind.as_str(), index + 1);
         }
         if step.request.idempotency_key.is_some() && !capabilities.supports_idempotency(step.request.kind) {
             bail!("provider '{}' does not guarantee idempotency for '{}' required by execution plan step {}", step.provider, step.request.kind.as_str(), index + 1);
