@@ -786,7 +786,7 @@ impl MoveJournalMaintenance for FilesystemMoveJournalStore {
             original_version: report.original_version,
             current_version: report.current_version,
             applied: report.applied,
-            backup_id: Some(report.backup_path.to_string_lossy().into_owned()),
+            backup_id: report.backup_path.map(|path| path.to_string_lossy().into_owned()),
         })
     }
 
