@@ -1244,6 +1244,8 @@ mod tests {
         assert_eq!(backups.len(), 1);
         assert_eq!(backups[0].operation_id, "host-maintenance");
         assert_eq!(backups[0].schema_version, 0);
+        assert!(service.restore_backup("host-maintenance", "unlisted-backup").is_err());
+        assert!(service.restore_backup("another-operation", &backups[0].backup_id).is_err());
         let restored = service.restore_backup("host-maintenance", &backups[0].backup_id).unwrap();
         assert_eq!(restored.restored_schema_version, 0);
         assert!(restored.backup_id.contains(".bak"));
