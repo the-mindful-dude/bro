@@ -965,4 +965,47 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
+
+    #[test]
+    fn fenced_operations_require_provider_enforcement_before_execution() -> anyhow::Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let unsupported: Arc<dyn ResourceProvider> = Arc::new(provider(
+            "queue", &[OperationKind::Delete], calls.clone(),
+        ));
+        let resource = ResourceDescriptor::new("record/1", "record", Some("queue://1"))?
+            .with_provider("queue");
+        let request = OperationRequest::new(OperationKind::Delete)
+            .with_inputs([resource])
+            .with_idempotency_key("move-1:delete")
+            .with_fencing("move-1", 1);
+        assert!(plan_operation(unsupported.as_ref(), request.clone())
+            .unwrap_err().to_string().contains("does not enforce fencing"));
+
+        let capable = FakeProvider {
+            id: "queue",
+            capabilities: ProviderCapabilities::new([OperationKind::Delete])
+                .with_idempotency(OperationKind::Delete)
+                .with_fencing(OperationKind::Delete),
+            calls: calls.clone(),
+        };
+        let planned = plan_operation(&capable, request)?;
+        let mut plan = ExecutionPlan::new();
+        plan.push(planned);
+        let decoded: ExecutionPlan = serde_json::from_str(&serde_json::to_string(&plan)?)?;
+        assert_eq!(decoded, plan);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn execution_plan_rejects_invalid_fencing_identity() {
+        let mut plan = ExecutionPlan::new();
+        plan.push(PlannedOperation {
+            provider: "queue".into(),
+            request: OperationRequest::new(OperationKind::Delete)
+                .with_fencing(" ", 0),
+        });
+        assert!(plan.validate().unwrap_err().to_string().contains("empty fencing scope"));
+    }
+
 }
