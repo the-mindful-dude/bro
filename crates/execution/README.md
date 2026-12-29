@@ -99,3 +99,10 @@ The same facade can expose the existing move saga recovery service when supplied
 
 
 Backup restoration is addressed by the opaque `backup_id` returned from inventory, together with the operation ID. Hosts must not reconstruct adapter-specific backup paths or select snapshots by schema version; this keeps the maintenance contract unambiguous when multiple snapshots share a schema version.
+
+
+## Recovery lease coordination
+
+MoveRecoveryLeaseStore is an optional host-owned coordination contract for competing recovery workers. Claims are scoped to one operation, have an explicit expiry, and carry monotonically increasing fencing tokens. The in-memory implementation is process-local; FilesystemMoveJournalStore provides a cross-process durable implementation using the same advisory store lock and atomic, synchronized lease-record publication as journal writes. Lease release preserves the fencing counter, so tokens are never reused after normal release or expiry.
+
+MoveRecoveryService::recover_claimed acquires a lease before inspection/recovery, reports Missing, Busy, or Recovered, and releases the claim after the attempt. The returned lease includes the fencing token for audit correlation and downstream enforcement. Hosts must use a consistent clock across their coordination domain and choose a TTL longer than the expected recovery attempt. For operations that can outlive a lease, hosts must renew before expiry; a stale worker must not be allowed to commit provider mutations after a newer fencing token has been issued. The lease contract alone does not magically fence arbitrary external providers: a provider or execution host that needs protection from paused/stale workers must validate the fencing token at its mutation boundary. This remains an explicit integration responsibility rather than an exactly-once claim by Bro.
