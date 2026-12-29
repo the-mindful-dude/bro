@@ -333,3 +333,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add a host-injected, storage-neutral journal maintenance event sink with per-operation success/failure details, elapsed time, and batch migration/backup-retention counters; isolate observer panics and test observer failure cannot alter maintenance results.
 
 - [x] Classify batch maintenance events as partial when records are blocked or fail; distinguish completed, unchanged, failed, and blocked counters.
+
+- [x] Add bounded process-local operation audit history to the maintenance facade, queryable by operation ID without requiring an external sink; retain the injected sink as the host's durable audit integration point.
+- [x] Integrate the existing move recovery service into the maintenance facade with read-only single/all inspection and targeted/batch recovery, reusing provider reconciliation and journal cleanup semantics.
