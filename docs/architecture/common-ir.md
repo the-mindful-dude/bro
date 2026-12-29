@@ -51,6 +51,8 @@ The existing compiler backend registry is also an initial compiler contract, not
 
 The `ir` package now defines Bro-owned structures for an intentionally bounded, executable semantic subset. It is not an aspirational universal AST. The initial contract is versioned as schema 1 and includes modules, function signatures, primitive and namespaced named types, typed SSA values, block parameters, constants, numeric addition, equality, direct calls, branch/conditional-branch/return terminators, and source spans. SSA identities are function-wide unique; cross-block values travel through explicit block arguments. Integer addition is wrapping, floating-point arithmetic uses IEEE-754 binary64, and equality is defined only for the primitive types whose comparison semantics are specified.
 
+The current schema-1 implementation now includes a versioned dialect operation registry and function effect declarations. Dialect instructions carry an exact contract version and are verified against registered operand/result types, required typed attributes, and declared effects. Function calls are checked against the caller's declared effect upper bound. These contracts are intentionally conservative: effect inference, effect polymorphism, dialect conversion, and custom type verifiers remain future work.
+
 The core should evolve through explicit, versioned concepts:
 
 1. Modules, symbols, visibility, imports, and stable identity.
@@ -67,7 +69,7 @@ Every operation must have defined semantics, verifier invariants, and transforma
 
 A dialect is a namespaced extension to the common representation. Candidate built in dialects include `platform.core`, `platform.types`, `platform.flow`, and `platform.resource`. A separately maintained `xiron.assembly` dialect may describe Assembly concepts without importing Xiron runtime types into Bro core.
 
-A dialect contributes explicit operations, types, attributes, verifiers, and interfaces through a registry. It cannot silently redefine core semantics or mutate another language profile. Dialect dependencies and versions must be declared and resolved deterministically.
+A dialect contributes explicit, versioned operations through the current registry, with exact operand/result types, required attribute kinds, and effect requirements. It cannot silently redefine core semantics or mutate another language profile. Custom types, custom verifier hooks, interfaces, dependencies, and conversion rules remain future extensions and must be declared and resolved deterministically.
 
 ## Composition is not semantic IR
 
