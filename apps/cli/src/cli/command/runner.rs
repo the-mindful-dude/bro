@@ -82,15 +82,21 @@ pub(crate) fn run_cli() -> ExitCode {
                 if is_pipeline {
                     let stages = segments.iter().skip(1).map(|tokens| PipelineStage::parse(tokens)).collect::<anyhow::Result<Vec<_>>>();
                     match stages {
-                        Ok(stages) => Application::new(context).execute_pipeline(cli.command, primary_invocation.as_ref().expect("pipeline producer must pass language validation"), stages).unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
+                        Ok(stages) => match Application::from_config(context) {
+                            Ok(application) => application.execute_pipeline(cli.command, primary_invocation.as_ref().expect("pipeline producer must pass language validation"), stages)
+                                .unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
+                            Err(error) => CommandReport::failure(format_error(&error)),
+                        },
                         Err(error) => CommandReport::failure(format_error(&error)),
                     }
                 } else {
-                    let application = Application::new(context);
-                    match primary_invocation.as_ref() {
-                        Some(invocation) => application.execute_invocation(invocation),
-                        None => Ok(CommandReport::failure("command did not produce a validated language invocation")),
-                    }.unwrap_or_else(|error| CommandReport::failure(format_error(&error)))
+                    match Application::from_config(context) {
+                        Ok(application) => match primary_invocation.as_ref() {
+                            Some(invocation) => application.execute_invocation(invocation),
+                            None => Ok(CommandReport::failure("command did not produce a validated language invocation")),
+                        }.unwrap_or_else(|error| CommandReport::failure(format_error(&error))),
+                        Err(error) => CommandReport::failure(format_error(&error)),
+                    }
                 }
             },
         },
