@@ -9,7 +9,7 @@ use crate::{
     LexResult, CommandCatalog,
 };
 use serde::{Deserialize, Serialize};
-use ir::{IrDiagnostic, ProgramModule, PROGRAM_IR_SCHEMA_VERSION};
+use ir::{IrDiagnostic, ProgramModule};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -457,6 +457,7 @@ fn valid_identifier(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ir::PROGRAM_IR_SCHEMA_VERSION;
 
     fn descriptor(id: &str) -> LanguageDescriptor {
         LanguageDescriptor {
