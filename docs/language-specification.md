@@ -27,19 +27,21 @@ Bro source files use the .bro extension, UTF-8 encoding, braces for blocks, and 
 
 Identifiers use snake_case for values and functions, PascalCase for types and traits, and SCREAMING_SNAKE_CASE for constants. These are formatting and lint conventions, not separate identifier grammars.
 
-### 2.1 Variables and references
+### 2.1 Variables, values, and references
+
+Declarations use the identifier itself. There is no variable-reference sigil and no function-call sigil. Values, functions, methods, fields, modules, and collection elements are referenced with ordinary identifiers and paths.
 
 A declaration is written with the name first. A type annotation is optional when the initializer has one unambiguous static type.
 
 ~~~bro
 # Each declaration example is independent.
-user = @load_user(@user_id)?;
-typed_user: User = @load_user(@user_id)?;
+user = load_user(user_id)?;
+typed_user: User = load_user(user_id)?;
 later_user: User;
-@later_user = @load_user(@user_id)?;
+later_user = load_user(user_id)?;
 
 mut retries: U32 = 0;
-@retries = (@retries + 1)?;
+retries = (retries + 1)?;
 ~~~
 
 The three user binding forms are the same declaration grammar:
@@ -55,23 +57,27 @@ Bindings are immutable by default. The mut modifier is required for reassignment
 Assignment to an existing binding uses its reference:
 
 ~~~bro
-mut user: User = @load_user(@user_id)?;
-@user = @replacement_user;
+mut user: User = load_user(user_id)?;
+user = replacement_user;
 mut retries: U32 = 0;
-@retries = 0;
+retries = 0;
 ~~~
 
-The @ prefix marks a reference to an existing value, function, or value member. It is not a declaration marker. Apply it once to the root of a value path (`@user.name`, `@service.method()`, `@company::billing::calculate()`); subsequent members do not repeat it. The @ token is the source-level name-reference operator; `&T` and `&mut T` are type-level borrowing forms, and `&@value` creates a borrow of an existing value. These concepts are distinct.
+Bro has no @ reference operator. The @ character is reserved for declaration attributes: compile-time metadata attached to a function, type, field, method, module, or binding. It is not valid before an ordinary value, function call, field access, or collection index.
+
+Borrowing uses the type and expression operators `&value` and `&mut value`. Sequence access uses ordinary indexing and collection methods. No special reference syntax is needed for arrays or other collections.
 
 ~~~bro
-@user.name
-@users[@index]
-@service.create_user(@input)
-@orders.filter(|order| @order.total > 100)
-@company::billing::calculate(@amount)
+user.name
+users[index]?.email
+service.create_user(input)
+orders.filter(|order| order.total > 100)
+company::billing::calculate(amount)
 ~~~
 
-Declaration names, function parameters, pattern bindings, type names, and module names are written without @. A parser must reject @ on a declaration.
+A bare identifier in a binding position declares a new value when that name is not already declared in the current scope. A later assignment to an existing binding updates that binding only when it is mutable; assignment to an immutable binding is a compile error. Name resolution is part of semantic analysis, so a typo that creates an unused binding is diagnosed by the compiler's unused-binding lint.
+
+An attribute is the only construct introduced by @. Attributes are described in Section 9 and must be attached to a declaration, never used as an expression.
 
 The only declaration grammar is:
 
@@ -79,6 +85,8 @@ The only declaration grammar is:
 visibility := "public" | "internal" | "private"
 binding := "mut"? identifier (":" type)? ("=" expression)? ";"
 function := visibility "async"? "fn" identifier generic_params? parameters "->" type effect_set? (block | ";")
+attribute := "@" path ("(" attribute_arguments ")")?
+attributed_declaration := attribute* declaration
 generic_params := "<" generic_param ("," generic_param)* ","? ">"
 generic_param := identifier (":" trait_bound)?
 trait_bound := type ("+" type)*
@@ -100,7 +108,6 @@ pattern := "_" | identifier | path ("{" field_pattern ("," field_pattern)* ","? 
 field_pattern := identifier (":" pattern)?
 pattern_list := pattern ("," pattern)* ","?
 import := "use" path ("as" identifier)? ";"
-reference := "@" value_path
 await_expression := postfix_expression ".await"
 if_expression := "if" expression block ("else" block)?
 for_statement := "for" identifier "in" expression block
@@ -114,7 +121,37 @@ spawn_expression := "spawn" expression
 constraint: a binding must have a type or initializer; public signatures have explicit types; receiver is valid only in trait signatures and impl methods
 ~~~
 
-There is no let, var, const-as-a-local-variable, set, or alternate declaration spelling. const is reserved for compile-time constants and static immutable data.
+There is no let, var, set, or alternate declaration spelling. const is reserved for compile-time constants and static immutable data.
+
+### 2.1.1 Declaration attributes
+
+The @ character introduces a declaration attribute and has no other source-language role. An attribute appears immediately before the declaration or binding it modifies:
+
+~~~bro
+@xiron::durable(store = "orders", key = "order_id")
+public async fn process_order(
+    order_id: OrderId
+) -> Result<Receipt, OrderError> !{storage} {
+    order = load_order(order_id).await?;
+    save_receipt(order).await
+}
+
+@company::tracked
+mut retries: U32 = 0;
+
+@company::managed
+public class Session {
+    private id: SessionId,
+}
+~~~
+
+Attributes are namespaced, statically resolved, and validated at compile time. The provider declares which declaration kinds it accepts, its typed arguments, the semantic/IR transformation it contributes, and the effects or capabilities it requires. Unknown attributes, invalid targets, invalid arguments, and incompatible provider versions are compile errors.
+
+An attribute is not arbitrary runtime code and cannot grant itself host permissions. Its implementation is supplied by an explicitly installed package or by the Bro toolchain. The compiler validates the attribute's output through the normal type, ownership, effect, and safety verifiers.
+
+Bro core does not include durability or workflow persistence by default. `@xiron::durable` is available only when the Xiron integration package is installed and selected as a dependency. The `xiron` namespace belongs to that extension; `@bro::...` is reserved for attributes deliberately shipped by the Bro toolchain.
+
+Attributes are the preferred first-edition extension mechanism. They let a package add declaration-specific behavior without adding ambiguous new grammar keywords or changing every project. A future grammar-extension API may add truly necessary syntax, but it is not part of the simple first-edition package workflow.
 
 ### 2.2 Types are always static
 
@@ -138,7 +175,7 @@ The built-in type set should remain small and explicit:
 - Option<T> and Result<T, E>.
 - References and ownership-qualified types: &T, &mut T, Box<T>, Arc<T>, and Weak<T>.
 
-The exact collection library and Decimal scale/rounding policy must be versioned and specified before the first frontend ships. Array/list indexing must be bounds-safe: a potentially out-of-range index produces an Option rather than an unchecked read or implicit panic.
+The exact collection library and Decimal scale/rounding policy must be versioned and specified before the first frontend ships. Array/list indexing must be bounds-safe: a potentially out-of-range indexed read produces Option<&T>; checked writes use set(index, value) -> Result<Unit, BoundsError>.
 
 Integer and Decimal arithmetic operators use checked semantics and produce Result<T, ArithmeticError>; postfix ? propagates a failure. Explicit wrapping and saturating arithmetic use named methods. F32 and F64 follow IEEE-754 semantics, including their defined non-finite values. Debug and release builds must not have different integer/Decimal arithmetic semantics. Integer/Decimal division by zero and invalid numeric conversions are typed failures.
 
@@ -176,14 +213,14 @@ Every function uses fn and one parameter/return signature form. Return types are
 
 ~~~bro
 public fn line_total(item: &OrderItem) -> Result<Money, ArithmeticError> {
-    (@item.unit_price * @item.quantity)
+    (item.unit_price * item.quantity)
 }
 
 public async fn find_user(
     id: UserId,
     repository: &dyn UserRepository
 ) -> Result<Option<User>, RepositoryError> !{storage} {
-    @repository.find(@id).await
+    repository.find(id).await
 }
 ~~~
 
@@ -229,18 +266,18 @@ Bro v1 should prefer composition and traits over class inheritance. The first ed
 ~~~bro
 impl UserService {
     public fn new(repository: Arc<dyn UserRepository>) -> UserService {
-        UserService { repository: @repository }
+        UserService { repository: repository }
     }
 
     public async fn get(&self, id: UserId) -> Result<Option<User>, RepositoryError> !{storage} {
-        @self.repository.find(@id).await
+        self.repository.find(id).await
     }
 }
 
 impl UserRepository for SqlUserRepository {
     public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError> !{storage} {
         // The database adapter supplies this implementation.
-        @self.query_user(@id).await
+        self.query_user(id).await
     }
 }
 ~~~
@@ -265,7 +302,7 @@ Generic constraints appear only beside the generic parameter. Edition 1 has no s
 
 ~~~bro
 public fn clone_value<T: Clone + Send>(value: &T) -> T {
-    @value.clone()
+    value.clone()
 }
 ~~~
 
@@ -274,15 +311,15 @@ Methods use one receiver convention: `&self` for shared borrowing, `&mut self` f
 ~~~bro
 impl UserService {
     public fn new(repository: Arc<dyn UserRepository>) -> Self {
-        Self { repository: @repository }
+        Self { repository: repository }
     }
 
     public async fn get(&self, id: UserId) -> Result<Option<User>, RepositoryError> !{storage} {
-        @self.repository.find(@id).await
+        self.repository.find(id).await
     }
 
     public fn replace_repository(&mut self, repository: Arc<dyn UserRepository>) -> Unit {
-        @self.repository = @repository;
+        self.repository = repository;
     }
 }
 ~~~
@@ -291,16 +328,16 @@ Lifetimes are inferred where possible. A public signature that returns a borrow 
 
 ~~~bro
 public fn first_user<'a>(users: &'a [User]) -> Option<&'a User> {
-    @users.get(0)
+    users.get(0)
 }
 ~~~
 
-Pattern matching is performed with `match`; destructuring is allowed in match arms, not as an alternate variable-declaration syntax. Pattern bindings are declarations and do not use @; later references to those bindings do:
+Pattern matching is performed with `match`; destructuring is allowed in match arms, not as an alternate variable-declaration syntax. Pattern bindings are declarations and later references use ordinary identifiers:
 
 ~~~bro
-match @user.state {
-    UserState::Active if @user.enabled => @activate(@user),
-    UserState::Suspended { reason } => @report(@reason),
+match user.state {
+    UserState::Active if user.enabled => activate(user),
+    UserState::Suspended { reason } => report(reason),
     _ => Unit,
 }
 ~~~
@@ -314,11 +351,11 @@ Bro has no null literal, null reference, nil alias, or nullable pointer in safe 
 Option<T> represents a value that may be absent:
 
 ~~~bro
-user: Option<User> = @repository.find(@id).await?;
+user: Option<User> = repository.find(id).await?;
 
-match @user {
-    Some(user) => @send_welcome(@user).await?,
-    None => @log_missing_user(@id),
+match user {
+    Some(user) => send_welcome(user).await?,
+    None => log_missing_user(id),
 }
 ~~~
 
@@ -329,8 +366,8 @@ public async fn create_user(
     input: CreateUser,
     repository: &dyn UserRepository
 ) -> Result<User, CreateUserError> !{storage} {
-    @input.validate()?;
-    @repository.insert(@input).await
+    input.validate()?;
+    repository.insert(input).await
 }
 ~~~
 
@@ -368,11 +405,11 @@ public async fn load_profile(
     users: &dyn UserRepository,
     settings: &dyn SettingsRepository
 ) -> Result<Profile, ProfileError> !{storage} {
-    user = @users.find(@id).await?.ok_or(ProfileError::UserMissing)?;
-    preferences = @settings.load(@id).await?;
+    user = users.find(id).await?.ok_or(ProfileError::UserMissing)?;
+    preferences = settings.load(id).await?;
     Profile {
-        user: @user,
-        preferences: @preferences,
+        user: user,
+        preferences: preferences,
     }
 }
 ~~~
@@ -388,15 +425,15 @@ Bro uses scoped child tasks rather than unmanaged goroutines or implicit backgro
 ~~~bro
 public async fn load_dashboard(id: UserId) -> Result<Dashboard, DashboardError> !{storage} {
     task_group {
-        user_task = spawn @load_user(@id);
-        orders_task = spawn @load_orders(@id);
+        user_task = spawn load_user(id);
+        orders_task = spawn load_orders(id);
 
-        user = @user_task.await?;
-        orders = @orders_task.await?;
+        user = user_task.await?;
+        orders = orders_task.await?;
 
         Dashboard {
-            user: @user,
-            orders: @orders,
+            user: user,
+            orders: orders,
         }
     }
 }
@@ -414,12 +451,12 @@ Channels are typed, multi-producer/multi-consumer communication primitives. A ch
 
 ~~~bro
 public fn make_job_channel() -> (Sender<Job>, Receiver<Job>) {
-    channel = @Channel::new(128);
-    (@channel.sender(), @channel.receiver())
+    channel = Channel::new(128);
+    (channel.sender(), channel.receiver())
 }
 
 public async fn submit_job(job: Job, sender: &Sender<Job>) -> Result<Unit, SendError> {
-    @sender.send(@job).await?;
+    sender.send(job).await?;
     Unit
 }
 ~~~
@@ -427,8 +464,8 @@ public async fn submit_job(job: Job, sender: &Sender<Job>) -> Result<Unit, SendE
 ~~~bro
 public async fn worker(receiver: Receiver<Job>) -> Result<Unit, WorkerError> {
     loop {
-        match @receiver.receive().await {
-            Some(job) => @process(@job).await?,
+        match receiver.receive().await {
+            Some(job) => process(job).await?,
             None => break,
         }
     }
@@ -443,8 +480,8 @@ A select expression is the one canonical construct for waiting on multiple chann
 
 ~~~bro
 select {
-    message = @receiver.receive() => @handle_message(@message).await?,
-    _ = @shutdown.cancelled() => break,
+    message = receiver.receive() => handle_message(message).await?,
+    _ = shutdown.cancelled() => break,
 }
 ~~~
 
@@ -495,8 +532,8 @@ use users::UserService;
 use users::repository::SqlUserRepository;
 
 public fn main() -> Result<Unit, AppError> {
-    service = @UserService::new(@SqlUserRepository::connect()?);
-    @service.start()
+    service = UserService::new(SqlUserRepository::connect()?);
+    service.start()
 }
 ~~~
 
@@ -516,7 +553,9 @@ Imports are static and resolved at build time. The first edition uses explicit i
 
 Module declarations form the source tree. Symbol visibility is checked independently. Cyclic module initialization is not supported; modules should contain declarations and explicit functions, not side-effectful top-level execution.
 
-### 7.3 Package manifest and dependency lock
+### 7.3 Simple package management
+
+A project has one small manifest, one generated lockfile, and one dependency command surface.
 
 ~~~toml
 [package]
@@ -525,13 +564,31 @@ version = "0.1.0"
 edition = "1"
 
 [dependencies]
-http = "2"
-database = "1"
+http = "1"
+xiron = "1"
 ~~~
 
-bro.toml describes package identity, language edition, direct dependencies, and declared extension/profile requirements. bro.lock records exact resolved package and extension versions, integrity digests, and source identities. Builds must resolve from the lockfile in reproducible mode.
+The manifest contains only package identity, the Bro edition, and direct dependencies. Most projects need no additional configuration. Dependencies are all ordinary packages; a package may expose libraries, declaration attributes, compiler adapters, or host integrations through its package metadata.
 
-The first edition must specify registry trust, dependency source policy, supply-chain verification, and permitted build-time execution. A dependency declaration must not silently execute arbitrary code during parsing or type checking.
+Typical commands:
+
+~~~sh
+bro new billing
+cd billing
+bro add http
+bro add xiron
+bro remove http
+bro update
+bro check
+bro build
+bro run
+~~~
+
+These are the intended package-manager commands, not a claim that the complete package manager is implemented today. `bro add` and `bro remove` update the manifest. Bro resolves exact transitive versions and integrity digests into `bro.lock`; the lockfile is generated and maintained by Bro and is not hand-edited. `bro update` refreshes resolution and writes the new lockfile.
+
+There is no separate `extensions.toml`, manually maintained plugin registry, language-profile manifest, or duplicate extension lockfile. A package-provided attribute such as `@xiron::durable` is discovered through the normal dependency graph. The compiler rejects attributes from undeclared packages.
+
+For reproducible builds, CI and release builds use the checked-in lockfile in frozen mode. Registry trust, package integrity, dependency source policy, signing, and build-time execution restrictions are enforced by the package manager and host, not added as routine syntax to every project.
 
 ## 8. Effects, capabilities, and security
 
@@ -559,61 +616,59 @@ The selection is made by the build/deployment host, not by adding vendor names t
 
 Conformance suites must compare successful results, typed errors, state changes, cancellation behavior, effect boundaries, serialization, and concurrency guarantees. Passing tests is evidence of compatibility, not a mathematical proof for every program. Unsupported features must fail closed before execution.
 
-### 9.2 Safe extension points
+### 9.2 Package-provided attributes and extensions
 
-Extensions are versioned and registered through an immutable compilation profile. The supported extension points are:
+The first-edition extension model uses ordinary Bro packages. There is no separate extension registry file, syntax-extension list, language-profile file, or manually curated plugin lockfile for routine projects.
 
-1. Syntax extensions: add non-conflicting keywords or grammar productions and produce a declared AST extension node.
-2. Semantic adapters: lower a declared syntax or declaration form into verified Bro semantic IR.
-3. Type and dialect extensions: add namespaced types, operations, attributes, verifiers, and conversion contracts.
-4. Compiler backends: transform supported verified IR into target artifacts.
-5. Program engines: interpret supported IR or execute compatible artifacts.
-6. Host services: provide schedulers, allocators, capability-bearing I/O, clocks, and platform integrations.
+An extension package declares the attributes it provides in its package metadata. Adding the package as a dependency makes its namespaced attributes available to the compiler. Ordinary exported types and functions are imported with `use`; declaration attributes are written using the provider namespace, such as `@xiron::durable`.
 
-Extensions may add company-specific syntax after it has been declared and version-pinned. A syntax extension is loaded before parsing from the resolved package profile; it is not discovered by executing source text. Keyword collisions are errors, never last-registration-wins behavior.
-
-For example, a company can add a `workflow` construct without changing Bro's default grammar for other projects:
+Example project manifest:
 
 ~~~toml
-[language]
+[package]
+name = "billing"
+version = "0.1.0"
 edition = "1"
-profile = "company.acme@2"
-syntax_extensions = ["company.workflow@1"]
+
+[dependencies]
+xiron = "1"
 ~~~
 
+Install it through the normal package command:
+
+~~~sh
+bro add xiron
+~~~
+
+Then use the extension in source:
+
 ~~~bro
-workflow {
-    for job in @jobs {
-        @queue.dispatch(@job).await?;
-    }
+@xiron::durable(store = "orders", key = "order_id")
+public async fn process_order(
+    order_id: OrderId
+) -> Result<Receipt, OrderError> !{storage} {
+    order = load_order(order_id).await?;
+    save_receipt(order).await
 }
 ~~~
 
-The extension package owns the grammar contribution, AST node, diagnostics, and verified IR lowering. The same profile identifier and extension versions must be used by the compiler, editor, build, and execution host. The TOML keys above are a proposed manifest shape, not a currently implemented configuration schema.
+The example is illustrative; it does not claim an existing Xiron durability package or command is implemented. Without the dependency, `@xiron::durable` is an unknown-attribute error. Bro does not silently ignore it or substitute a default durability implementation.
 
-### 9.3 Overriding an existing construct
+Package attributes are versioned with their package. The compiler checks the package's declared Bro edition, attribute contract version, accepted declaration targets, typed arguments, IR contribution, and required capabilities before compiling the annotated declaration. One package manager resolves normal libraries and compiler/host extensions; users do not maintain a second extension dependency system.
 
-Bro distinguishes an implementation replacement from a semantic override:
+### 9.3 Replacing behavior without forking the language
 
-- An implementation replacement changes the compiler, allocator, scheduler, storage representation, or engine while preserving the language contract. Existing source keeps the same specified meaning.
-- A semantic override changes what an existing construct means. It must select a different named and versioned language profile. The profile is recorded in the build identity and lockfile, and its compiler/engine must advertise support for it. The program is not assumed portable to the default Bro profile.
+Bro separates three kinds of customization:
 
-A company may replace the default binding-lowering policy, class object layout, struct representation, or selected standard implementation through a versioned adapter. The adapter must still pass the core verifier for type correctness, ownership, effects, and safety. If the company wants different source meaning, that is a new profile rather than a hidden global patch.
+1. **Implementation replacement:** a host chooses another compiler, scheduler, allocator, storage adapter, or ProgramEngine that implements the same Bro contract. Source remains unchanged and keeps the same meaning.
+2. **Declaration-scoped extension:** an attribute opts one declaration into behavior supplied by a package. For example, `@company::managed` may select a company class allocator or `@company::tracked` may attach approved change-tracking behavior to a binding. The choice is visible at the declaration and does not change unrelated declarations.
+3. **Language-semantic fork:** changing the meaning or safety guarantees of core syntax globally is not an ordinary extension. It requires a separately identified language implementation/edition and is intentionally outside the normal package workflow. A dependency must never silently redefine `fn`, `struct`, `class`, bindings, ownership, or type checking for every source file.
 
-A custom profile may deliberately provide a different declaration or object model while leaving the source text unchanged. For example, the same `user = @load_user(@user_id)?;` source may use a company binding policy, while `class UserService { ... }` may use a company object-layout adapter:
+A company can therefore replace the implementation strategy for a specific class, struct, field, or binding by applying a namespaced attribute or implementing a public trait contract. It cannot globally rewrite the meaning of all declarations merely by installing a package.
 
-~~~toml
-[language.semantic_overrides]
-binding = "company.binding-policy@2"
-struct = "company.struct-layout@1"
-class = "company.class-runtime@3"
-~~~
+An attribute may replace layout, storage, persistence, tracking, or generated implementation details only within its declared contract. The normal verifier remains authoritative for static typing, ownership, borrowing, effects, and memory safety. Any attribute that changes observable behavior must document that behavior and record its package/version in build provenance.
 
-This is an illustrative profile declaration, not an implemented manifest schema. The profile must pin those adapters and declare which semantics they preserve or replace. An implementation-only replacement must keep the selected source semantics. A semantic change requires a new named profile and explicit compatibility boundary.
-
-The active profile must be visible in IDEs, diagnostics, builds, artifacts, and deployment records. An engine must never guess which override was intended.
-
-There is no monkey-patching of already compiled symbols, no mutable global parser registry, and no silent replacement based on load order. Conflicting extension providers require an explicit override mapping or fail resolution.
+No monkey-patching of compiled symbols, mutable global parser registry, registration-order override, or implicit semantic replacement is allowed.
 
 ### 9.4 Extension execution and trust
 
@@ -621,28 +676,13 @@ The initial in-process extension contract may use native Rust packages compiled 
 
 The parser and type checker must not run arbitrary untrusted extension code with unrestricted host privileges. Extensions must declare build-time and runtime effects.
 
-### 9.5 Host configuration example
+### 9.5 Host-selected implementation
 
-The source program does not change when a host chooses another compiler or engine. Host-specific choices belong in a separate, trusted host configuration:
+The package manifest describes the application and its dependencies, not its deployment topology. A developer should not need to configure compiler plugins, schedulers, allocators, or runtime profiles just to build an ordinary project.
 
-~~~toml
-[compiler]
-provider = "bro.native"
-version = "1"
+At deployment, a trusted host chooses compatible implementations through its own deployment configuration or embedding API. That configuration is owned by the operator, not copied into every application's `bro.toml`. A replacement is accepted only when it supports the program's Bro edition, IR contract, required attributes, effects, ABI, and artifact format.
 
-[program_engine]
-provider = "company.runtime"
-version = "3"
-
-[scheduler]
-provider = "company.scheduler"
-version = "2"
-
-[allocator]
-provider = "system"
-~~~
-
-This is illustrative configuration, not an existing supported file format or CLI command. The final host schema must validate every provider against its declared compatibility and trust policy. A host may choose a different scheduler or allocator without changing application source, provided it preserves the selected semantic contract.
+The source program and package manifest remain unchanged when a compatible host changes its compiler or engine. Compatibility is tested against results, typed failures, cancellation, effects, memory safety, and concurrency behavior.
 
 ## 10. Compilation and execution pipeline
 
@@ -764,16 +804,16 @@ public async fn create_user(
     input: CreateUser,
     repository: &dyn UserRepository
 ) -> Result<User, UserError> !{storage} {
-    @input.validate()?;
-    existing = @repository.find_by_email(@input.email).await?;
+    input.validate()?;
+    existing = repository.find_by_email(input.email).await?;
 
-    match @existing {
+    match existing {
         Some(_) => return Err(UserError::DuplicateEmail),
         None => Unit,
     }
 
-    password_hash = @hash_password(@input.password)?;
-    @repository.insert(@input.email, @password_hash).await
+    password_hash = hash_password(input.password)?;
+    repository.insert(input.email, password_hash).await
 }
 ~~~
 
@@ -781,10 +821,10 @@ public async fn create_user(
 
 ~~~bro
 public async fn main(args: [Text]) -> Result<Unit, CliError> !{terminal} {
-    match @args.get(0) {
-        Some(command) if @command == "report" => @run_report(@args).await?,
-        Some(command) if @command == "sync" => @run_sync(@args).await?,
-        _ => @print_usage(),
+    match args.get(0) {
+        Some(command) if command == "report" => run_report(args).await?,
+        Some(command) if command == "sync" => run_sync(args).await?,
+        _ => print_usage(),
     }
 
     Unit
@@ -798,17 +838,17 @@ public async fn process_batch(jobs: [Job]) -> Result<[JobResult], BatchError> {
     task_group {
         mut tasks: [Task<Result<JobResult, BatchError>>] = [];
 
-        for job in &@jobs {
-            @tasks.push(spawn @process_job(@job));
+        for job in &jobs {
+            tasks.push(spawn process_job(job));
         }
 
         mut results: [JobResult] = [];
-        for task in @tasks {
-            result = @task.await?;
-            @results.push(@result);
+        for task in tasks {
+            result = task.await?;
+            results.push(result);
         }
 
-        @results
+        results
     }
 }
 ~~~
