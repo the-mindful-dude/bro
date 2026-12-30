@@ -14,7 +14,15 @@ The built-in provider engine is one optional implementation. It performs complet
 
 The current ExecutionEngine does not interpret common IR and does not load or execute CompilationArtifact values returned by CompilerBackend. Do not overload it with those responsibilities.
 
-A future ProgramEngine or artifact execution contract must be designed separately. It should declare supported IR/artifact versions, dialects, host capabilities, isolation guarantees, cancellation, deadlines, structured failures, progress, and event behavior.
+A future ProgramEngine or artifact execution contract must be designed separately. It should declare supported language editions/profiles, IR and dialect versions, artifact formats, target ABI, host capabilities, isolation guarantees, cancellation, deadlines, structured failures, progress, and event behavior.
+
+## General-purpose program execution target
+
+The proposed Bro language uses async functions, structured task groups, typed channels, cancellation, and bounded concurrency. These are language-level semantics, not instructions to use one particular runtime. A ProgramEngine descriptor must declare the async and task model it supports, including child-task joining, cancellation propagation, failure aggregation, channel behavior, and synchronization guarantees.
+
+A host may replace the scheduler, allocator, interpreter, or artifact engine without changing source. A replacement is eligible only when it supports the selected language semantic profile and required IR/dialect/ABI contracts. Conformance tests must cover results, typed failures, cancellation, externally visible effects, and concurrency invariants.
+
+Detached tasks, ambient I/O, and host permissions are not granted by a source-level async declaration. The host controls capabilities and any explicitly permitted detached-work service. The provider-operation ExecutionEngine remains separate from this future general-purpose ProgramEngine.
 
 ## Host capability boundary
 
