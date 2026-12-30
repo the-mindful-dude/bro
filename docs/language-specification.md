@@ -595,8 +595,8 @@ For reproducible builds, CI and release builds use the checked-in lockfile in fr
 
 Type correctness does not imply authority to access a network, filesystem, process, secret store, or clock. Bro separates effect declarations from host permission grants.
 
-- Functions declare the effects they may perform through an explicit effect set in their typed signature, for example `public async fn fetch_user(id: UserId) -> Result<User, NetworkError> !{network}`. Core effect labels are `filesystem`, `network`, `storage`, `process`, `terminal`, `clock`, `randomness`, `environment`, `secrets`, and `unsafe`; extensions may contribute namespaced effects through a pinned profile. An omitted effect set means the function has no externally observable host effects; calling a function with effects requires the caller to declare a compatible upper bound.
-- Effects propagate through calls and are checked against the caller and selected program profile.
+- Functions declare the effects they may perform through an explicit effect set in their typed signature, for example `public async fn fetch_user(id: UserId) -> Result<User, NetworkError> !{network}`. Core effect labels are `filesystem`, `network`, `storage`, `process`, `terminal`, `clock`, `randomness`, `environment`, `secrets`, and `unsafe`; installed packages may contribute namespaced effects; the compiler records the package identity and version in the generated lockfile and build provenance. An omitted effect set means the function has no externally observable host effects; calling a function with effects requires the caller to declare a compatible upper bound.
+- Effects propagate through calls and are checked against the caller's declared effect set and the host's granted capabilities.
 - The host grants capabilities using trusted deployment configuration. Source code cannot grant itself permissions.
 - File and network access use injected capability-bearing interfaces rather than ambient global APIs.
 - Unsafe memory access and foreign-function calls are visibly marked and isolated.
@@ -611,7 +611,7 @@ This is a defining Bro feature. Source meaning, language frontend, compiler, and
 
 ### 9.1 Replaceable implementations with preserved semantics
 
-A compatible compiler or engine may be replaced without rewriting source. A replacement must declare the exact language edition/profile, IR schema, dialects, target ABI, async contract, capability model, and artifact formats it supports. Bro is intended for command-line tools, servers, desktop applications, distributed services, data processing, and systems software; the current resource-oriented CLI is one use case, not the language's limit.
+A compatible compiler or engine may be replaced without rewriting source. A replacement must declare the exact Bro edition, required attribute-provider contracts, IR schema, dialects, target ABI, async contract, capability model, and artifact formats it supports. Bro is intended for command-line tools, servers, desktop applications, distributed services, data processing, and systems software; the current resource-oriented CLI is one use case, not the language's limit.
 
 The selection is made by the build/deployment host, not by adding vendor names to .bro files. A compiler produces an artifact; it does not execute or deploy it. A ProgramEngine interprets a supported verified IR or runs a supported artifact. The resource-plan ExecutionEngine remains separate from the general-purpose ProgramEngine.
 
@@ -679,7 +679,7 @@ The parser and type checker must not run arbitrary untrusted extension code with
 
 ### 9.5 Host-selected implementation
 
-The package manifest describes the application and its dependencies, not its deployment topology. A developer should not need to configure compiler plugins, schedulers, allocators, or runtime profiles just to build an ordinary project.
+The package manifest describes the application and its dependencies, not its deployment topology. A developer should not need to configure compiler plugins, schedulers, allocators, runtime providers, or deployment profiles just to build an ordinary project.
 
 At deployment, a trusted host chooses compatible implementations through its own deployment configuration or embedding API. That configuration is owned by the operator, not copied into every application's `bro.toml`. A replacement is accepted only when it supports the program's Bro edition, IR contract, required attributes, effects, ABI, and artifact format.
 
@@ -693,7 +693,7 @@ The expected general-purpose pipeline is:
 .bro source files
       |
       v
-edition + locked extension profile
+Bro edition + resolved package dependencies
       |
       v
 lexer / parser / AST
