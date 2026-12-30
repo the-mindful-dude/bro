@@ -78,15 +78,18 @@ The only declaration grammar is:
 ~~~text
 visibility := "public" | "internal" | "private"
 binding := "mut"? identifier (":" type)? ("=" expression)? ";"
-function := visibility "async"? "fn" identifier parameters "->" type effect_set? (block | ";")
+function := visibility "async"? "fn" identifier generic_params? parameters "->" type effect_set? (block | ";")
+generic_params := "<" generic_param ("," generic_param)* ","? ">"
+generic_param := identifier (":" trait_bound)?
+trait_bound := type ("+" type)*
 effect_set := "!" "{" (effect ("," effect)* ","?)? "}"
-struct := visibility "struct" identifier "{" fields "}"
-class := visibility "class" identifier "{" fields "}"
-enum := visibility "enum" identifier "{" variants "}"
-trait := visibility "trait" identifier "{" signatures "}"
-implementation := "impl" type "{" methods "}"
-trait_implementation := "impl" type "for" type "{" methods "}"
-type_alias := visibility "type" identifier "=" type ";"
+struct := visibility "struct" identifier generic_params? "{" fields "}"
+class := visibility "class" identifier generic_params? "{" fields "}"
+enum := visibility "enum" identifier generic_params? "{" variants "}"
+trait := visibility "trait" identifier generic_params? "{" signatures "}"
+implementation := "impl" generic_params? type "{" methods "}"
+trait_implementation := "impl" generic_params? type "for" type "{" methods "}"
+type_alias := visibility "type" identifier generic_params? "=" type ";"
 constant := visibility "const" identifier ":" type "=" expression ";"
 module := "mod" identifier ";"
 import := "use" path ("as" identifier)? ";"
@@ -238,6 +241,54 @@ The initial visibility model uses exactly three access levels:
 Visibility is explicit on module-level declarations and on externally addressable type members. There is no implicit public exposure. The first edition does not include protected because it does not include class inheritance.
 
 Visibility is an API boundary, not a security sandbox. Runtime secrets and authority are controlled by host capabilities, never by access modifiers.
+
+### 3.6 Generics, receivers, and patterns
+
+Generic constraints appear only beside the generic parameter. Edition 1 has no second `where` clause spelling:
+
+~~~bro
+public fn clone_value<T: Clone + Send>(value: &T) -> T {
+    @value.clone()
+}
+~~~
+
+Methods use one receiver convention: `&self` for shared borrowing, `&mut self` for exclusive borrowing, or `self` to consume the receiver. The receiver is the first parameter of an impl method. A constructor is an ordinary associated function, conventionally named `new`; there is no separate constructor declaration keyword or constructor block.
+
+~~~bro
+impl UserService {
+    public fn new(repository: Arc<dyn UserRepository>) -> Self {
+        Self { repository: @repository }
+    }
+
+    public async fn get(&self, id: UserId) -> Result<Option<User>, RepositoryError> !{storage} {
+        @self.repository.find(@id).await
+    }
+
+    public fn replace_repository(&mut self, repository: Arc<dyn UserRepository>) -> Unit {
+        @self.repository = @repository;
+    }
+}
+~~~
+
+Lifetimes are inferred where possible. A public signature that returns a borrow tied to an input names that lifetime with the Rust-style `'name` syntax:
+
+~~~bro
+public fn first_user<'a>(users: &'a [User]) -> Option<&'a User> {
+    @users.get(0)
+}
+~~~
+
+Pattern matching is performed with `match`; destructuring is allowed in match arms, not as an alternate variable-declaration syntax. Pattern bindings are declarations and do not use @; later references to those bindings do:
+
+~~~bro
+match @user.state {
+    UserState::Active if @user.enabled => @activate(@user),
+    UserState::Suspended { reason } => @report(@reason),
+    _ => Unit,
+}
+~~~
+
+The guard form is `pattern if condition => expression`. Match must be exhaustive for closed enums. Edition 1 does not add a separate `if let` construct or tuple-destructuring declaration form.
 
 ## 4. No null, typed absence, and typed errors
 
@@ -751,7 +802,6 @@ These examples illustrate direction and are not currently compilable Bro program
 
 The following details must be settled through small executable prototypes and semantic tests, not by taste alone:
 
-- Exact syntax for self receivers, constructors, generic bounds, lifetimes, match guards, and destructuring.
 - Exact static representation and inference rules for [T], maps, sets, tuples, and numeric literals.
 - The precise ArithmeticError payload, Decimal scale/rounding policy, and numeric literal inference rules.
 - Exact ownership and borrowing rules for class identity, async futures, channel endpoints, and task scopes.
