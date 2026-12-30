@@ -93,8 +93,8 @@ Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
 - [x] Extend LanguageFrontend with independent lexing, parsing, AST construction, and optional ProgramIR lowering hooks; LanguageProfile verifies lowered IR before exposing it. Explicit source-map interfaces remain open.
 - [x] Implement deterministic language registration, selection, duplicate conflict detection, explicit replacement, exact dependency compatibility checks, and cycle detection.
 - [x] Build immutable language profile snapshots so resolving one project's languages cannot mutate another project's selected frontend set.
-- [ ] Define composable extension points for lexical rules, grammar productions, AST builders, type rules, semantic passes, editor services, and lowering.
-- [ ] Define deterministic extension ordering and diagnostics for ambiguous grammar contributions.
+- [ ] Define composable extension points for independently implemented language frontends (separate languages), not keyword injection into Bro Edition 1; cover AST builders, type rules, semantic passes, editor services, and lowering.
+- [ ] Define deterministic extension ordering and diagnostics for independent language packages; Bro Edition 1 itself uses declaration attributes rather than arbitrary grammar contributions.
 - [ ] Keep native Rust language implementations as the first extension mechanism; do not promise an unstable dynamic-library ABI.
 - [ ] Place the built-in Bro language implementation in its own language package when the frontend contract is stable.
 - [ ] Add a second independently implemented general-purpose language/frontend only after the proposed core grammar and ProgramIR lowering contract are coherent.
