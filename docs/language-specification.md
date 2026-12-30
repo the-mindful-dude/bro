@@ -56,6 +56,7 @@ Assignment to an existing binding uses its reference:
 ~~~bro
 mut user: User = @load_user(@user_id)?;
 @user = @replacement_user;
+mut retries: U32 = 0;
 @retries = 0;
 ~~~
 
@@ -74,8 +75,19 @@ Declaration names, function parameters, pattern bindings, type names, and module
 The only declaration grammar is:
 
 ~~~text
+visibility := "public" | "internal" | "private"
 binding := "mut"? identifier (":" type)? ("=" expression)? ";"
-constraint: a type or initializer is required
+function := visibility "async"? "fn" identifier parameters "->" type block
+struct := visibility "struct" identifier "{" fields "}"
+class := visibility "class" identifier "{" fields "}"
+enum := visibility "enum" identifier "{" variants "}"
+trait := visibility "trait" identifier "{" signatures "}"
+implementation := "impl" type "{" methods "}"
+trait_implementation := "impl" type "for" type "{" methods "}"
+module := "mod" identifier ";"
+import := "use" path ("as" identifier)? ";"
+reference := "@" value_path
+constraint: a binding must have a type or initializer; public signatures have explicit types
 ~~~
 
 There is no let, var, const-as-a-local-variable, set, or alternate declaration spelling. const is reserved for compile-time constants and static immutable data.
@@ -98,7 +110,7 @@ The built-in type set should remain small and explicit:
 - Signed and unsigned integers with fixed widths: I8, I16, I32, I64, I128 and U8, U16, U32, U64, U128.
 - F32 and F64 for IEEE-754 floating-point work.
 - Decimal for fixed-precision business and financial values.
-- Generic collections and containers: [T], Map<K, V>, Set<T>, and tuples.
+- Generic collections and containers: growable sequences [T], fixed arrays [T; N], Map<K, V>, Set<T>, and tuples.
 - Option<T> and Result<T, E>.
 - References and ownership-qualified types: &T, &mut T, Box<T>, Arc<T>, and Weak<T>.
 
@@ -319,11 +331,14 @@ The exact aggregate error rules and failure precedence must be defined so that d
 Channels are typed, multi-producer/multi-consumer communication primitives. A channel has a finite capacity; capacity zero means rendezvous. There is no implicit unbounded queue. Channel::new(capacity) creates the channel; sender() and receiver() return typed endpoints. Cloned endpoints participate in the same bounded channel. Receiving returns Option<T> and becomes None only after all senders close or are dropped.
 
 ~~~bro
-channel: Channel<Job> = @Channel::new(128);
-sender = @channel.sender();
-receiver = @channel.receiver();
-@sender.send(@job).await?;
-@sender.close();
+public fn make_job_channel() -> Channel<Job> {
+    @Channel::new(128)
+}
+
+public async fn submit_job(job: Job, sender: &Sender<Job>) -> Result<Unit, SendError> {
+    @sender.send(@job).await?;
+    Unit
+}
 ~~~
 
 ~~~bro
@@ -446,7 +461,7 @@ This is a defining Bro feature. Source meaning, language frontend, compiler, and
 
 ### 9.1 Replaceable implementations with preserved semantics
 
-A compatible compiler or engine may be replaced without rewriting source. A replacement must declare the exact language edition/profile, IR schema, dialects, target ABI, async contract, capability model, and artifact formats it supports.
+A compatible compiler or engine may be replaced without rewriting source. A replacement must declare the exact language edition/profile, IR schema, dialects, target ABI, async contract, capability model, and artifact formats it supports. Bro is intended for command-line tools, servers, desktop applications, distributed services, data processing, and systems software; the current resource-oriented CLI is one use case, not the language's limit.
 
 The selection is made by the build/deployment host, not by adding vendor names to .bro files. A compiler produces an artifact; it does not execute or deploy it. A ProgramEngine interprets a supported verified IR or runs a supported artifact. The resource-plan ExecutionEngine remains separate from the general-purpose ProgramEngine.
 
