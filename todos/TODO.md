@@ -185,7 +185,7 @@ See [Xiron integration boundary](../docs/architecture/xiron-integration.md).
 - [ ] Add code actions and structured quick fixes.
 - [ ] Add optional LSP transport as an adapter over language services.
 - [ ] Add language-package documentation generation and validation.
-- [ ] Add project-level language profiles and lockfiles when package dependencies require reproducibility.
+- [ ] Document the package manager's generated bro.lock workflow and frozen CI mode; do not introduce a separate user-managed language profile or extension lockfile.
 
 ## Release gates
 
