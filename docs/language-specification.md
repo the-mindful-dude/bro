@@ -155,7 +155,7 @@ public fn line_total(item: &OrderItem) -> Result<Money, ArithmeticError> {
 public async fn find_user(
     id: UserId,
     repository: &dyn UserRepository
-) -> Result<Option<User>, RepositoryError> {
+) -> Result<Option<User>, RepositoryError> !{storage} {
     @repository.find(@id).await
 }
 ~~~
@@ -184,7 +184,7 @@ public enum UserState {
 }
 
 public trait UserRepository {
-    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError>;
+    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError> !{storage};
 }
 ~~~
 
@@ -205,13 +205,13 @@ impl UserService {
         UserService { repository: @repository }
     }
 
-    public async fn get(&self, id: UserId) -> Result<Option<User>, RepositoryError> {
+    public async fn get(&self, id: UserId) -> Result<Option<User>, RepositoryError> !{storage} {
         @self.repository.find(@id).await
     }
 }
 
 impl UserRepository for SqlUserRepository {
-    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError> {
+    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError> !{storage} {
         // The database adapter supplies this implementation.
         @self.query_user(@id).await
     }
@@ -253,7 +253,7 @@ Result<T, E> represents success or a typed failure:
 public async fn create_user(
     input: CreateUser,
     repository: &dyn UserRepository
-) -> Result<User, CreateUserError> {
+) -> Result<User, CreateUserError> !{storage} {
     @input.validate()?;
     @repository.insert(@input).await
 }
@@ -291,7 +291,7 @@ public async fn load_profile(
     id: UserId,
     users: &dyn UserRepository,
     settings: &dyn SettingsRepository
-) -> Result<Profile, ProfileError> {
+) -> Result<Profile, ProfileError> !{storage} {
     user = @users.find(@id).await?.ok_or(ProfileError::UserMissing)?;
     preferences = @settings.load(@id).await?;
     Profile {
@@ -310,7 +310,7 @@ The future contract must define cancellation safety, drop behavior, wakeups, dea
 Bro uses scoped child tasks rather than unmanaged goroutines or implicit background work.
 
 ~~~bro
-public async fn load_dashboard(id: UserId) -> Result<Dashboard, DashboardError> {
+public async fn load_dashboard(id: UserId) -> Result<Dashboard, DashboardError> !{storage} {
     task_group {
         user_task = spawn @load_user(@id);
         orders_task = spawn @load_orders(@id);
@@ -459,7 +459,7 @@ The first edition must specify registry trust, dependency source policy, supply-
 
 Type correctness does not imply authority to access a network, filesystem, process, secret store, or clock. Bro separates effect declarations from host permission grants.
 
-- Functions declare the effects they may perform through an explicit effect set in their typed signature, for example `-> Result<User, NetworkError> !{network}`. An omitted effect set means the function has no externally observable host effects; calling a function with effects requires the caller to declare a compatible upper bound.
+- Functions declare the effects they may perform through an explicit effect set in their typed signature, for example `public async fn fetch_user(id: UserId) -> Result<User, NetworkError> !{network}`. An omitted effect set means the function has no externally observable host effects; calling a function with effects requires the caller to declare a compatible upper bound.
 - Effects propagate through calls and are checked against the caller and selected program profile.
 - The host grants capabilities using trusted deployment configuration. Source code cannot grant itself permissions.
 - File and network access use injected capability-bearing interfaces rather than ambient global APIs.
@@ -685,7 +685,7 @@ public enum UserError {
 public async fn create_user(
     input: CreateUser,
     repository: &dyn UserRepository
-) -> Result<User, UserError> {
+) -> Result<User, UserError> !{storage} {
     @input.validate()?;
     existing = @repository.find_by_email(@input.email).await?;
 
@@ -702,7 +702,7 @@ public async fn create_user(
 ### Command-line program
 
 ~~~bro
-public async fn main(args: [Text]) -> Result<Unit, CliError> {
+public async fn main(args: [Text]) -> Result<Unit, CliError> !{terminal} {
     match @args.get(0) {
         Some(command) if @command == "report" => @run_report(@args).await?,
         Some(command) if @command == "sync" => @run_sync(@args).await?,
