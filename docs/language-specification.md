@@ -9,7 +9,7 @@
 The first general-purpose edition is designed around these decisions:
 
 1. Bro is statically and strongly typed. Every expression has one compile-time type. Local types may be inferred from statically known expressions; inference never introduces dynamic typing.
-2. Variable declarations use the identifier itself. The @ prefix is reserved for references to an existing value or callable symbol; it never appears in a declaration.
+2. Variable and function references use ordinary identifiers. The @ prefix is reserved exclusively for declaration attributes; it is never a value-reference operator.
 3. There is one declaration form for each language construct: fn, struct, class, enum, trait, impl, mod, and use. No aliases such as let/function/define/func or alternate class/struct spellings.
 4. Public interfaces have explicit types and visibility. Bindings are immutable by default; mut marks a binding that may be reassigned.
 5. There is no null value, nullable reference, or null pointer in safe Bro. Absence is represented with Option<T>; fallible work is represented with Result<T, E>.
@@ -17,7 +17,7 @@ The first general-purpose edition is designed around these decisions:
 7. Async work is expressed with async fn and await. Concurrent child tasks are structured, scoped, cancellable, and joined; detached tasks are not the default.
 8. Channels are typed and bounded. Backpressure is explicit. Shared mutable state requires synchronization.
 9. Compiler, program engine, scheduler, allocator, and host capabilities are replaceable behind versioned contracts. They are not selected by source keywords.
-10. Extensions can add syntax and implementation strategies. Core semantics can only be changed through an explicitly selected, versioned language profile; extensions cannot silently weaken type, ownership, or security verification.
+10. Extensions are ordinary packages that provide namespaced declaration attributes. Core semantics cannot be silently redefined; attributes opt individual declarations into verified extension behavior.
 
 These are design decisions, not claims about features already implemented in the repository.
 
@@ -87,6 +87,7 @@ binding := "mut"? identifier (":" type)? ("=" expression)? ";"
 function := visibility "async"? "fn" identifier generic_params? parameters "->" type effect_set? (block | ";")
 attribute := "@" path ("(" attribute_arguments ")")?
 attributed_declaration := attribute* declaration
+declaration := binding | function | struct | class | enum | trait | implementation | type_alias | constant | module
 generic_params := "<" generic_param ("," generic_param)* ","? ">"
 generic_param := identifier (":" trait_bound)?
 trait_bound := type ("+" type)*
@@ -756,7 +757,7 @@ The first edition should not attempt every possible feature at once. A productio
 7. Lowering into verified ProgramIR, including types, ownership, errors, async state machines, and concurrency operations.
 8. At least one production compiler backend and one separate ProgramEngine path.
 9. A replaceable compiler and engine demonstration with semantic conformance tests.
-10. Package resolution, lockfile integrity, language profiles, syntax extension conflict checks, and host configuration validation.
+10. Package resolution, lockfile integrity, package-provided attribute validation, extension trust, and host capability checks.
 
 ### Deliberately excluded from the first edition
 
@@ -864,7 +865,7 @@ The following details must be settled through small executable prototypes and se
 - Exact ownership and borrowing rules for class identity, async futures, channel endpoints, and task scopes.
 - Async trait object ABI and cancellation-safe foreign interfaces.
 - Task-group error aggregation, cancellation, and shutdown semantics.
-- Exact extension AST contract, profile override declaration, extension trust model, and compatibility negotiation.
+- Exact attribute-provider contract, allowed declaration targets, extension trust model, and package/compiler compatibility negotiation.
 - ProgramIR representation for ownership, generics, traits, async state machines, and concurrency.
 - Package registry trust, dependency reproducibility, and build-script policy.
 
