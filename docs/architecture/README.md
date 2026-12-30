@@ -41,6 +41,8 @@ The built in filesystem CLI is a host application that consumes reusable package
 
 [Language syntax and user-facing design](../language-design.md)
 
+[General-purpose language specification](../language-specification.md)
+
 [Command language and execution flow](command-flow.md)
 
 [Compiler backends](compiler-backends.md)
@@ -55,4 +57,4 @@ The built in filesystem CLI is a host application that consumes reusable package
 
 The public library, source language service, composition representation, compiler registry, resource contract, provider registry, provider operation engine, and filesystem CLI exist in the inspected implementation. They are isolated into workspace packages.
 
-The next major work is to connect a real language frontend to verified ProgramIR, define a compiler input contract that consumes that representation, and implement at least one real optional compiler backend. The current composition compiler interface still consumes composition components with source text; it is not yet the ProgramIR compiler path. Provider and resource integrations remain one capability of the wider platform, not its defining scope.
+The next major work is to implement the general-purpose language contract in [the language specification](../language-specification.md), connect its frontend to verified ProgramIR, define a compiler input contract that consumes that representation, and implement at least one real compiler backend and a distinct ProgramEngine. Ownership/borrowing, async state machines, concurrency, host capability checks, and language-profile extensions must be represented and verified before the language is described as production-ready. The current composition compiler interface still consumes composition components with source text; it is not yet the ProgramIR compiler path. Provider and resource integrations remain one capability of the wider platform, not its defining scope.
