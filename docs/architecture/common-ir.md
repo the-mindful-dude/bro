@@ -66,8 +66,9 @@ The core should evolve through explicit, versioned concepts:
 9. Ownership, moves, borrows, lifetimes, drop behavior, and safe foreign boundaries.
 10. Typed Option/Result control flow and checked arithmetic.
 11. Async futures, cancellation, structured task groups, channels, and synchronization.
+12. Typed declaration-attribute metadata, provider identity/version, validated arguments, accepted targets, and the verified IR transformations contributed by installed packages.
 
-The proposed source-level rules and first-edition scope are defined in [the language specification](../language-specification.md). The current schema-1 ProgramIR does not yet model these richer constructs. Do not encode them as untyped opaque operations and claim the language is implemented: each needs typed verifier rules, effect/capability semantics, transformation invariants, and a versioned serialization contract before the frontend lowers it.
+The proposed source-level rules and first-edition scope are defined in [the language specification](../language-specification.md). The current schema-1 ProgramIR does not yet model these richer constructs or declaration-attribute expansion metadata. Do not encode them as untyped opaque operations and claim the language is implemented: each needs typed verifier rules, effect/capability semantics, transformation invariants, provider provenance, and a versioned serialization contract before the frontend lowers it.
 
 Every operation must have defined semantics, verifier invariants, and transformation behavior. Unknown or unsupported operations must fail explicitly. Do not silently erase constructs to make a backend appear compatible.
 
