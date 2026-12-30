@@ -150,7 +150,9 @@ Attributes are namespaced, statically resolved, and validated at compile time. T
 
 An attribute is not arbitrary runtime code and cannot grant itself host permissions. Its implementation is supplied by an explicitly installed package or by the Bro toolchain. The compiler validates the attribute's output through the normal type, ownership, effect, and safety verifiers.
 
-Bro core does not include durability or workflow persistence by default. `@xiron::durable` is available only when the Xiron integration package is installed and selected as a dependency. The `xiron` namespace belongs to that extension; `@bro::...` is reserved for attributes deliberately shipped by the Bro toolchain.
+Bro core does not include durability or workflow persistence by default. `@xiron::durable` is available only when the Xiron integration package is installed as an ordinary dependency. The `xiron` namespace belongs to that extension; `@bro::...` is reserved for attributes deliberately shipped by the Bro toolchain.
+
+For durability, the Xiron provider is responsible for converting the annotated async function into its supported durable execution/state-machine representation. It must validate that values crossing suspension points can be serialized, define checkpoint and replay behavior, enforce idempotency or recorded outcomes for external effects, and declare the persistence capability it needs. The `store` and `key` arguments identify host-configured durability state; they do not grant storage access themselves. If a function cannot satisfy the provider's durable contract, compilation must fail with a source-located diagnostic. Bro verifies the provider's typed IR contribution and effects; Xiron supplies the actual durability engine and recovery implementation.
 
 Attributes are the preferred first-edition extension mechanism. They let a package add declaration-specific behavior without adding ambiguous new grammar keywords or changing every project. A future grammar-extension API may add truly necessary syntax, but it is not part of the simple first-edition package workflow.
 
