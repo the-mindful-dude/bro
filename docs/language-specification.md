@@ -191,7 +191,7 @@ public trait UserRepository {
 The semantic distinction is deliberate. Struct and class construction each use one nominal type literal with named fields; a struct literal creates a value, while a class literal creates a new identity-bearing instance through the selected allocator. Construction does not introduce a second method syntax.
 
 - struct is a value type. Values move by default; a type is Copy only when its fields and declared semantics make bitwise/value copying safe. Copy must never be inferred merely because a struct is small.
-- class is an identity type. Two references to the same instance refer to one object identity. Ownership of the instance is still explicit and statically checked; class does not imply garbage collection.
+- class is an identity type. Two references to the same instance refer to one object identity. Ownership of the instance is still explicit and statically checked; class does not imply garbage collection. A class instance is not automatically thread-safe: cross-thread ownership and shared access still require Send/Sync guarantees.
 - enum is a closed, exhaustively matched sum type. Adding a public variant is a compatibility change.
 - trait describes behavior and constraints. Implementations are explicit and can be statically or dynamically dispatched.
 
@@ -274,9 +274,10 @@ Bro should adopt an ownership model with compile-time move, borrow, and lifetime
 5. Safe code cannot create dangling references, use-after-free, double-free, data races, or aliasing violations.
 6. Copy is opt-in through a compiler-checked trait. Clone is explicit and may allocate.
 7. Shared ownership uses explicit containers such as Arc<T>; shared mutation requires a synchronization type such as Mutex<T>, RwLock<T>, or an atomic primitive.
-8. Raw pointers and operations that can violate memory invariants require an unsafe block and an auditable unsafe boundary.
+8. Send marks values whose ownership can safely move between scheduler threads. Sync marks values whose shared references can safely cross threads. The compiler derives these properties only when the complete type and its invariants permit it; an unsafe manual implementation is an audited unsafe boundary.
+9. Raw pointers and operations that can violate memory invariants require an unsafe block and an auditable unsafe boundary.
 
-The core model does not require a tracing garbage collector. Allocation placement and allocator choice are implementation details unless a type explicitly declares a stable layout/ABI contract. The language must not promise that a value lives on the stack merely because it is a struct.
+The core model does not require a tracing garbage collector. Owned values are dropped deterministically when their ownership scope ends, subject to explicit moves and borrows. Allocation placement and allocator choice are implementation details unless a type explicitly declares a stable layout/ABI contract. The language must not promise that a value lives on the stack merely because it is a struct. Struct and class field layout is not a stable cross-engine ABI by default; foreign interfaces require an explicit, versioned layout contract.
 
 Allocators and memory pools are replaceable host services. Changing an allocator may change performance and allocation behavior, but it must not invalidate ownership, drop, aliasing, or observable-value semantics. Fallible allocation APIs must return typed failures where recovery is meaningful; unrecoverable process-wide memory exhaustion remains a host limitation.
 
@@ -327,6 +328,8 @@ public async fn load_dashboard(id: UserId) -> Result<Dashboard, DashboardError> 
 ~~~
 
 A task_group owns every child spawned inside it. The group joins children before leaving scope. Parent cancellation propagates to children. A child failure cancels siblings according to the group's fail-fast policy, and the group does not return while children are still accessing scoped data. Detached work requires an explicitly granted host capability and is not part of ordinary safe concurrency.
+
+Every task spawned into a task_group must be Send so a compatible scheduler may run it on another worker thread. Values shared by reference across threads must be Sync. Arc<T> is shareable across threads only when T satisfies Sync. A scheduler cannot bypass these compile-time requirements. Child tasks are joined by the owning group and cannot outlive borrowed values from that group.
 
 The exact aggregate error rules and failure precedence must be defined so that different schedulers return the same observable result.
 
