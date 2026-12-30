@@ -30,6 +30,20 @@ A declarative package manifest may describe language metadata and dependencies, 
 
 Do not promise a stable Rust dynamic-library ABI in v1 until symbol stability, dependency isolation, versioning, and unload behavior have been designed.
 
+## General-purpose Bro language extension contract
+
+The proposed first general-purpose Bro language is specified in [the language specification](../language-specification.md). Its company extension model builds on the existing descriptor, immutable profile, and explicit replacement foundations, but the grammar and semantic extension hooks below are future work.
+
+A package profile must pin exact language edition, syntax and semantic profile versions, syntax-extension identities, dialect versions, and semantic adapter versions. Resolve the complete profile before lexing or parsing and make it immutable for the compilation. IDE analysis, formatting, diagnostics, lowering, compiler selection, and execution must all use the same resolved profile.
+
+Syntax extensions may contribute non-conflicting keywords and grammar productions. They must emit a declared AST node or lower into the canonical typed AST. Keyword collisions, ambiguous productions, missing dependencies, and incompatible extension versions are hard diagnostics. Registration order never resolves a conflict. Core keywords cannot be silently claimed by an extension.
+
+A company may replace the lowering or implementation policy for bindings, structs, classes, or standard-library operations through a named semantic adapter. The adapter must preserve the core verifier's static typing, ownership/borrowing, effect, and safety invariants. A change that deliberately alters the meaning of a core construct requires a different named and versioned language profile; the profile identity must be included in build provenance and visible in tooling.
+
+Compiler backends, ProgramEngines, schedulers, allocators, and host services are independent implementation choices. Compatible replacements preserve the selected language profile's observable contract. They are selected by the trusted build/deployment host, not by vendor-specific keywords in source.
+
+The initial extension implementation may compile native Rust packages into the host. Any later Wasm or out-of-process protocol must specify sandboxing, capability grants, memory/resource quotas, cancellation, version negotiation, and error transport. No extension may grant itself runtime authority by being imported or parsed.
+
 ## Existing implementation
 
 The current `language` crate contains Bro's source lexer, parser, semantic service, completion and hover APIs, versioned frontend registry, immutable profiles, optional ProgramIR lowering contract, dialect dependency resolution, and the transitional composition/compiler backend contracts. It is the first built-in command-language frontend, not yet an independently packaged general-purpose language.
