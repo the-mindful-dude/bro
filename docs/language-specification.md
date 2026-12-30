@@ -494,6 +494,25 @@ Extensions are versioned and registered through an immutable compilation profile
 
 Extensions may add company-specific syntax after it has been declared and version-pinned. A syntax extension is loaded before parsing from the resolved package profile; it is not discovered by executing source text. Keyword collisions are errors, never last-registration-wins behavior.
 
+For example, a company can add a `workflow` construct without changing Bro's default grammar for other projects:
+
+~~~toml
+[language]
+edition = "1"
+profile = "company.acme@2"
+syntax_extensions = ["company.workflow@1"]
+~~~
+
+~~~bro
+workflow {
+    for job in @jobs {
+        @queue.dispatch(@job).await?;
+    }
+}
+~~~
+
+The extension package owns the grammar contribution, AST node, diagnostics, and verified IR lowering. The same profile identifier and extension versions must be used by the compiler, editor, build, and execution host. The TOML keys above are a proposed manifest shape, not a currently implemented configuration schema.
+
 ### 9.3 Overriding an existing construct
 
 Bro distinguishes an implementation replacement from a semantic override:
@@ -503,7 +522,18 @@ Bro distinguishes an implementation replacement from a semantic override:
 
 A company may replace the default binding-lowering policy, class object layout, struct representation, or selected standard implementation through a versioned adapter. The adapter must still pass the core verifier for type correctness, ownership, effects, and safety. If the company wants different source meaning, that is a new profile rather than a hidden global patch.
 
-A custom profile may deliberately provide a different declaration or object model while leaving the source text unchanged. The active profile must be visible in IDEs, diagnostics, builds, artifacts, and deployment records. An engine must never guess which override was intended.
+A custom profile may deliberately provide a different declaration or object model while leaving the source text unchanged. For example, the same `user = @load_user(@user_id)?;` source may use a company binding policy, while `class UserService { ... }` may use a company object-layout adapter:
+
+~~~toml
+[language.semantic_overrides]
+binding = "company.binding-policy@2"
+struct = "company.struct-layout@1"
+class = "company.class-runtime@3"
+~~~
+
+This is an illustrative profile declaration, not an implemented manifest schema. The profile must pin those adapters and declare which semantics they preserve or replace. An implementation-only replacement must keep the selected source semantics. A semantic change requires a new named profile and explicit compatibility boundary.
+
+The active profile must be visible in IDEs, diagnostics, builds, artifacts, and deployment records. An engine must never guess which override was intended.
 
 There is no monkey-patching of already compiled symbols, no mutable global parser registry, and no silent replacement based on load order. Conflicting extension providers require an explicit override mapping or fail resolution.
 
