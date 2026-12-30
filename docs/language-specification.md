@@ -92,9 +92,22 @@ trait_implementation := "impl" generic_params? type "for" type "{" methods "}"
 type_alias := visibility "type" identifier generic_params? "=" type ";"
 constant := visibility "const" identifier ":" type "=" expression ";"
 module := "mod" identifier ";"
+parameters := "(" (receiver ",")? parameter_list? ")"
+receiver := "self" | "&" "self" | "&" "mut" "self"
+parameter := identifier ":" type
 import := "use" path ("as" identifier)? ";"
 reference := "@" value_path
-constraint: a binding must have a type or initializer; public signatures have explicit types
+await_expression := postfix_expression ".await"
+if_expression := "if" expression block ("else" block)?
+for_statement := "for" identifier "in" expression block
+loop_statement := "loop" block
+match_expression := "match" expression "{" match_arm+ "}"
+match_arm := pattern ("if" expression)? "=>" expression ","?
+select_expression := "select" "{" select_arm+ "}"
+select_arm := pattern "=" expression "=>" expression ","?
+task_group := "task_group" block
+spawn_expression := "spawn" expression
+constraint: a binding must have a type or initializer; public signatures have explicit types; receiver is valid only in impl methods
 ~~~
 
 There is no let, var, const-as-a-local-variable, set, or alternate declaration spelling. const is reserved for compile-time constants and static immutable data.
@@ -495,7 +508,7 @@ public struct User {
 }
 ~~~
 
-Imports are static and resolved at build time. The first edition uses explicit imports; wildcard imports are excluded to keep name provenance and API review clear. An import alias, if supported, has one form: use path as alias;. Runtime dynamic module loading is a host facility, not source import syntax.
+Imports are static and resolved at build time. The first edition uses explicit imports; wildcard imports are excluded to keep name provenance and API review clear. An import alias has one form: `use path as alias;`. Runtime dynamic module loading is a host facility, not source import syntax.
 
 Module declarations form the source tree. Symbol visibility is checked independently. Cyclic module initialization is not supported; modules should contain declarations and explicit functions, not side-effectful top-level execution.
 
