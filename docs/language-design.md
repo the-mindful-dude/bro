@@ -75,6 +75,9 @@ for user in &users {
 for user in &mut users {
     user.refresh();
 }
+
+updated_user = users.get(index)?.with_email(new_email)?;
+users.set(index, updated_user)?;
 ~~~
 
 An indexed read returns an optional reference. Checked writes use methods such as `set(index, value)`; no special sequence-reference sigil is needed.
