@@ -32,12 +32,13 @@ Identifiers use snake_case for values and functions, PascalCase for types and tr
 A declaration is written with the name first. A type annotation is optional when the initializer has one unambiguous static type.
 
 ~~~bro
-user = @load_user(user_id)?;
-user: User = @load_user(user_id)?;
+user = @load_user(@user_id)?;
+user: User = @load_user(@user_id)?;
 user: User;
+@user = @load_user(@user_id)?;
 
 mut retries: U32 = 0;
-@retries += 1;
+@retries = (@retries + 1)?;
 ~~~
 
 The three user binding forms are the same declaration grammar:
@@ -53,6 +54,7 @@ Bindings are immutable by default. The mut modifier is required for reassignment
 Assignment to an existing binding uses its reference:
 
 ~~~bro
+mut user: User = @load_user(@user_id)?;
 @user = @replacement_user;
 @retries = 0;
 ~~~
@@ -61,7 +63,7 @@ The @ prefix marks a reference to an existing value, function, or value member. 
 
 ~~~bro
 @user.name
-@users[index]
+@users[@index]
 @service.create_user(@input)
 @orders.filter(|order| @order.total > 100)
 @company::billing::calculate(@amount)
@@ -138,7 +140,7 @@ public async fn find_user(
     id: UserId,
     repository: &dyn UserRepository
 ) -> Result<Option<User>, RepositoryError> {
-    @repository.find(id).await
+    @repository.find(@id).await
 }
 ~~~
 
@@ -166,7 +168,7 @@ public enum UserState {
 }
 
 public trait UserRepository {
-    public async fn find(id: UserId) -> Result<Option<User>, RepositoryError>;
+    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError>;
 }
 ~~~
 
@@ -187,15 +189,15 @@ impl UserService {
         UserService { repository: @repository }
     }
 
-    public async fn get(id: UserId) -> Result<Option<User>, RepositoryError> {
-        @self.repository.find(id).await
+    public async fn get(&self, id: UserId) -> Result<Option<User>, RepositoryError> {
+        @self.repository.find(@id).await
     }
 }
 
 impl UserRepository for SqlUserRepository {
-    public async fn find(id: UserId) -> Result<Option<User>, RepositoryError> {
+    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError> {
         // The database adapter supplies this implementation.
-        @self.query_user(id).await
+        @self.query_user(@id).await
     }
 }
 ~~~
@@ -221,11 +223,11 @@ Bro has no null literal, null reference, nil alias, or nullable pointer in safe 
 Option<T> represents a value that may be absent:
 
 ~~~bro
-user: Option<User> = @repository.find(id).await?;
+user: Option<User> = @repository.find(@id).await?;
 
 match @user {
     Some(user) => @send_welcome(@user).await?,
-    None => @log_missing_user(id),
+    None => @log_missing_user(@id),
 }
 ~~~
 
@@ -274,8 +276,8 @@ public async fn load_profile(
     users: &dyn UserRepository,
     settings: &dyn SettingsRepository
 ) -> Result<Profile, ProfileError> {
-    user = @users.find(id).await?.ok_or(ProfileError::UserMissing)?;
-    preferences = @settings.load(id).await?;
+    user = @users.find(@id).await?.ok_or(ProfileError::UserMissing)?;
+    preferences = @settings.load(@id).await?;
     Profile {
         user: @user,
         preferences: @preferences,
@@ -294,8 +296,8 @@ Bro uses scoped child tasks rather than unmanaged goroutines or implicit backgro
 ~~~bro
 public async fn load_dashboard(id: UserId) -> Result<Dashboard, DashboardError> {
     task_group {
-        user_task = spawn @load_user(id);
-        orders_task = spawn @load_orders(id);
+        user_task = spawn @load_user(@id);
+        orders_task = spawn @load_orders(@id);
 
         user = (await @user_task)?;
         orders = (await @orders_task)?;
@@ -314,7 +316,15 @@ The exact aggregate error rules and failure precedence must be defined so that d
 
 ### 6.3 Channels and coordination
 
-Channels are typed, multi-producer/multi-consumer communication primitives. A channel has a finite capacity; capacity zero means rendezvous. There is no implicit unbounded queue.
+Channels are typed, multi-producer/multi-consumer communication primitives. A channel has a finite capacity; capacity zero means rendezvous. There is no implicit unbounded queue. Channel::new(capacity) creates the channel; sender() and receiver() return typed endpoints. Cloned endpoints participate in the same bounded channel. Receiving returns Option<T> and becomes None only after all senders close or are dropped.
+
+~~~bro
+channel: Channel<Job> = @Channel::new(128);
+sender = @channel.sender();
+receiver = @channel.receiver();
+@sender.send(@job).await?;
+@sender.close();
+~~~
 
 ~~~bro
 public async fn worker(receiver: Receiver<Job>) -> Result<Unit, WorkerError> {
@@ -647,21 +657,21 @@ public async fn main(args: [Text]) -> Result<Unit, CliError> {
 ### Concurrent processing
 
 ~~~bro
-public async fn process_batch(
-    jobs: [Job],
-    worker_count: Usize
-) -> Result<[JobResult], BatchError> {
+public async fn process_batch(jobs: [Job]) -> Result<[JobResult], BatchError> {
     task_group {
-        results = Channel::new(128);
-        workers = [];
+        mut tasks: [Task<Result<JobResult, BatchError>>] = [];
 
-        for index in 0..@worker_count {
-            worker = spawn @run_worker(index, @jobs, @results.sender());
-            @workers.push(@worker);
+        for job in &@jobs {
+            @tasks.push(spawn @process_job(@job));
         }
 
-        @results.sender().close();
-        @collect_results(@results.receiver(), @workers).await?
+        mut results: [JobResult] = [];
+        for task in @tasks {
+            result = (await @task)?;
+            @results.push(@result);
+        }
+
+        @results
     }
 }
 ~~~
