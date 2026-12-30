@@ -6,7 +6,13 @@ A compiler backend is an implementation of a declared language/IR-to-artifact co
 
 The current composition IR exposes a CompilerBackend trait and a registry that can register or replace a backend for a component language. It preflights language support, target support, and both participating backends' support for cross-language boundaries. It returns per-component backend identities and opaque artifacts.
 
-This is a real dispatch and compatibility boundary, but it is not yet a full build system. The registry currently stores one backend per language, compiles each component in isolation, and leaves linking, packaging, caching, and execution to the host. Existing composition tests use test backends; they prove the contract, not production Rust/Go/C compiler adapters.
+This is a real composition-level dispatch contract, but it is not yet the semantic ProgramIR compiler path or a full build system. The registry currently stores one backend per language, compiles each component in isolation, and leaves linking, packaging, caching, and execution to the host. Existing composition tests use test backends; they prove registration, preflight, dispatch, and artifact-envelope contracts—not production Rust/Go/C compiler adapters.
+
+## Missing ProgramIR bridge
+
+The current backend trait accepts the composition-level `CompilationUnit`. That type contains per-component source text and interfaces; it is not the verified `ProgramModule` defined by `crates/ir`. No production adapter currently transforms verified ProgramIR into a backend input. The IR pass manager is also distinct from a compiler target-lowering pipeline.
+
+Before claiming that Bro compiles a language program, the compiler package must define a versioned input contract for verified ProgramIR and supported dialects, preserve provenance, preflight compatibility, and invoke at least one real toolchain adapter. The full path needs a test that starts with source, passes through a real frontend and verified IR, produces a real artifact, and can be repeated with a compatible replacement backend.
 
 ## Backend descriptor
 

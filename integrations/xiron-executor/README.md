@@ -69,7 +69,7 @@ Run cargo test -p xiron-executor.
 
 Xiron is actively developed and its public and internal contracts may change. Treat the `dev` links below as implementation references, not immutable dependencies; update only this integration crate when adapting to protocol changes. Bro core contracts must remain independent.
 
-Reference: [Xiron repository](https://github.com/xiron-runtime/xiron), [Xiron dev branch](https://github.com/xiron-runtime/xiron/tree/dev), [Executor protocol on dev](https://github.com/xiron-runtime/xiron/blob/dev/shared/protocol/executor/v1/executor.proto), [Go Executor SDK on dev](https://github.com/xiron-runtime/xiron/tree/dev/packages/executor-sdks/golang), [durable execution architecture on dev](https://github.com/xiron-runtime/xiron/blob/dev/docs/ARCHITECTURE.md).
+Reference: [Xiron repository](https://github.com/xiron-runtime/xiron). Verify protocol and SDK assumptions against the exact upstream versions pinned by this integration whenever those dependencies are upgraded.
 
 
 ## Protocol negotiation and feature contract

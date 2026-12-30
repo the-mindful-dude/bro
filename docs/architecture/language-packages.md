@@ -20,7 +20,7 @@ The language package also owns a serializable `CommandSchema` and deterministic 
 
 `LanguageRegistry` rejects duplicate registrations by default and exposes replacement as a separate explicit operation. Resolving requested languages checks exact syntax and semantic dependency versions, detects missing dependencies and dependency cycles, and produces a deterministic `LanguageProfile`. A profile is an immutable snapshot of selected frontend references; resolving another project's profile does not mutate it or the registry.
 
-The frontend contract now exposes lexer, parser, and AST hooks independently of the built-in service implementation. Semantic analysis, completion, and hover remain available through the same interface. IR lowering is still a planned extension and must be added without forcing all languages to use the built-in Bro parser.
+The frontend contract exposes lexer, parser, AST, semantic analysis, completion, hover, and an optional lowering hook independently of the built-in service implementation. A frontend that implements lowering returns a Bro `ProgramModule`; `LanguageProfile::lower` verifies it before exposing it. The built-in command frontend intentionally does not claim general-purpose lowering.
 
 ## Extension model
 
@@ -32,7 +32,7 @@ Do not promise a stable Rust dynamic-library ABI in v1 until symbol stability, d
 
 ## Existing implementation
 
-The current bro-language crate contains Bro's source lexer, parser, semantic service, completion and hover APIs, and composition IR/compiler backend contracts. It is the first language implementation, not yet a general language package registry.
+The current `language` crate contains Bro's source lexer, parser, semantic service, completion and hover APIs, versioned frontend registry, immutable profiles, optional ProgramIR lowering contract, dialect dependency resolution, and the transitional composition/compiler backend contracts. It is the first built-in command-language frontend, not yet an independently packaged general-purpose language.
 
 The primary execution path now passes the language-produced `CommandInvocation` into the application adapter. Create, copy, move, delete, find, list, and write build provider-neutral `OperationRequest` values from that invocation; they no longer derive execution arguments from Clap's command structs. Clap remains the terminal compatibility decoder for global process options and currently unmigrated nested commands such as restore/recover/config/env. Batch copy, explicit resource-kind intent, discovery, and search are covered by invocation-driven integration tests. This is a staged migration: command-specific AST variants and complete removal of the legacy Clap execution fallback remain open. See [Command language and execution flow](command-flow.md) for the complete current command path and supported terminal forms.
 
@@ -49,3 +49,9 @@ Command options may declare validated default values. An omitted option with a d
 ## Invocation-driven host execution
 
 The primary execution path passes the language-produced `CommandInvocation` into the application adapter. Create, copy, move, delete, find, list, and write build provider-neutral `OperationRequest` values from that invocation; they no longer derive execution arguments from Clap's command structs. Clap remains the terminal compatibility decoder for global process options and currently unmigrated nested commands such as restore, recover, config, and env. Batch copy, explicit resource-kind intent, discovery, and search are covered by invocation-driven integration tests. This is a staged migration: command-specific AST variants and complete removal of the legacy Clap execution fallback remain open.
+
+## Dialect dependency resolution and lowering
+
+The `LanguageRegistry` owns a host-supplied `DialectRegistry`. Hosts register versioned dialect descriptors explicitly. Each language descriptor may require exact dialect contract versions; resolving a language profile fails on a missing or mismatched dialect rather than guessing compatibility. The immutable profile carries the selected dialect registry into `lower`, and the profile verifies the frontend's ProgramIR against those contracts.
+
+This does not make every dialect operation portable automatically. A frontend must preserve its own semantics, a pass must declare the dialect versions it needs and produces, and a backend must eventually declare which verified dialects it can consume or lower. Custom dialect types, verifier callbacks, interfaces, conversion rules, and semantic effect inference remain future work.

@@ -5,35 +5,44 @@
 
 ## Why Bro exists
 
-Software languages and the systems that implement them are often tied together more closely than they need to be. A team may choose a language because of its compiler, runtime, ecosystem, or current implementation. When a better implementation becomes available, adopting it can require a costly migration even when the language still expresses the software clearly.
+A programming language should not be permanently tied to the compiler, runtime, or implementation that happens to execute it today. When a better implementation becomes available, teams should be able to change that implementation without rewriting a program whose language and meaning have not changed.
 
-Bro exists to separate those decisions.
+Bro exists to make that separation practical. It owns language-facing contracts and a common semantic representation; compiler implementations and execution hosts sit behind replaceable interfaces.
 
-Bro is being built as an independent platform for defining languages and building the infrastructure around them. A language should describe a program and define what that program means. The compiler, execution engine, and host environment should be replaceable implementations of clearly defined contracts rather than permanent dependencies of the language itself.
+The user-facing language should remain deliberately simple: readable, compact, and close to plain English where that improves clarity. It should use a small, consistent grammar rather than require users to learn layers of punctuation and ceremony. "Plain English-like" does not mean arbitrary natural-language interpretation. Bro source must remain deterministic, statically analyzable, diagnosable, and versionable.
 
-## What Bro aims to provide
+## The platform
 
-Bro lets language authors build independent frontends while sharing a common foundation for semantic representation and verification; transformation, compiler integration, and broader tooling are being implemented against those contracts.
+Bro is being built around independent responsibilities:
 
-The foundation is a common intermediate representation implemented and owned by Bro. Its initial schema-1 implementation defines modules, functions, typed SSA values, basic blocks, primitive operations, control-flow edges, and source spans, with a verifier and versioned serialization. The IR is deliberately bounded: effects, dialect interfaces, richer types, and transformation contracts are the next extensions. Language frontends have an optional lowering contract, and the language profile verifies emitted IR before downstream compiler work. Compiler backends will declare which representations and semantics they support and produce identified artifacts. Hosts will choose the appropriate execution mechanism.
+- **Languages and frontends** own their syntax, AST, semantic analysis, diagnostics, editor services, and optional lowering into Bro's semantic representation.
+- **ProgramIR** is Bro-owned, typed, versioned, serializable, and verified. Its current schema-1 implementation includes typed SSA, control flow, namespaced dialect operations, declared effects, and source provenance.
+- **IR transformations** run through a deterministic pass manager. Each pass declares a versioned contract; the manager verifies input and candidate output before accepting a transformation. A same-block constant-folding pass is implemented.
+- **Composition** describes how independently authored units connect. It is distinct from the operations and semantics inside each program.
+- **Compiler backends** are intended to be replaceable implementations that produce identified artifacts, not launch them.
+- **Execution engines and hosts** choose how resource plans or future compiled programs are executed. The existing resource-plan engine is not a general-purpose program runtime.
 
-This separation is intended to make implementation replacement practical without pretending that different compilers are automatically equivalent. Semantic versions, supported features, interfaces, targets, and conformance evidence must establish compatibility. Unsupported behavior must fail clearly rather than disappear during compilation.
+These are real foundations, not a claim that the full pipeline is complete. The built-in command frontend does not yet lower general-purpose programs. The current composition-level compiler interface is not yet connected to `ProgramModule`; the repository has no production compiler backend or general-purpose `ProgramEngine`. Those are explicit remaining engineering tasks. See the [architecture overview](docs/architecture/README.md) and [common IR design](docs/architecture/common-ir.md).
 
-Bro is not intended to be a wrapper around an existing compiler framework or runtime. External tools can be integrated when they are useful, but the language infrastructure and common representation must be real Bro implementations with their own contracts and tests.
+## The language should stay simple
 
-## A practical application
+The present CLI offers a small, task-oriented command language for resources. The longer-term general-purpose language design should reuse the same principle: express intent with a small number of readable constructs, make effects visible, and keep implementation choices out of source files.
 
-Bro also provides a command line application for resource oriented operations such as creating, copying, finding, listing, and managing files and directories. This is a useful application of the platform and a real product in its own right. It is not the boundary of what Bro is intended to become.
+For the proposed direction, see [Bro language design: simple source, replaceable implementations](docs/language-design.md). That document separates syntax users can run today from illustrative syntax for the future general-purpose language.
+
+## A practical application today
+
+Bro also provides a command-line application for resource-oriented operations such as creating, copying, finding, listing, writing, and managing files and directories. This is a useful application of the platform, not the limit of what Bro is intended to become.
 
 ~~~bash
-bro create main.ts packages/
-bro copy src/ resource/
-bro find file README.md ./src/
-bro list . where type = file and extension = rs
+bro create file notes/today.txt
+bro write notes/today.txt --content "Review the release plan"
+bro find file README.md .
+bro list . where type = file and extension = rs and sort name asc and take 10
+bro copy notes/today.txt archive/today.txt
 ~~~
 
-
-The CLI uses a provider abstraction rather than embedding filesystem behavior in its command semantics. The filesystem provider remains the default. An optional persistent SQLite provider can be selected through configuration:
+The CLI uses provider-neutral resource requests and a replaceable execution engine. The filesystem provider remains the default. An optional persistent SQLite provider can be selected through configuration:
 
 ~~~bash
 bro config set provider.backend sqlite
@@ -42,9 +51,9 @@ bro create file records/main.json
 bro list .
 ~~~
 
-The SQLite backend persists resource descriptors and payloads and transactionally records mutation idempotency and fencing state. Provider capability checks prevent unsupported operations from silently falling back to another backend. Filesystem-specific `recover` and `restore` commands remain filesystem-scoped; the provider-neutral recovery service is a separate host integration surface.
+The SQLite backend persists resource descriptors and payloads and transactionally records mutation idempotency and fencing state. Provider capability checks prevent unsupported operations from silently falling back to another backend. Filesystem-specific `recover` and `restore` commands remain filesystem-scoped; provider-neutral recovery services are separate host integration surfaces.
 
-See the [CLI reference](docs/CLI.md) and [command documentation](docs/commands/README.md).
+See the [CLI reference](docs/CLI.md), [command documentation](docs/commands/README.md), and [language design document](docs/language-design.md).
 
 ## Development
 

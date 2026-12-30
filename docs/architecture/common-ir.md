@@ -79,7 +79,7 @@ The target `composition` package owns component graphs, ports, bindings, depende
 
 ## Lowering and verification
 
-The current `ir` package owns a first verified pass manager and a constant-folding pass. Each pass has a stable ID/version and required/produced dialect versions. The manager verifies input, runs passes in registration order against isolated candidates, verifies each candidate, and only then commits it to the next stage. The target `compiler` package can later own broader target lowering and artifact orchestration; it must reuse these contracts rather than duplicate them.
+The current `ir` package owns a verified transformation pass manager and a constant-folding pass. Each pass has a stable ID/version and required/produced dialect versions. The manager verifies input, runs passes in registration order against isolated candidates, verifies each candidate, and only then commits it to the next stage. This is an IR transformation pipeline; it is not yet the compiler's target-lowering or code-generation pipeline. The target `compiler` package can later own those broader stages and artifact orchestration; it must reuse these contracts rather than duplicate them.
 
 A pipeline must fail when it encounters unhandled semantics, missing conversions, invalid interfaces, or unsupported target requirements. It must not emit a partially meaningful artifact.
 
@@ -92,6 +92,14 @@ A port name and scalar type alone do not establish interoperability. Cross langu
 ## Frontend lowering boundary
 
 `LanguageFrontend::lower` is the optional source-to-ProgramIR contract. A frontend that cannot preserve its source semantics must return an explicit unsupported error; it must not fabricate a partial module. `LanguageProfile::lower` invokes the selected frontend and runs the IR verifier before returning the module. The built-in Bro command frontend currently does not implement general-purpose lowering, while independent frontends can implement the hook. This keeps command-language support honest and establishes the same target contract for future general-purpose languages.
+
+## Current compiler integration gap
+
+The semantic IR and the initial compiler-backend interface are not connected end to end yet. The current `CompilerBackend` contract in `language::ir` accepts a composition-level `CompilationUnit`, whose components carry source text and declared ports. It does not accept a verified `ProgramModule` from the independent `ir` crate.
+
+Therefore, the repository currently has a real semantic IR, verifier, dialect registry, and IR transformation pass manager, plus a separate composition/compiler dispatch prototype. It does not yet have a production path that lowers a general-purpose language into `ProgramModule`, transforms it, and supplies that verified module to a real compiler backend. Do not describe the existing composition compiler tests as proof of ProgramIR compilation.
+
+The required next step is a deliberate, versioned compiler input contract over verified ProgramIR (and any explicitly supported composition metadata), followed by a real backend and end-to-end conformance test. Do not solve this by making composition source text masquerade as semantic IR.
 
 ## Package extraction rule
 

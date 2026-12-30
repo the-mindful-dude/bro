@@ -21,9 +21,8 @@ bro/
 │   ├── execution/
 │   ├── filesystem/
 │   ├── filesystem-journal/       # optional move-recovery persistence adapter
-│   ├── ir/                       # typed semantic ProgramIR and verifier
+│   ├── ir/                       # typed ProgramIR, dialects, effects, passes
 │   ├── language/
-│   ├── ir/                   # typed semantic ProgramIR and verifier
 │   ├── platform/
 │   ├── provider/
 │   └── resource/
@@ -77,7 +76,7 @@ It does not own a specific downstream compiler toolchain, common IR internals, r
 
 ### ir
 
-Owns the implemented v1 semantic subset: versioned modules, function signatures, typed SSA values, basic blocks, constants, arithmetic/equality/direct calls, explicit branch and return terminators, source spans, JSON serialization, and deterministic verification. The current subset is intentionally not a complete universal IR. The next extensions are effects, dialect interfaces, richer types, regions, imports, and transformation provenance.
+Owns the implemented v1 semantic subset: versioned modules, function signatures, typed SSA values, basic blocks, constants, arithmetic/equality/direct calls, explicit branch and return terminators, source spans, JSON serialization, and deterministic verification. The current subset is intentionally not a complete universal IR. The remaining extensions include effect inference/polymorphism, richer types and custom type contracts, regions, imports, dialect conversion, and source-map preservation through transformations.
 
 It must be a real Bro owned representation, not a type alias or wrapper around LLVM IR, MLIR, Xiron types, or a downstream runtime model. It must not parse source text, invoke compilers, execute programs, or own application policy.
 
@@ -89,7 +88,7 @@ It does not own frontend grammar, general semantic operations, compiler toolchai
 
 ### compiler
 
-The target owner of compiler infrastructure: verified IR input, lowering pass contracts and manager, backend descriptors and registry, target and feature negotiation, diagnostics, artifact metadata, and reproducible build provenance.
+The target owner of compiler infrastructure: verified ProgramIR input, target-lowering contracts and passes, backend descriptors and registry, target and feature negotiation, diagnostics, artifact metadata, and reproducible build provenance. The general IR transformation pass manager remains owned by `ir`.
 
 It does not own source language syntax, IR definitions, artifact execution, provider operations, or scheduling. Backends produce artifacts. They do not launch them.
 

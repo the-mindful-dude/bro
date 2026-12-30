@@ -1,8 +1,12 @@
 # Bro v1 — Engineering Roadmap
 
+## Current verification status — 30 December 2026
+
+The most recent recorded CI attempt did not pass the Rust workspace check. Compilation stops in `crates/ir`: `PassPipelineOutput` derives `Eq`, but its `ProgramModule` field only implements `PartialEq` (the IR contains floating-point values). Remove the inappropriate `Eq` requirement or define a justified equality contract, add a regression check, and rerun the full workflow. The Xiron Go host bridge build/tests and shell syntax checks passed in that attempt. Clippy, Rust tests, and documentation tests were skipped because the initial Rust check failed. Do not treat the branch as release-green until the complete check sequence passes.
+
 Bro v1 establishes Bro as a real, independently implemented language and program infrastructure platform. It is not a wrapper around LLVM, MLIR, Xiron, or another runtime. External compiler toolchains may be integrated through explicit backends, but Bro owns its language contracts, frontend APIs, semantic IR, verification, transformation pipeline, registries, lowering contracts, and tooling.
 
-The governing design is [docs/architecture/README.md](../docs/architecture/README.md). The current and target package layouts are defined in [docs/architecture/workspace.md](../docs/architecture/workspace.md). Repository rules are in [AGENTS.md](../AGENTS.md).
+The governing design is [docs/architecture/README.md](../docs/architecture/README.md). The proposed user-facing syntax and readability goals are in [docs/language-design.md](../docs/language-design.md). The current and target package layouts are defined in [docs/architecture/workspace.md](../docs/architecture/workspace.md). Repository rules are in [AGENTS.md](../AGENTS.md).
 
 ## V1 foundation — Cargo workspace and boundaries
 
@@ -60,11 +64,21 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [ ] Prove CLI and editor analysis agree for the same source programs; nested action schemas now have source-analysis/token-parser parity coverage.
 - [ ] Keep parsing and analysis side-effect-free.
 
+## User-facing language direction
+
+- [x] Document the goal of a small, readable, plain-English-like but deterministic language grammar, with current CLI syntax separated from proposed general-purpose syntax.
+- [ ] Finalize the core general-purpose grammar and semantic contract before implementing a second language frontend.
+- [ ] Implement the first general-purpose frontend with source-aware diagnostics and a deliberately bounded feature set.
+- [ ] Lower that frontend into verified ProgramIR and prove its behavior through a real backend/engine path.
+
+Related issue: [#12](https://github.com/the-mindful-dude/bro/issues/12).
+
 ## Phase 2 — Language packages and isolated profiles
 
 Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
 
 - [x] Define a versioned LanguageDescriptor with identity, syntax version, semantic version, features, entry conventions, exact language dependencies, required dialect versions, and documentation.
+- [x] Add host-owned dialect registration to LanguageRegistry; resolve each frontend's exact required dialect versions and carry the selected registry in immutable language profiles.
 - [x] Extend LanguageFrontend with independent lexing, parsing, AST construction, and optional ProgramIR lowering hooks; LanguageProfile verifies lowered IR before exposing it. Explicit source-map interfaces remain open.
 - [x] Implement deterministic language registration, selection, duplicate conflict detection, explicit replacement, exact dependency compatibility checks, and cycle detection.
 - [x] Build immutable language profile snapshots so resolving one project's languages cannot mutate another project's selected frontend set.
@@ -72,7 +86,7 @@ Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
 - [ ] Define deterministic extension ordering and diagnostics for ambiguous grammar contributions.
 - [ ] Keep native Rust language implementations as the first extension mechanism; do not promise an unstable dynamic-library ABI.
 - [ ] Place the built-in Bro language implementation in its own language package when the frontend contract is stable.
-- [ ] Add a second independently implemented language to prove the platform is not hard-coded to the built-in CLI grammar.
+- [ ] Add a second independently implemented general-purpose language/frontend only after the proposed core grammar and ProgramIR lowering contract are coherent.
 
 ## Phase 3 — Real common IR, composition, dialects, and lowering
 
@@ -88,10 +102,11 @@ Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 - [x] Implement a deterministic pass manager with versioned pass descriptors, dialect preflight, and verification before and after every pass.
 - [x] Implement and test same-block integer/floating constant folding with schema-defined arithmetic semantics.
 - [ ] Implement dialect conversion interfaces, target lowering passes, and cross-dialect compatibility checks.
-- [ ] Define a namespaced dialect registry and explicit dialect dependencies.
-- [ ] Define dialect-owned operations, types, attributes, verifiers, and interfaces without allowing them to mutate core semantics.
+- [x] Define a namespaced, versioned dialect registry with explicit dependencies and exact contract-version matching.
+- [x] Define dialect-owned operation descriptors with exact operand/result types, typed required attributes, and declared effect requirements; reject unknown dialects, operations, versions, and attributes.
+- [ ] Add custom dialect types, verifier hooks, and operation interfaces without allowing extensions to mutate core semantics.
 - [x] Implement deterministic verification and diagnostics for IR modules, including function/block/function-wide SSA value identity, SSA use-before-definition, call signatures, branch argument types, terminators, return types, source spans, and explicit primitive equality rules.
-- [ ] Implement conversion/lowering passes with declared source and target dialect requirements.
+- [ ] Implement compiler-owned target lowering and dialect conversion passes with declared source and target dialect requirements. The existing verified IR pass manager is a transformation pipeline, not this compiler stage.
 - [ ] Reject unsupported semantics rather than silently dropping them.
 - [ ] Define module/package imports, symbol visibility, dependency constraints, and stable identity.
 - [ ] Define explicit interface schemas and versioned component contracts.
@@ -105,8 +120,8 @@ Related issues: [#8](https://github.com/the-mindful-dude/bro/issues/8), [#10](ht
 
 - [x] Define the initial compiler-backend contract that returns opaque artifacts and diagnostics without executing them.
 - [ ] Extract compiler-backend contracts and registry from language into compiler without coupling it to a specific toolchain.
-- [ ] Define a verified-IR input contract between ir and compiler.
-- [ ] Implement a deterministic lowering pass manager and backend capability negotiation.
+- [ ] Define and implement a verified-`ProgramModule` input contract between `ir` and `compiler`. The current composition backend contract still consumes `CompilationUnit` source components and is not this bridge.
+- [ ] Implement deterministic compiler target-lowering stages and backend capability negotiation. Do not duplicate the verified IR transformation manager already owned by `ir`.
 - [ ] Allow multiple implementations of one language and resolve them by explicit policy rather than a single backend-per-language map.
 - [ ] Require backend descriptors to declare semantic versions, features, dialects, targets, ABIs, and artifact formats.
 - [ ] Implement real optional toolchain adapters; never present a fake backend as a production compiler.
@@ -163,8 +178,7 @@ See [Xiron integration boundary](../docs/architecture/xiron-integration.md).
 
 ## Release gates
 
-Bro v1 is not ready to call complete until the workspace has no circular/private cross-crate dependencies; every package has documented ownership and public contracts; CLI and editor share one authoritative grammar; composition and semantic IR are separate real implementations; IR verification and lowering are implemented rather than described only; compiler and engine contracts remain separate and versioned; unsupported semantics fail explicitly; real end-to-end integrations exist; and formatting, compilation, Clippy, unit, integration, and documentation tests pass in CI.
-
+Bro v1 is not ready to call complete until the workspace has no circular/private cross-crate dependencies; every package has documented ownership and public contracts; CLI and editor share one authoritative grammar; composition and semantic IR are separate real implementations; verified ProgramIR transformations and a real source-to-IR lowering path exist; a real compiler consumes the verified IR; compiler and engine contracts remain separate and versioned; unsupported semantics fail explicitly; real end-to-end integrations exist; and formatting, compilation, Clippy, unit, integration, and documentation tests pass in CI.
 
 ## Xiron native Go host bridge
 - [x] Add a standalone Go module pinned to the same immutable Xiron upstream commit for the Go Executor SDK and shared contracts.
@@ -172,13 +186,11 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add host-capability feature intersection, request/suspend validation, nested request-value isolation, and race-enabled Go CI.
 - [ ] Implement a concrete Bridge transport between this Go host and the Rust XironExecutorSession (cgo or versioned IPC). Keep the Bridge interface stable and transport replaceable.
 
-
 ## Xiron Go/Rust local host transport
 - [x] Add a versioned JSON-lines IPC envelope for initialize, execute, cancel, health, shutdown, and error responses.
 - [x] Implement the Unix-only Rust XironIpcServer with session admission, request validation, per-request connections, cooperative cancellation control frames, and bounded graceful shutdown.
 - [x] Implement Go SocketBridge for the native SDK host, including protocol/request correlation, context cancellation frames, health, shutdown, and suspend/result mapping.
 - [x] Add Rust and Go transport contract tests; run Go race tests and Rust workspace checks in CI.
-
 
 ## Xiron host runtime bootstrap
 - [x] Add a Rust process-lifetime bootstrap that composes the injected ExecutionEngine, replaceable identity strategy, capability policy, Xiron session, and Unix IPC server.
@@ -186,26 +198,22 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add a Go SDK handler factory that constructs the Unix SocketBridge with matching cancellation configuration.
 - [x] Add end-to-end Go SDK to Rust host process tests in CI (separate host processes, real Unix socket, initialize/execute/health/shutdown).
 
-
 ## Xiron IPC operational hardening
 - [x] Bound JSON-lines frame reads before allocation and reject oversized Go requests before writing.
 - [x] Bound Go response decoding and honor request deadlines/cancellation even when cancellation is not negotiated.
 - [x] Refuse to unlink an active Unix socket; only remove stale socket nodes and preserve non-socket paths.
 - [x] Add real Unix-socket runtime bootstrap, readiness, shutdown, active-socket protection, and frame-limit tests.
 
-
 ## Xiron cross-language process integration
 - [x] Add a standalone Rust IPC host fixture using an injected test ExecutionEngine.
 - [x] Exercise the Go SDK host factory against the Rust fixture as a separate process over a real Unix socket.
 - [x] Verify initialize/feature negotiation, health, mutating execution/idempotency-key propagation, graceful shutdown, and process exit.
-
 
 ## Supervised Go/Rust production process lifecycle
 - [x] Add a Go process supervisor that starts the configured Rust IPC host and waits for its Unix socket readiness.
 - [x] Compose the supervisor with the native Xiron SDK handler so graceful SDK shutdown drains the bridge and waits for the Rust process to exit.
 - [x] Expose explicit child termination for abnormal SDK-host exits; keep provider/engine configuration in the supplied Rust command.
 - [x] Test socket readiness, early process exit, startup cancellation, bounded waits, and child reaping.
-
 
 ## Production Xiron host composition
 - [x] Add an injectable host builder that composes registered resource providers into ProviderExecutionEngine or accepts a custom ExecutionEngine.
@@ -214,7 +222,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Upgrade cross-language process test to execute a real MemoryProvider mutation and reconcile its committed idempotency status.
 - [x] Harden the native Go host lifecycle with single-flight initialization/shutdown, retryable timed-out drains, and configurable execution admission limits; verify overload rejection occurs before bridge dispatch.
 
-
 ## Runnable Xiron SDK worker composition
 - [x] Add a deployable Go executable that serves the pinned native Xiron SDK contract and supervises the Rust Bro IPC host.
 - [x] Separate Xiron's SDK gRPC socket/readiness environment from Bro's Go-to-Rust IPC socket.
@@ -222,13 +229,11 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Validate deployment configuration and build the executable in CI.
 - [x] Add a full process-level SDK gRPC client test covering initialize, execute, health, provider operation-status reconciliation, and graceful shutdown against the composed worker. CI also verifies the worker and supervised Rust process exit.
 
-
 ### Native Xiron gRPC worker process verification
 
 - [x] Start the production `bro-xiron-host` executable as a separate process with its supervised Rust host.
 - [x] Drive Initialize, feature negotiation, Health, real provider Create, committed operation-status reconciliation, and Shutdown through the pinned Xiron protobuf gRPC client.
 - [x] Verify graceful exit of both the SDK worker and supervised Rust child in CI.
-
 
 ### Xiron worker signal lifecycle
 
@@ -241,7 +246,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Corrected the process fixture launch contract: pass its required Rust IPC socket positional argument through `BRO_XIRON_RUST_ARGS`, matching the fixture's production-style host invocation.
 
-
 ### Xiron worker readiness lifecycle
 
 - [x] Remove stale SDK readiness markers before Rust/Go startup so supervisors cannot mistake a previous worker generation for a ready process.
@@ -249,7 +253,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Extend deployment configuration tests and the native process test to seed a stale marker and assert the SDK publishes a fresh empty marker.
 
 - [x] Normalize nil Xiron Initialize metadata to an empty object at the Go/Rust IPC boundary; protobuf permits omitted metadata while the Rust typed request requires a map. Add transport regression coverage.
-
 
 ### Xiron operational observability
 
@@ -264,7 +267,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Add a concurrency-safe JSON-lines event sink and wire it into the production Go worker on stderr; make event buffer capacity configurable with `BRO_XIRON_EVENT_BUFFER` and validate its value.
 - [x] Test structured event serialization, correlation fields, duration units, and writer error reporting.
-
 
 ### Xiron execution diagnostics
 
@@ -304,7 +306,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 
 - [x] Add a store-wide batch migration operation with per-record success/current/failure reporting; continue migrating independent records when one record is corrupt or unsupported.
 
-
 ### Filesystem journal maintenance
 
 - [x] Add read-only record inspection and verification with explicit current, migratable, unsupported, malformed, and invalid classifications.
@@ -314,7 +315,6 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add conservative backup retention with minimum-age grace, a mandatory retained backup, active-record verification, and directory synchronization.
 - [x] Test read-only inspection, preview behavior, backup enumeration, restore-and-remigrate roundtrip, and retention refusal for unverified active records.
 
-
 ### Storage-neutral journal maintenance integration
 
 - [x] Define execution-owned inspection, migration preview, backup inventory, restore, and retention result contracts with opaque adapter locators.
@@ -323,15 +323,12 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Implement the capability for `FilesystemMoveJournalStore` without leaking `PathBuf` into execution contracts.
 - [x] Test facade dispatch across inspect, verify, migration preview, backup inventory, restore, and retention; verify unsupported stores fail closed.
 
-
 - [x] Expose single-record and batch schema migration through the host maintenance facade with storage-neutral reports.
 - [x] Test facade migration outcomes for migrated, already-current, and corrupt records while confirming corrupt input is preserved.
-
 
 - [x] Add versioned maintenance capability discovery and advertise supported filesystem-journal operations.
 - [x] Make single-record migration idempotent for already-current journals while preserving missing/invalid-record errors.
 - [x] Test full capability advertisement, no-op migration, and empty capabilities for stores without maintenance support.
-
 
 - [x] Add operation-scoped journal inspection, current-schema verification, and migration preview methods to the host maintenance service.
 - [x] Test valid lookup, missing operation, non-current verification rejection, and targeted migration preview.
@@ -343,11 +340,9 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add bounded process-local operation audit history to the maintenance facade, queryable by operation ID without requiring an external sink; retain the injected sink as the host's durable audit integration point.
 - [x] Integrate the existing move recovery service into the maintenance facade with read-only single/all inspection and targeted/batch recovery, reusing provider reconciliation and journal cleanup semantics.
 
-
 ## Maintenance contract hardening
 
 - [x] Restore journal backups by the exact opaque backup identifier returned from backup inventory, scoped to the operation ID; do not select a snapshot by schema version alone.
-
 
 ### Multi-host recovery coordination
 
@@ -361,16 +356,12 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Add reusable provider fencing conformance checks covering initial execution, successor-generation replay, and stale-generation rejection; execute them against MemoryProvider.
 - [ ] Add a durable production provider that atomically persists fencing generations with resource mutations; the current MemoryProvider reference implementation is process-local.
 
-
 ### Provider restart-boundary conformance
 
 - [x] Add a reusable provider restart conformance harness that reconstructs the provider against the same backend between initial mutation and reconciliation.
 - [x] Require committed operation status and original output to survive reconstruction; require successor-generation replay and stale-generation rejection after restart.
 - [x] Add a regression test proving the process-local MemoryProvider correctly fails this durability gate rather than being mistaken for a persistent implementation.
 - [ ] Implement and run the suite against a production provider whose resource mutation, idempotency result, and fencing generation are committed atomically.
-
-Implementation: [503ab67](https://github.com/the-mindful-dude/bro/commit/503ab67b467d8820a565556dd4e4d1aa41929dd0), [1463751](https://github.com/the-mindful-dude/bro/commit/1463751ffaac8b66d998035c53cf6e07002db5a3), [1d941cd](https://github.com/the-mindful-dude/bro/commit/1d941cd53f7d69e8bc7a98586ac177f1eef8db3d). CI pending.
-
 
 ### Explicit provider guarantee durability
 
@@ -379,9 +370,6 @@ Implementation: [503ab67](https://github.com/the-mindful-dude/bro/commit/503ab67
 - [x] Keep older serialized capability records backward-compatible and classify omitted durability metadata as process-local.
 - [x] Require restart-boundary conformance to see explicit restart-safe declarations before performing mutations.
 - [x] Test process-local vs restart-safe classification and legacy serialization behavior.
-
-Implementation: [61a2db4](https://github.com/the-mindful-dude/bro/commit/61a2db44a5cbd07044761850fc32feaf8bd20f8c), [5dcd65d](https://github.com/the-mindful-dude/bro/commit/5dcd65df20138b7aa1069275c2bb48abad261e90), [2dce3ad](https://github.com/the-mindful-dude/bro/commit/2dce3ad4573fb218f2f81f0c37b69719f51dba2e). CI pending.
-
 
 ### Persistent SQLite provider
 
@@ -394,9 +382,6 @@ Implementation: [61a2db4](https://github.com/the-mindful-dude/bro/commit/61a2db4
 - [x] Add integration coverage for concurrent duplicate requests, stale fencing after failed mutation, payload persistence, and full resource lifecycle.
 - [x] Add crash-process injection at SQLite transaction commit boundaries and verify recovery behavior under forced process termination.
 
-Implementation: [afc7dc6](https://github.com/the-mindful-dude/bro/commit/afc7dc6ff8e667407c0c1779aaba34eea2231301), [66d6811](https://github.com/the-mindful-dude/bro/commit/66d68116d7bcaec588bd8a4f90a218350ced6a6a), [65ed12e](https://github.com/the-mindful-dude/bro/commit/65ed12ea2240fbdc16e9b6c2c5499f9e18a43728), [f85de6f](https://github.com/the-mindful-dude/bro/commit/f85de6fb2b55c38f599974fa2b0c3b9b0cbd98b3). CI pending.
-
-
 ### SQLite provider crash and host integration
 
 - [x] Add subprocess crash injection immediately before and after the SQLite commit boundary.
@@ -405,9 +390,6 @@ Implementation: [afc7dc6](https://github.com/the-mindful-dude/bro/commit/afc7dc6
 - [x] Expose `SqliteProvider::open_engine` for direct injection into Bro hosts and Xiron executor hosts.
 - [x] Document programmatic usage and clarify that CLI provider selection is not implicitly enabled.
 - [ ] Add an explicit CLI host configuration mechanism for selecting persistent providers without hard-coding backend behavior into language semantics.
-
-Implementation: [e672c6e](https://github.com/the-mindful-dude/bro/commit/e672c6ebb9a1d7be9320a22097f827060e834d1b), [e22ecfd](https://github.com/the-mindful-dude/bro/commit/e22ecfd23e8ebd1056b36eeaa4d0a3273b8e11bc), [a6158c1](https://github.com/the-mindful-dude/bro/commit/a6158c1110dc465bc1c95a98e43b9cdec763e6e2). Validated by [CI #52533448468](https://github.com/the-mindful-dude/bro/actions/runs/52533448468).
-
 
 ### Configuration-driven CLI provider selection
 
@@ -422,5 +404,3 @@ Implementation: [e672c6e](https://github.com/the-mindful-dude/bro/commit/e672c6e
 - [x] Align SQLite Create with the provider-neutral CLI contract: accept multiple opaque `targets` and optional provider-defined `kind`, while retaining the host-level descriptor form.
 - [x] Document the configuration commands and current SQLite operation boundary.
 - [ ] Add host-level journal and recovery configuration for non-filesystem providers; filesystem `recover`/`restore` must not be presented as generic provider recovery.
-
-Implementation: [0d1974d](https://github.com/the-mindful-dude/bro/commit/0d1974dc5c866b39da0750db3f45c6bd0524f450), [47db57b](https://github.com/the-mindful-dude/bro/commit/47db57bd211b3f174be6105c9e9450b1ad8fa7eb), [7ade5c7](https://github.com/the-mindful-dude/bro/commit/7ade5c7d9d9a61882a7d7d95a11765d7d617fcd3), [05b43e7](https://github.com/the-mindful-dude/bro/commit/05b43e74cf9f2d68672a2865c057b2919d95b111). Validated by [CI #52533448468](https://github.com/the-mindful-dude/bro/actions/runs/52533448468).
