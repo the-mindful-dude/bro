@@ -78,7 +78,8 @@ The only declaration grammar is:
 ~~~text
 visibility := "public" | "internal" | "private"
 binding := "mut"? identifier (":" type)? ("=" expression)? ";"
-function := visibility "async"? "fn" identifier parameters "->" type block
+function := visibility "async"? "fn" identifier parameters "->" type effect_set? block
+effect_set := "!" "{" (effect ("," effect)* ","?)? "}"
 struct := visibility "struct" identifier "{" fields "}"
 class := visibility "class" identifier "{" fields "}"
 enum := visibility "enum" identifier "{" variants "}"
@@ -331,11 +332,12 @@ The exact aggregate error rules and failure precedence must be defined so that d
 
 ### 6.3 Channels and coordination
 
-Channels are typed, multi-producer/multi-consumer communication primitives. A channel has a finite capacity; capacity zero means rendezvous. There is no implicit unbounded queue. Channel::new(capacity) creates the channel; sender() and receiver() return typed endpoints. Cloned endpoints participate in the same bounded channel. Receiving returns Option<T> and becomes None only after all senders close or are dropped.
+Channels are typed, multi-producer/multi-consumer communication primitives. A channel has a finite capacity; capacity zero means rendezvous. There is no implicit unbounded queue. Channel::new(capacity) creates the channel; sender() and receiver() return typed endpoints. Capacity zero creates a rendezvous channel. Cloned endpoints participate in the same bounded channel. Receiving returns Option<T> and becomes None only after all senders close or are dropped.
 
 ~~~bro
-public fn make_job_channel() -> Channel<Job> {
-    @Channel::new(128)
+public fn make_job_channel() -> (Sender<Job>, Receiver<Job>) {
+    channel = @Channel::new(128);
+    (@channel.sender(), @channel.receiver())
 }
 
 public async fn submit_job(job: Job, sender: &Sender<Job>) -> Result<Unit, SendError> {
@@ -359,7 +361,16 @@ public async fn worker(receiver: Receiver<Job>) -> Result<Unit, WorkerError> {
 
 Send and receive are asynchronous and apply backpressure. Closing a channel produces an explicit end-of-stream value. Sending after close returns a typed error. Channel ownership and sender/receiver capabilities must be separate so a receiver cannot accidentally send and a sender cannot consume.
 
-A select expression is the one canonical construct for waiting on multiple channels, timers, or cancellation notifications. It must define deterministic tie-breaking where observable results could otherwise depend on scheduler timing.
+A select expression is the one canonical construct for waiting on multiple channels, timers, or cancellation notifications:
+
+~~~bro
+select {
+    message = @receiver.receive() => @handle_message(@message).await?,
+    _ = @shutdown.cancelled() => break,
+}
+~~~
+
+Each arm owns one future. The select scope cancels losing futures when one arm completes. If multiple arms are ready at the same observation point, source order is the specified tie-break. It must not permit two simultaneous mutable borrows of the same endpoint.
 
 The concurrency model should include cancellation tokens, deadlines, bounded task groups, and synchronization primitives. It should not promise that scheduling order is deterministic; it must guarantee memory safety and documented synchronization behavior.
 
@@ -448,7 +459,7 @@ The first edition must specify registry trust, dependency source policy, supply-
 
 Type correctness does not imply authority to access a network, filesystem, process, secret store, or clock. Bro separates effect declarations from host permission grants.
 
-- Functions declare the effects they may perform through their typed semantic contract.
+- Functions declare the effects they may perform through an explicit effect set in their typed signature, for example `-> Result<User, NetworkError> !{network}`. An omitted effect set means the function has no externally observable host effects; calling a function with effects requires the caller to declare a compatible upper bound.
 - Effects propagate through calls and are checked against the caller and selected program profile.
 - The host grants capabilities using trusted deployment configuration. Source code cannot grant itself permissions.
 - File and network access use injected capability-bearing interfaces rather than ambient global APIs.
@@ -456,7 +467,7 @@ Type correctness does not imply authority to access a network, filesystem, proce
 - Dependency and extension code is subject to the same build provenance and runtime capability policy as the application.
 - Safe code must not depend on hidden process-global mutable state.
 
-A source declaration may state that network access is required; only the host can grant access to named destinations. A company extension cannot bypass the host's policy by adding a keyword.
+A source declaration may state that network access is required; only the host can grant access to named destinations. The `network` effect does not grant arbitrary network access: the injected client and host capability policy constrain destinations and operations. A company extension cannot bypass the host's policy by adding a keyword.
 
 ## 9. Replaceable language rules, compilers, and engines
 
@@ -702,7 +713,7 @@ The following details must be settled through small executable prototypes and se
 
 - Exact syntax for self receivers, constructors, generic bounds, lifetimes, match guards, and destructuring.
 - Exact static representation and inference rules for [T], maps, sets, tuples, and numeric literals.
-- Whether checked arithmetic operators return Result directly or require explicit checked methods. One rule must apply in debug and release.
+- The exact arithmetic effect of checked integer/Decimal operators and how their Result failure participates in effect checking.
 - Exact ownership and borrowing rules for class identity, async futures, channel endpoints, and task scopes.
 - Async trait object ABI and cancellation-safe foreign interfaces.
 - Task-group error aggregation, cancellation, and shutdown semantics.
