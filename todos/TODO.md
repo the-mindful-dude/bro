@@ -67,8 +67,10 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 ## User-facing language direction
 
 - [x] Record the Rust-inspired, fully statically typed direction and single-spelling declaration policy in the canonical [language specification](../docs/language-specification.md).
-- [x] Specify the proposed @ reference model, explicit visibility, Option/Result error model, no-null rule, ownership/borrowing direction, async/task-group model, bounded channels, and deterministic .bro module/import mapping.
-- [x] Define the versioned extension/profile boundary for company syntax, semantic adapters, and replaceable compiler/runtime implementations.
+- [x] Specify the proposed @ reference model (references only, never declarations), explicit public/internal/private visibility, Option/Result error model, no-null rule, and deterministic .bro module/import mapping.
+- [x] Settle one function/method form, inline generic bounds, receiver forms, match-only destructuring, postfix .await, checked integer/Decimal operators, and explicit !{effect} signatures.
+- [x] Define ownership/borrowing, deterministic drop, Send/Sync cross-thread rules, structured task groups, bounded typed channels, and select tie/cancellation behavior as design contracts.
+- [x] Define the versioned extension/profile boundary for company syntax, semantic adapters, semantic overrides, and replaceable compiler/runtime implementations.
 - [ ] Resolve the Edition 1 open decisions listed in the specification through grammar prototypes and conformance fixtures; do not freeze ambiguous examples as implemented syntax.
 - [ ] Define a complete formal grammar, precedence table, semantic rules, and valid/invalid/incomplete golden fixtures for every accepted declaration and expression.
 - [ ] Extend ProgramIR with verified aggregate, generic, ownership, borrow, drop, Option/Result, effect, async-state-machine, and concurrency contracts before frontend lowering.
