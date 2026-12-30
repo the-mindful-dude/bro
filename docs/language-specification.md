@@ -141,6 +141,13 @@ Bro uses these canonical declaration keywords:
 | Alias | type | Name an existing type |
 | Constant | const | Compile-time constant |
 
+A type alias and constant use the same single declaration forms:
+
+~~~bro
+public type UserId = U64;
+public const MAX_RETRIES: U32 = 5;
+~~~
+
 There is no second function keyword, no function declaration through a class-specific syntax, and no free-form define statement. A class does not contain an alternate method-declaration grammar; methods are defined only in impl blocks.
 
 ### 3.2 Function declarations
@@ -746,11 +753,10 @@ The following details must be settled through small executable prototypes and se
 
 - Exact syntax for self receivers, constructors, generic bounds, lifetimes, match guards, and destructuring.
 - Exact static representation and inference rules for [T], maps, sets, tuples, and numeric literals.
-- The exact arithmetic effect of checked integer/Decimal operators and how their Result failure participates in effect checking.
+- The precise ArithmeticError payload, Decimal scale/rounding policy, and numeric literal inference rules.
 - Exact ownership and borrowing rules for class identity, async futures, channel endpoints, and task scopes.
 - Async trait object ABI and cancellation-safe foreign interfaces.
 - Task-group error aggregation, cancellation, and shutdown semantics.
-- select syntax and deterministic tie handling.
 - Exact extension AST contract, profile override declaration, extension trust model, and compatibility negotiation.
 - ProgramIR representation for ownership, generics, traits, async state machines, and concurrency.
 - Package registry trust, dependency reproducibility, and build-script policy.
