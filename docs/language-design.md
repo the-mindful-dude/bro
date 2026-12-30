@@ -9,9 +9,11 @@ Bro should feel familiar to developers of statically typed systems languages whi
 Variable declarations use the variable name, not a declaration keyword. The @ prefix is reserved for references to existing values and callable symbols.
 
 ~~~bro
+# Each declaration example is independent.
 user = @load_user(@user_id)?;
-user: User = @load_user(@user_id)?;
-user: User;
+typed_user: User = @load_user(@user_id)?;
+later_user: User;
+@later_user = @load_user(@user_id)?;
 
 mut retries: U32 = 0;
 @retries = (@retries + 1)?;
@@ -41,7 +43,7 @@ public enum UserState {
 }
 
 public trait UserRepository {
-    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError>;
+    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError> !{storage};
 }
 ~~~
 
@@ -52,13 +54,13 @@ The language is fully statically typed. Local inference is permitted only when t
 Async operations use async fn and await. Concurrent child work runs in structured task groups, with cancellation and joining rather than unmanaged background tasks. Communication uses typed channels with bounded capacity and backpressure.
 
 ~~~bro
-public async fn load_dashboard(id: UserId) -> Result<Dashboard, Error> {
+public async fn load_dashboard(id: UserId) -> Result<Dashboard, Error> !{storage} {
     task_group {
         user_task = spawn @load_user(@id);
         orders_task = spawn @load_orders(@id);
 
-        user = (await @user_task)?;
-        orders = (await @orders_task)?;
+        user = @user_task.await?;
+        orders = @orders_task.await?;
 
         Dashboard { user: @user, orders: @orders }
     }
