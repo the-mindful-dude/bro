@@ -32,10 +32,11 @@ Identifiers use snake_case for values and functions, PascalCase for types and tr
 A declaration is written with the name first. A type annotation is optional when the initializer has one unambiguous static type.
 
 ~~~bro
+# Each declaration example is independent.
 user = @load_user(@user_id)?;
-user: User = @load_user(@user_id)?;
-user: User;
-@user = @load_user(@user_id)?;
+typed_user: User = @load_user(@user_id)?;
+later_user: User;
+@later_user = @load_user(@user_id)?;
 
 mut retries: U32 = 0;
 @retries = (@retries + 1)?;
@@ -84,6 +85,8 @@ enum := visibility "enum" identifier "{" variants "}"
 trait := visibility "trait" identifier "{" signatures "}"
 implementation := "impl" type "{" methods "}"
 trait_implementation := "impl" type "for" type "{" methods "}"
+type_alias := visibility "type" identifier "=" type ";"
+constant := visibility "const" identifier ":" type "=" expression ";"
 module := "mod" identifier ";"
 import := "use" path ("as" identifier)? ";"
 reference := "@" value_path
@@ -114,9 +117,9 @@ The built-in type set should remain small and explicit:
 - Option<T> and Result<T, E>.
 - References and ownership-qualified types: &T, &mut T, Box<T>, Arc<T>, and Weak<T>.
 
-The exact collection library and Decimal scale/rounding policy must be versioned and specified before the first frontend ships. Array/list indexing must be bounds-safe. The preferred v1 rule is that a potentially out-of-range index produces an Option rather than an unchecked read or implicit panic.
+The exact collection library and Decimal scale/rounding policy must be versioned and specified before the first frontend ships. Array/list indexing must be bounds-safe: a potentially out-of-range index produces an Option rather than an unchecked read or implicit panic.
 
-Integer arithmetic must have one build-independent overflow policy. The preferred v1 rule is checked arithmetic with a typed arithmetic failure; explicit wrapping and saturating operations are named operations. Debug and release builds must not have different arithmetic semantics. Division by zero and invalid numeric conversions must be reported through typed failure paths.
+Integer and Decimal arithmetic operators use checked semantics and produce Result<T, ArithmeticError>; postfix ? propagates a failure. Explicit wrapping and saturating arithmetic use named methods. F32 and F64 follow IEEE-754 semantics, including their defined non-finite values. Debug and release builds must not have different integer/Decimal arithmetic semantics. Integer/Decimal division by zero and invalid numeric conversions are typed failures.
 
 ## 3. Declarations, functions, and visibility
 
@@ -145,7 +148,7 @@ Every function uses fn and one parameter/return signature form. Return types are
 
 ~~~bro
 public fn line_total(item: &OrderItem) -> Result<Money, ArithmeticError> {
-    @item.unit_price.checked_mul(@item.quantity)
+    (@item.unit_price * @item.quantity)
 }
 
 public async fn find_user(
@@ -184,7 +187,7 @@ public trait UserRepository {
 }
 ~~~
 
-The semantic distinction is deliberate:
+The semantic distinction is deliberate. Struct and class construction each use one nominal type literal with named fields; a struct literal creates a value, while a class literal creates a new identity-bearing instance through the selected allocator. Construction does not introduce a second method syntax.
 
 - struct is a value type. Values move by default; a type is Copy only when its fields and declared semantics make bitwise/value copying safe. Copy must never be inferred merely because a struct is small.
 - class is an identity type. Two references to the same instance refer to one object identity. Ownership of the instance is still explicit and statically checked; class does not imply garbage collection.
@@ -297,9 +300,9 @@ public async fn load_profile(
 }
 ~~~
 
-await is legal only in an async function or an explicitly async task scope. Async does not imply a new operating-system thread. The host-selected scheduler decides how tasks are polled and mapped onto execution resources.
+Await uses one spelling only: postfix `.await` on a future, for example `@task.await`. Prefix `await @task` is not part of the grammar. It is legal only in an async function or an explicitly async task scope. Async does not imply a new operating-system thread. The host-selected scheduler decides how tasks are polled and mapped onto execution resources.
 
-The future contract must define cancellation safety, drop behavior, wakeups, deadlines, and how panics or host failures are translated. A cancelled future is not automatically a rolled-back transaction; external operations need their own idempotency or compensation contract.
+The future contract must define cancellation safety, drop behavior, wakeups, deadlines, and how panics or host failures are translated. Async cancellation is cooperative and must be observed at defined suspension points; dropping a future must not silently claim that external side effects were rolled back. A cancelled future is not automatically a rolled-back transaction; external operations need their own idempotency or compensation contract.
 
 ### 6.2 Structured task groups
 
@@ -311,8 +314,8 @@ public async fn load_dashboard(id: UserId) -> Result<Dashboard, DashboardError> 
         user_task = spawn @load_user(@id);
         orders_task = spawn @load_orders(@id);
 
-        user = (await @user_task)?;
-        orders = (await @orders_task)?;
+        user = @user_task.await?;
+        orders = @orders_task.await?;
 
         Dashboard {
             user: @user,
@@ -344,7 +347,7 @@ public async fn submit_job(job: Job, sender: &Sender<Job>) -> Result<Unit, SendE
 ~~~bro
 public async fn worker(receiver: Receiver<Job>) -> Result<Unit, WorkerError> {
     loop {
-        match (await @receiver.receive()) {
+        match @receiver.receive().await {
             Some(job) => @process(@job).await?,
             None => break,
         }
@@ -682,7 +685,7 @@ public async fn process_batch(jobs: [Job]) -> Result<[JobResult], BatchError> {
 
         mut results: [JobResult] = [];
         for task in @tasks {
-            result = (await @task)?;
+            result = @task.await?;
             @results.push(@result);
         }
 
