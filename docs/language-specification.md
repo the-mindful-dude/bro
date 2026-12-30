@@ -61,7 +61,7 @@ mut retries: U32 = 0;
 @retries = 0;
 ~~~
 
-The @ prefix marks a reference to an existing value, function, or value member. It is not a declaration marker. It is used consistently for reads and writes. The @ token is the source-level name-reference operator; `&T` and `&mut T` are type-level borrowing forms, and `&@value` creates a borrow of an existing value. These concepts are distinct.
+The @ prefix marks a reference to an existing value, function, or value member. It is not a declaration marker. Apply it once to the root of a value path (`@user.name`, `@service.method()`, `@company::billing::calculate()`); subsequent members do not repeat it. The @ token is the source-level name-reference operator; `&T` and `&mut T` are type-level borrowing forms, and `&@value` creates a borrow of an existing value. These concepts are distinct.
 
 ~~~bro
 @user.name
@@ -111,7 +111,7 @@ select_expression := "select" "{" select_arm+ "}"
 select_arm := pattern "=" expression "=>" expression ","?
 task_group := "task_group" block
 spawn_expression := "spawn" expression
-constraint: a binding must have a type or initializer; public signatures have explicit types; receiver is valid only in impl methods
+constraint: a binding must have a type or initializer; public signatures have explicit types; receiver is valid only in trait signatures and impl methods
 ~~~
 
 There is no let, var, const-as-a-local-variable, set, or alternate declaration spelling. const is reserved for compile-time constants and static immutable data.
