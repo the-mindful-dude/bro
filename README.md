@@ -9,7 +9,7 @@ A programming language should not be permanently tied to the compiler, runtime, 
 
 Bro exists to make that separation practical. It owns language-facing contracts and a common semantic representation; compiler implementations and execution hosts sit behind replaceable interfaces.
 
-The user-facing language should remain deliberately simple: readable, compact, and close to plain English where that improves clarity. It should use a small, consistent grammar rather than require users to learn layers of punctuation and ceremony. "Plain English-like" does not mean arbitrary natural-language interpretation. Bro source must remain deterministic, statically analyzable, diagnosable, and versionable.
+The user-facing general-purpose language is being designed as a compact Rust-inspired, statically typed language. It uses one declaration form per construct, variable names without declaration keywords, and @ only for references. It adopts ownership and borrowing, Option and Result instead of null, explicit visibility, structured async/concurrency, and host-selected replaceable implementations. The grammar is deterministic; this is not arbitrary natural-language interpretation. The full proposed syntax and semantic contract are documented in [the language specification](docs/language-specification.md).
 
 ## The platform
 
@@ -28,7 +28,7 @@ These are real foundations, not a claim that the full pipeline is complete. The 
 
 The present CLI offers a small, task-oriented command language for resources. The longer-term general-purpose language design should reuse the same principle: express intent with a small number of readable constructs, make effects visible, and keep implementation choices out of source files.
 
-For the proposed direction, see [Bro language design: simple source, replaceable implementations](docs/language-design.md). That document separates syntax users can run today from illustrative syntax for the future general-purpose language.
+For the current language direction, see [Bro language design](docs/language-design.md) and the [canonical language specification](docs/language-specification.md). Both distinguish currently supported CLI commands from proposed general-purpose syntax.
 
 ## A practical application today
 
