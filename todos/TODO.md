@@ -67,17 +67,20 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 ## User-facing language direction
 
 - [x] Record the Rust-inspired, fully statically typed direction and single-spelling declaration policy in the canonical [language specification](../docs/language-specification.md).
-- [x] Specify the proposed @ reference model (references only, never declarations), explicit public/internal/private visibility, Option/Result error model, no-null rule, and deterministic .bro module/import mapping.
+- [x] Reserve `@` exclusively for namespaced declaration attributes; ordinary values, functions, methods, fields, and collection elements use plain identifiers and paths.
+- [x] Specify typed declaration attributes, target validation, package-provided metadata, provider/version provenance, and the optional `@xiron::durable` example without claiming durability is built into Bro.
+- [x] Define ordinary collection access, safe optional indexed reads, checked writes, and explicit `&` / `&mut` borrowing without a special sequence-reference sigil.
+- [x] Specify explicit public/internal/private visibility, Option/Result error model, no-null rule, and deterministic .bro module/import mapping.
 - [x] Settle one function/method form, inline generic bounds, receiver forms, match-only destructuring, postfix .await, checked integer/Decimal operators, and explicit !{effect} signatures.
 - [x] Define ownership/borrowing, deterministic drop, Send/Sync cross-thread rules, structured task groups, bounded typed channels, and select tie/cancellation behavior as design contracts.
-- [x] Define the versioned extension/profile boundary for company syntax, semantic adapters, semantic overrides, and replaceable compiler/runtime implementations.
+- [x] Simplify package management to one bro.toml, an automatically maintained bro.lock, and one dependency command surface. Extensions use ordinary package dependencies; no user-managed profile, extension registry, or second lockfile.
+- [ ] Finalize the package metadata contract for attributes, compiler adapters, host integrations, trust, signing, and build-time execution restrictions.
 - [ ] Resolve the Edition 1 open decisions listed in the specification through grammar prototypes and conformance fixtures; do not freeze ambiguous examples as implemented syntax.
-- [ ] Define a complete formal grammar, precedence table, semantic rules, and valid/invalid/incomplete golden fixtures for every accepted declaration and expression.
-- [ ] Extend ProgramIR with verified aggregate, generic, ownership, borrow, drop, Option/Result, effect, async-state-machine, and concurrency contracts before frontend lowering.
-- [ ] Implement the first general-purpose frontend with source maps, diagnostics, formatter, completion, and hover using one immutable resolved language profile.
+- [ ] Define a complete formal grammar, precedence table, semantic rules, and valid/invalid/incomplete golden fixtures for every accepted declaration, attribute, and expression.
+- [ ] Extend ProgramIR with verified aggregate, generic, ownership, borrow, drop, Option/Result, effect, async-state-machine, concurrency, and typed attribute-provenance contracts before frontend lowering.
+- [ ] Implement the first general-purpose frontend with source maps, diagnostics, formatter, completion, and hover.
 - [ ] Lower the supported subset into verified ProgramIR and prove its behavior through one real compiler backend and a separate ProgramEngine.
 - [ ] Demonstrate compatible compiler, scheduler, allocator, and engine replacement without source changes; compare results, errors, cancellation, effects, and concurrency behavior.
-- [ ] Implement pinned syntax/semantic extension resolution, conflict diagnostics, capability isolation, and profile-aware IDE/build/deployment tooling.
 
 Related issues: [#9](https://github.com/the-mindful-dude/bro/issues/9), [#12](https://github.com/the-mindful-dude/bro/issues/12).
 
