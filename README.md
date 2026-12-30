@@ -26,7 +26,7 @@ These are real foundations, not a claim that the full pipeline is complete. The 
 
 ## The language should stay simple
 
-The present CLI offers a small, task-oriented command language for resources. The longer-term general-purpose language design should reuse the same principle: express intent with a small number of readable constructs, make effects visible, and keep implementation choices out of source files.
+The present CLI offers a small, task-oriented command language for resources. The general-purpose language is a separate Rust-inspired, statically typed design with explicit ownership, typed errors, structured concurrency, and versioned extension contracts. It is intended for general application and systems programming; resources are only one application domain.
 
 For the current language direction, see [Bro language design](docs/language-design.md) and the [canonical language specification](docs/language-specification.md). Both distinguish currently supported CLI commands from proposed general-purpose syntax.
 
