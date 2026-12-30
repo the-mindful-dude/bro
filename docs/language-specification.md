@@ -92,9 +92,13 @@ trait_implementation := "impl" generic_params? type "for" type "{" methods "}"
 type_alias := visibility "type" identifier generic_params? "=" type ";"
 constant := visibility "const" identifier ":" type "=" expression ";"
 module := "mod" identifier ";"
-parameters := "(" (receiver ",")? parameter_list? ")"
+parameters := "(" (receiver ("," parameter_list)?)? ")"
+parameter_list := parameter ("," parameter)* ","?
 receiver := "self" | "&" "self" | "&" "mut" "self"
 parameter := identifier ":" type
+pattern := "_" | identifier | path ("{" field_pattern ("," field_pattern)* ","? "}")? | path "(" pattern_list? ")" | "(" pattern_list ")"
+field_pattern := identifier (":" pattern)?
+pattern_list := pattern ("," pattern)* ","?
 import := "use" path ("as" identifier)? ";"
 reference := "@" value_path
 await_expression := postfix_expression ".await"
