@@ -14,7 +14,7 @@ user: User = @load_user(@user_id)?;
 user: User;
 
 mut retries: U32 = 0;
-@retries += 1;
+@retries = (@retries + 1)?;
 ~~~
 
 There is one declaration form for each named construct:
@@ -41,7 +41,7 @@ public enum UserState {
 }
 
 public trait UserRepository {
-    public async fn find(id: UserId) -> Result<Option<User>, RepositoryError>;
+    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError>;
 }
 ~~~
 
@@ -73,9 +73,11 @@ Source files use .bro. A module declaration maps to one deterministic file path,
 mod users;
 use users::User;
 use users::UserService;
+use users::repository::SqlUserRepository;
 
 public fn main() -> Result<Unit, AppError> {
-    @UserService::start()
+    service = @UserService::new(@SqlUserRepository::connect()?);
+    @service.start()
 }
 ~~~
 
