@@ -24,23 +24,33 @@ The frontend contract exposes lexer, parser, AST, semantic analysis, completion,
 
 ## Extension model
 
-The first supported extension mechanism should be native Rust implementations registered through explicit APIs. This supports independently owned language packages while keeping versions and code execution under host control.
+## Declaration-attribute extension contract
 
-A declarative package manifest may describe language metadata and dependencies, but it must not embed arbitrary executable code. Cross-process extensions and Wasm-hosted frontends require a separate protocol, security model, and compatibility policy.
+For the first general-purpose Bro edition, the user-facing extension mechanism is a namespaced declaration attribute, not a custom variable/function reference sigil and not an arbitrary grammar plug-in.
+
+An attribute has the form `@namespace::name` or `@namespace::name(typed_arguments)` and may precede only the declaration kinds listed by its provider contract. It cannot appear as an expression. The lexer/parser creates a generic attribute node; a package-provided descriptor validates the namespace, name, targets, typed arguments, Bro edition, and IR/lowering contribution.
+
+Ordinary dependencies and compiler/host extensions use one package dependency graph. When a package is added, the resolver discovers its declared attributes. The developer does not edit a separate extension registry, syntax-extension list, language-profile manifest, or second lockfile. The lockfile is generated and updated by Bro.
+
+Bro core does not provide persistence/durability annotations by default. An optional integration may provide `@xiron::durable`; without that package dependency it is an unknown-attribute diagnostic. The reserved `bro` attribute namespace is for attributes intentionally shipped by the Bro toolchain.
+
+Attributes may choose an implementation for one function, type, field, or binding, but cannot silently redefine the global meaning of core declarations. Every expansion/lowering result must pass the normal static type, ownership, effect, capability, and safety verification. The compiler records the provider package and version in build provenance.
+
+A declarative package manifest describes package identity and dependencies. It must not embed arbitrary executable code. Any executable compiler extension is a trusted build-time component, isolated behind a versioned interface with restricted host capabilities. Cross-process or Wasm extension hosting requires a separate protocol and sandbox policy.
 
 Do not promise a stable Rust dynamic-library ABI in v1 until symbol stability, dependency isolation, versioning, and unload behavior have been designed.
 
 ## General-purpose Bro language extension contract
 
-The proposed first general-purpose Bro language is specified in [the language specification](../language-specification.md). Its company extension model builds on the existing descriptor, immutable profile, and explicit replacement foundations, but the grammar and semantic extension hooks below are future work.
+The proposed first general-purpose Bro language is specified in [the language specification](../language-specification.md). Existing LanguageProfile snapshots remain an internal host/compiler resolution object; ordinary projects do not configure or manage user-facing language profiles.
 
-A package profile must pin exact language edition, syntax and semantic profile versions, syntax-extension identities, dialect versions, and semantic adapter versions. Resolve the complete profile before lexing or parsing and make it immutable for the compilation. IDE analysis, formatting, diagnostics, lowering, compiler selection, and execution must all use the same resolved profile.
+One normal dependency resolution pins exact package versions and integrity digests. Before parsing, the compiler builds an immutable internal resolution snapshot containing the Bro edition, dependency attributes, dialect contracts, and compiler capabilities. IDE analysis, formatting, diagnostics, lowering, compiler selection, and execution all consume that same snapshot; users do not author a second profile file.
 
-Syntax extensions may contribute non-conflicting keywords and grammar productions. They must emit a declared AST node or lower into the canonical typed AST. Keyword collisions, ambiguous productions, missing dependencies, and incompatible extension versions are hard diagnostics. Registration order never resolves a conflict. Core keywords cannot be silently claimed by an extension.
+The first edition does not support arbitrary user-defined keywords that rewrite the grammar. Prefer declaration attributes and ordinary functions/traits; they provide extension points without fragmenting parser behavior or editor tooling. A future grammar-extension API would require a separate design and explicit collision rules. Core declaration keywords cannot be claimed or redefined by dependencies.
 
-A company may replace the lowering or implementation policy for bindings, structs, classes, or standard-library operations through a named semantic adapter. The adapter must preserve the core verifier's static typing, ownership/borrowing, effect, and safety invariants. A change that deliberately alters the meaning of a core construct requires a different named and versioned language profile; the profile identity must be included in build provenance and visible in tooling.
+A company may replace a selected implementation policy for one binding, struct, class, field, or function by applying a package-provided attribute or implementing a public trait. The adapter must preserve the core verifier's static typing, ownership/borrowing, effect, and safety invariants. A dependency cannot globally change the meaning of core syntax; an incompatible language fork is outside the normal package workflow.
 
-Compiler backends, ProgramEngines, schedulers, allocators, and host services are independent implementation choices. Compatible replacements preserve the selected language profile's observable contract. They are selected by the trusted build/deployment host, not by vendor-specific keywords in source.
+Compiler backends, ProgramEngines, schedulers, allocators, and host services are independent implementation choices. Compatible replacements preserve the selected Bro edition's observable contract. They are selected by the trusted build/deployment host, not by vendor-specific keywords in source.
 
 The initial extension implementation may compile native Rust packages into the host. Any later Wasm or out-of-process protocol must specify sandboxing, capability grants, memory/resource quotas, cancellation, version negotiation, and error transport. No extension may grant itself runtime authority by being imported or parsed.
 
