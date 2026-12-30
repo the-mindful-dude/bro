@@ -1,99 +1,159 @@
 # Bro language design
 
-**Status:** The canonical syntax and semantic direction is defined in [Language Specification — Design Baseline](language-specification.md). The general-purpose language described there is proposed and is not yet implemented by the current CLI parser.
+**Status:** The canonical design baseline is [Bro Language Specification](language-specification.md). The general-purpose language is proposed and is not yet implemented by the current CLI parser.
 
-Bro should feel familiar to developers of statically typed systems languages while removing ceremony that does not improve clarity. It should use a small, consistent Rust-inspired core: explicit declaration kinds, ownership and borrowing, typed errors, structured concurrency, and replaceable implementation contracts.
+Bro should provide Rust-class static guarantees with less source ceremony. Names should read like names: variables, methods, functions, fields, and sequences are referenced directly. The @ character is reserved for declaration attributes, not ordinary references.
 
-## Core source shape
+## 1. Ordinary source should stay ordinary
 
-Variable declarations use the variable name, not a declaration keyword. The @ prefix is reserved for references to existing values and callable symbols.
+Variables are declared by name. Local types may be inferred; public contracts remain explicit.
 
 ~~~bro
-# Each declaration example is independent.
-user = @load_user(@user_id)?;
-typed_user: User = @load_user(@user_id)?;
+user = load_user(user_id)?;
+typed_user: User = load_user(user_id)?;
+
 later_user: User;
-@later_user = @load_user(@user_id)?;
+later_user = load_user(user_id)?;
 
 mut retries: U32 = 0;
-@retries = (@retries + 1)?;
+retries = (retries + 1)?;
 ~~~
 
-There is one declaration form for each named construct:
+Functions and members use normal references:
 
 ~~~bro
 public fn calculate_total(items: [Item]) -> Result<Money, Error> {
-    total = @items.iter().map(|item| @item.price).sum()?;
-    @total
+    total = items.iter().map(|item| item.price).sum()?;
+    total
 }
 
-public struct User {
-    public id: UserId,
-    private password_hash: PasswordHash,
-}
+service.create_user(input);
+user.email;
+billing::calculate(amount);
+~~~
 
-public class UserService {
-    private repository: Arc<dyn UserRepository>,
-}
+The only declaration keywords are `fn`, `struct`, `class`, `enum`, `trait`, `impl`, `mod`, `use`, `type`, and `const`. There is no second spelling for declaring functions, classes, or variables.
 
-public enum UserState {
-    Pending,
-    Active,
-    Suspended,
-}
+## 2. @ is only for declaration attributes
 
-public trait UserRepository {
-    public async fn find(&self, id: UserId) -> Result<Option<User>, RepositoryError> !{storage};
+The @ character introduces compile-time metadata attached to a declaration. It does not reference a value, function, or sequence.
+
+~~~bro
+@xiron::durable(store = "orders", key = "order_id")
+public async fn process_order(
+    order_id: OrderId
+) -> Result<Receipt, OrderError> !{storage} {
+    order = load_order(order_id).await?;
+    save_receipt(order).await
 }
 ~~~
 
-The language is fully statically typed. Local inference is permitted only when the compiler can establish one concrete type. Public signatures and API contracts are explicit. There is no null; Option<T> represents absence and Result<T, E> represents failure.
+Bro core does not provide durability by default. The Xiron integration can provide this attribute when its package is installed. Without that dependency, the compiler reports an unknown attribute rather than silently ignoring it.
 
-## Async and concurrency
-
-Async operations use async fn and await. Concurrent child work runs in structured task groups, with cancellation and joining rather than unmanaged background tasks. Communication uses typed channels with bounded capacity and backpressure.
+Companies can add declaration-specific behavior in the same way:
 
 ~~~bro
-public async fn load_dashboard(id: UserId) -> Result<Dashboard, Error> !{storage} {
-    task_group {
-        user_task = spawn @load_user(@id);
-        orders_task = spawn @load_orders(@id);
+@company::tracked
+mut retries: U32 = 0;
 
-        user = @user_task.await?;
-        orders = @orders_task.await?;
-
-        Dashboard { user: @user, orders: @orders }
-    }
+@company::managed
+public class Session {
+    private id: SessionId,
 }
 ~~~
 
-## Files and imports
+Attributes are namespaced, versioned, type-checked, and valid only on declared target kinds. They may contribute verified lowering or implementation strategies, but cannot bypass Bro's type, ownership, effect, or memory-safety checks. A package cannot silently redefine core keywords for every file.
 
-Source files use .bro. A module declaration maps to one deterministic file path, while use imports selected symbols.
+For collections, ordinary operations are sufficient:
 
 ~~~bro
+user = users[index]?;
+first = users.get(0)?;
+for user in &users {
+    print(user.name);
+}
+for user in &mut users {
+    user.refresh();
+}
+~~~
+
+An indexed read returns an optional reference. Checked writes use methods such as `set(index, value)`; no special sequence-reference sigil is needed.
+
+## 3. One package workflow
+
+A normal project has one manifest and one automatically maintained lockfile:
+
+~~~toml
+[package]
+name = "billing"
+version = "0.1.0"
+edition = "1"
+
+[dependencies]
+http = "1"
+xiron = "1"
+~~~
+
+Developers use one command surface:
+
+~~~sh
+bro new billing
+cd billing
+bro add xiron
+bro add http
+bro remove http
+bro update
+bro check
+bro build
+bro run
+~~~
+
+There is no separate extension manifest, plugin registry, language-profile file, or second lockfile. A package may provide ordinary libraries, compiler integrations, host services, or declaration attributes. The package manager resolves all of them through the same dependency graph. `bro.lock` is generated and maintained by Bro; developers do not edit it manually.
+
+The manifest and commands above are the proposed user experience. They are not a claim that the general-purpose package manager is already implemented.
+
+## 4. Imports and files
+
+Source files use `.bro`. Module declarations map to deterministic paths; imports select names.
+
+~~~text
+billing/
+├── bro.toml
+├── bro.lock
+└── src/
+    ├── main.bro
+    ├── lib.bro
+    ├── users.bro
+    └── users/
+        ├── repository.bro
+        └── service.bro
+~~~
+
+~~~bro
+// src/main.bro
 mod users;
+
 use users::User;
 use users::UserService;
 use users::repository::SqlUserRepository;
 
 public fn main() -> Result<Unit, AppError> {
-    service = @UserService::new(@SqlUserRepository::connect()?);
-    @service.start()
+    service = UserService::new(SqlUserRepository::connect()?);
+    service.start()
 }
 ~~~
 
-The package root is src/main.bro for an executable or src/lib.bro for a library. A declared child module users resolves to src/users.bro; a child module declared inside users.bro resolves below src/users/. There is no alternative index or mod file convention. Package dependencies and exact versions are recorded in bro.toml and bro.lock.
+`mod users;` in `src/main.bro` resolves to `src/users.bro`. `mod repository;` in `src/users.bro` resolves to `src/users/repository.bro`. There is no alternative `index.bro` or `mod.bro` convention.
 
-## Extensibility and replacement
+## 5. Replaceable implementation, stable source
 
-A source file does not select a compiler, runtime, scheduler, allocator, or deployment engine. Those are host-selected implementations behind versioned contracts.
+The source program should not need to know which compiler, scheduler, allocator, or program engine will run it. A host can select compatible implementations behind versioned contracts. Compiler and runtime replacement must preserve the selected language semantics.
 
-A company can register syntax extensions, semantic adapters, custom IR dialects, compiler backends, program engines, schedulers, and allocators through a pinned language profile and host configuration. Core declaration meaning can be overridden only through an explicitly named and versioned profile. A compatible implementation replacement preserves program semantics; a semantic override is an intentional compatibility boundary.
+Extensions should normally opt declarations into behavior with attributes or implement public traits. Changing the meaning of core syntax globally is a language fork, not a normal package install. That boundary prevents one dependency from unexpectedly changing every variable, class, or function in a project.
 
-Extensions cannot silently weaken static typing, ownership, effect verification, or host capability enforcement. Conflicting syntax providers fail resolution rather than winning by load order.
+Bro is intended for general-purpose software: command-line applications, servers, desktop applications, distributed systems, data processing, and systems programming. The resource-oriented CLI is one current application, not the language's scope.
 
-## What is supported today
+## 6. What is implemented today
 
 The current product surface is Bro's resource-oriented CLI command language. These are supported command examples, not general-purpose application source:
 
@@ -108,11 +168,11 @@ bro delete archive/old/today.txt
 bro recover list
 ~~~
 
-The general-purpose syntax and examples above are design targets. The current command frontend does not compile these general-purpose programs to ProgramIR. The language specification records the required grammar, semantics, module model, memory model, async/concurrency model, extension contract, and implementation acceptance criteria.
+The general-purpose syntax and package behavior above remain design targets. The current command frontend does not compile these general-purpose programs to ProgramIR.
 
 ## Related architecture
 
-- [Language Specification — Design Baseline](language-specification.md)
+- [Language Specification](language-specification.md)
 - [Language packages and frontends](architecture/language-packages.md)
 - [Common Intermediate Representation](architecture/common-ir.md)
 - [Compiler backends and artifacts](architecture/compiler-backends.md)
