@@ -61,7 +61,7 @@ mut retries: U32 = 0;
 @retries = 0;
 ~~~
 
-The @ prefix marks a reference to an existing value, function, or value member. It is not a declaration marker. It is used consistently for reads and writes:
+The @ prefix marks a reference to an existing value, function, or value member. It is not a declaration marker. It is used consistently for reads and writes. The @ token is the source-level name-reference operator; `&T` and `&mut T` are type-level borrowing forms, and `&@value` creates a borrow of an existing value. These concepts are distinct.
 
 ~~~bro
 @user.name
@@ -78,7 +78,7 @@ The only declaration grammar is:
 ~~~text
 visibility := "public" | "internal" | "private"
 binding := "mut"? identifier (":" type)? ("=" expression)? ";"
-function := visibility "async"? "fn" identifier parameters "->" type effect_set? block
+function := visibility "async"? "fn" identifier parameters "->" type effect_set? (block | ";")
 effect_set := "!" "{" (effect ("," effect)* ","?)? "}"
 struct := visibility "struct" identifier "{" fields "}"
 class := visibility "class" identifier "{" fields "}"
@@ -162,7 +162,7 @@ public async fn find_user(
 
 A block's final expression is its result. A semicolon turns an expression into a statement. return is allowed for early exits, but the final expression is the normal return form.
 
-Parameters are immutable by default. An explicit mutable borrow is required to mutate caller-owned data. A function's name is declared without @ and called by referencing it with @.
+Parameters are immutable by default. An explicit mutable borrow is required to mutate caller-owned data. A function's name is declared without @ and called by referencing it with @. A value such as `dyn UserRepository` is still statically typed as that trait object; dynamic dispatch is an explicit dispatch strategy, not dynamic typing.
 
 ### 3.3 Structs, classes, enums, and traits
 
@@ -225,7 +225,7 @@ The example is illustrative; constructor and receiver rules, including the exact
 The initial visibility model uses exactly three access levels:
 
 - public: accessible to dependent packages through the supported public API.
-- internal: accessible inside the declaring package.
+- internal: accessible to all modules in the declaring package, but not to dependent packages.
 - private: accessible only in the declaring module or owning type context.
 
 Visibility is explicit on module-level declarations and on externally addressable type members. There is no implicit public exposure. The first edition does not include protected because it does not include class inheritance.
@@ -459,7 +459,7 @@ The first edition must specify registry trust, dependency source policy, supply-
 
 Type correctness does not imply authority to access a network, filesystem, process, secret store, or clock. Bro separates effect declarations from host permission grants.
 
-- Functions declare the effects they may perform through an explicit effect set in their typed signature, for example `public async fn fetch_user(id: UserId) -> Result<User, NetworkError> !{network}`. An omitted effect set means the function has no externally observable host effects; calling a function with effects requires the caller to declare a compatible upper bound.
+- Functions declare the effects they may perform through an explicit effect set in their typed signature, for example `public async fn fetch_user(id: UserId) -> Result<User, NetworkError> !{network}`. Core effect labels are `filesystem`, `network`, `storage`, `process`, `terminal`, `clock`, `randomness`, `environment`, `secrets`, and `unsafe`; extensions may contribute namespaced effects through a pinned profile. An omitted effect set means the function has no externally observable host effects; calling a function with effects requires the caller to declare a compatible upper bound.
 - Effects propagate through calls and are checked against the caller and selected program profile.
 - The host grants capabilities using trusted deployment configuration. Source code cannot grant itself permissions.
 - File and network access use injected capability-bearing interfaces rather than ambient global APIs.
