@@ -16,7 +16,7 @@ Before claiming that Bro compiles a language program, the compiler package must 
 
 ## Backend descriptor
 
-A production descriptor should declare backend identity/version, supported language semantic versions and features, supported IR core and dialect versions, target platforms, output artifact formats, ABI and serialization boundary capabilities, toolchain identity, configuration, dependencies, and platform constraints.
+A production descriptor should declare backend identity/version, supported language editions and semantic profile identities, required language features, supported IR core and dialect versions, ownership/async lowering capabilities, target platforms, output artifact formats, ABI and serialization boundary capabilities, toolchain identity, configuration, dependencies, and platform constraints. A backend that does not support the selected profile or a required ownership, async, effect, or concurrency feature must be rejected before compilation.
 
 Backend selection should support multiple implementations of one language. It must resolve deterministically using explicit target, feature, compatibility, trust, and policy inputs. Registration order must never silently select a production compiler.
 
@@ -32,4 +32,4 @@ Compilation returns artifacts and diagnostics. It must not launch the produced c
 
 ## Compatibility
 
-A backend must support the language semantic version and features required by the program. Conformance and differential tests provide evidence; they do not mathematically prove equivalence for every program. Hosts retain rollout, fallback, canary, and rollback policy.
+A backend must support the exact language semantic profile and required features selected by the locked package profile. Profile identity and extension versions belong in build provenance and artifact cache keys. Conformance and differential tests provide evidence; they do not mathematically prove equivalence for every program. Hosts retain rollout, fallback, canary, and rollback policy.
