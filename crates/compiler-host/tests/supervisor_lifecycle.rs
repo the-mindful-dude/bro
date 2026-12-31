@@ -1,5 +1,5 @@
 use compiler_host::{CompilerProcessSupervisor, ProviderProcessSpec};
-use compiler_engine::CompilerRegistry;
+use compiler_engine::{CompilerEngine, CompilerRegistry};
 use std::{collections::BTreeMap, net::TcpListener, time::Duration};
 
 fn free_loopback_address() -> String {
