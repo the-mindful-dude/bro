@@ -125,6 +125,7 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
         compiler_engine::RemoteCompilerLimits::default(),
     ).await.unwrap();
     assert_eq!(remote.negotiated_descriptor().provider_id, compiler_default::DEFAULT_PROVIDER_ID);
+    remote.health().await.unwrap();
 
     // Register the remote implementation through the exact same host registry
     // used for native providers, then compile through its public selection API.
