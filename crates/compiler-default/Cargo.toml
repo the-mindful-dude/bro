@@ -1,0 +1,17 @@
+[package]
+name = "compiler-default"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Bro's first-party portable-bytecode compiler provider implementing BCEP."
+readme = "README.md"
+repository = "https://github.com/the-mindful-dude/bro"
+keywords = ["compiler", "bcep", "bytecode"]
+categories = ["compilers", "development-tools"]
+
+[dependencies]
+compiler-engine = { path = "../compiler-engine" }
+ir = { path = "../ir" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"

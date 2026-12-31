@@ -2,6 +2,10 @@
 members = [
     "apps/cli",
     "crates/config",
+    "crates/compiler-engine",
+    "crates/compiler-default",
+    "crates/compiler-engine",
+    "crates/compiler-default",
     "crates/platform",
     "crates/diagnostics",
     "crates/execution",

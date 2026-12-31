@@ -1,0 +1,229 @@
+//! First-party portable-bytecode compiler provider.
+//!
+//! This provider is deliberately ordinary: it implements the same BCEP
+//! provider contract that third-party native providers use.
+
+use compiler_engine::{
+    CompileRequest, CompileResponse, CompilerArtifact, CompilerDiagnostic,
+    CompilerEngine, CompilerEngineDescriptor, CompilerHostError, DiagnosticSeverity,
+    ProtocolVersion,
+};
+use ir::{InstructionKind, ProgramModule, TerminatorKind, PROGRAM_IR_SCHEMA_VERSION};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const DEFAULT_PROVIDER_ID: &str = "bro.default.portable";
+pub const DEFAULT_PROVIDER_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const PORTABLE_TARGET: &str = "bro-portable";
+pub const PORTABLE_ABI: &str = "bro-vm-v1";
+pub const PORTABLE_FORMAT: &str = "bro-bytecode-v1";
+pub const PORTABLE_MEDIA_TYPE: &str = "application/vnd.bro.bytecode+json;version=1";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PortableModule {
+    pub format_version: u32,
+    pub module_id: String,
+    pub source_ir_schema: u32,
+    pub functions: Vec<PortableFunction>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PortableFunction {
+    pub id: String,
+    pub name: String,
+    pub parameters: Vec<ir::FunctionParameter>,
+    pub result_type: ir::IrType,
+    pub effects: BTreeSet<ir::EffectId>,
+    pub entry: String,
+    pub blocks: Vec<PortableBlock>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PortableBlock {
+    pub id: String,
+    pub parameters: Vec<ir::ValueDefinition>,
+    pub instructions: Vec<PortableInstruction>,
+    pub terminator: PortableTerminator,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PortableInstruction {
+    pub result: Option<ir::ValueDefinition>,
+    pub opcode: PortableOpcode,
+    pub operands: Vec<ir::ValueId>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PortableOpcode {
+    Constant { literal: ir::Literal },
+    AddI64OrF64,
+    Equal,
+    Call { function: String },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PortableTerminator {
+    Branch { target: String, arguments: Vec<ir::ValueId> },
+    ConditionalBranch {
+        condition: ir::ValueId,
+        then_target: String,
+        then_arguments: Vec<ir::ValueId>,
+        else_target: String,
+        else_arguments: Vec<ir::ValueId>,
+    },
+    Return { value: Option<ir::ValueId> },
+}
+
+pub struct DefaultCompiler;
+
+impl DefaultCompiler {
+    pub fn new() -> Self { Self }
+    pub fn target() -> compiler_engine::CompilerTarget {
+        compiler_engine::CompilerTarget {
+            triple: PORTABLE_TARGET.into(), abi: PORTABLE_ABI.into(), artifact_format: PORTABLE_FORMAT.into(),
+        }
+    }
+
+    fn lower(module: &ProgramModule) -> Result<PortableModule, CompilerHostError> {
+        let diagnostics = module.verify();
+        if !diagnostics.is_empty() {
+            return Err(CompilerHostError::new("BCEP_IR_INVALID", format!("ProgramIR verification failed with {} diagnostic(s)", diagnostics.len())));
+        }
+        let mut functions = Vec::with_capacity(module.functions.len());
+        for function in &module.functions {
+            let mut blocks = Vec::with_capacity(function.blocks.len());
+            for block in &function.blocks {
+                let mut instructions = Vec::with_capacity(block.instructions.len());
+                for instruction in &block.instructions {
+                    let opcode = match &instruction.operation {
+                        InstructionKind::Constant { literal } => PortableOpcode::Constant { literal: literal.clone() },
+                        InstructionKind::Add => PortableOpcode::AddI64OrF64,
+                        InstructionKind::Equal => PortableOpcode::Equal,
+                        InstructionKind::Call { function } => PortableOpcode::Call { function: function.clone() },
+                        InstructionKind::Dialect { dialect, operation, .. } => {
+                            return Err(CompilerHostError::new("BCEP_UNSUPPORTED_DIALECT", format!("default portable compiler does not implement dialect operation '{}.{}'", dialect, operation)));
+                        }
+                    };
+                    instructions.push(PortableInstruction { result: instruction.result.clone(), opcode, operands: instruction.operands.clone() });
+                }
+                let terminator = match block.terminator.as_ref().map(|t| &t.operation) {
+                    Some(TerminatorKind::Branch { target, arguments }) => PortableTerminator::Branch { target: target.0.clone(), arguments: arguments.clone() },
+                    Some(TerminatorKind::ConditionalBranch { condition, then_target, then_arguments, else_target, else_arguments }) =>
+                        PortableTerminator::ConditionalBranch { condition: condition.clone(), then_target: then_target.0.clone(), then_arguments: then_arguments.clone(), else_target: else_target.0.clone(), else_arguments: else_arguments.clone() },
+                    Some(TerminatorKind::Return { value }) => PortableTerminator::Return { value: value.clone() },
+                    None => return Err(CompilerHostError::new("BCEP_IR_TERMINATOR_MISSING", format!("block '{}' has no terminator", block.id.0))),
+                };
+                blocks.push(PortableBlock { id: block.id.0.clone(), parameters: block.parameters.clone(), instructions, terminator });
+            }
+            functions.push(PortableFunction { id: function.id.clone(), name: function.name.clone(), parameters: function.parameters.clone(),
+                result_type: function.result_type.clone(), effects: function.effects.clone(), entry: function.entry.0.clone(), blocks });
+        }
+        Ok(PortableModule { format_version: 1, module_id: module.id.clone(), source_ir_schema: module.schema_version, functions })
+    }
+}
+
+impl Default for DefaultCompiler {
+    fn default() -> Self { Self::new() }
+}
+
+impl CompilerEngine for DefaultCompiler {
+    fn descriptor(&self) -> CompilerEngineDescriptor {
+        CompilerEngineDescriptor {
+            provider_id: DEFAULT_PROVIDER_ID.into(),
+            provider_version: DEFAULT_PROVIDER_VERSION.into(),
+            protocol: ProtocolVersion::default(),
+            supported_ir_schemas: [PROGRAM_IR_SCHEMA_VERSION].into_iter().collect(),
+            targets: vec![Self::target()],
+            capabilities: ["portable-bytecode".into(), "structured-diagnostics".into()].into_iter().collect(),
+        }
+    }
+
+    fn compile(&self, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
+        request.validate()?;
+        if request.target != Self::target() {
+            return Err(CompilerHostError::new("BCEP_TARGET_UNSUPPORTED", "default compiler only emits the bro-portable target"));
+        }
+        let portable = Self::lower(&request.module)?;
+        let bytes = serde_json::to_vec(&portable)
+            .map_err(|error| CompilerHostError::new("BCEP_ARTIFACT_SERIALIZATION", error.to_string()))?;
+        use sha2::{Digest, Sha256};
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let artifact = CompilerArtifact {
+            artifact_id: format!("{}:{}", request.module.id, PORTABLE_FORMAT),
+            media_type: PORTABLE_MEDIA_TYPE.into(),
+            target: request.target.clone(),
+            content_sha256: digest,
+            bytes,
+        };
+        Ok(CompileResponse {
+            request_id: request.request_id.clone(),
+            provider_id: DEFAULT_PROVIDER_ID.into(),
+            provider_version: DEFAULT_PROVIDER_VERSION.into(),
+            artifacts: vec![artifact],
+            diagnostics: Vec::<CompilerDiagnostic>::new(),
+        })
+    }
+}
+
+/// Construct a host registry containing the shipped default compiler.
+pub fn registry_with_default() -> Result<compiler_engine::CompilerRegistry, CompilerHostError> {
+    let mut registry = compiler_engine::CompilerRegistry::new();
+    registry.register(Box::new(DefaultCompiler::new()))?;
+    Ok(registry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use compiler_engine::{CompileRequest, CompilerEngine, CompilerRegistry};
+    use ir::{Block, BlockId, BlockTerminator, Function, IrType, ProgramModule, TerminatorKind, Visibility};
+
+    fn sample() -> ProgramModule {
+        ProgramModule { schema_version: PROGRAM_IR_SCHEMA_VERSION, id: "example".into(), source: None, functions: vec![Function {
+            id: "fn.main".into(), name: "main".into(), visibility: Visibility::Public,
+            parameters: vec![], result_type: IrType::Unit, effects: BTreeSet::new(), entry: BlockId("entry".into()),
+            blocks: vec![Block { id: BlockId("entry".into()), parameters: vec![], instructions: vec![],
+                terminator: Some(BlockTerminator { operation: TerminatorKind::Return { value: None }, source: None }), source: None }],
+            source: None,
+        }] }
+    }
+
+    fn request() -> CompileRequest {
+        CompileRequest { request_id: "compile-1".into(), ir_schema: PROGRAM_IR_SCHEMA_VERSION,
+            module: sample(), target: DefaultCompiler::target(), required_capabilities: BTreeSet::new(), options: BTreeMap::new() }
+    }
+
+    #[test]
+    fn default_provider_is_registered_and_compiles_through_shared_host_contract() {
+        let registry = registry_with_default().unwrap();
+        let output = registry.compile(DEFAULT_PROVIDER_ID, &request()).unwrap();
+        assert_eq!(output.artifacts.len(), 1);
+        assert!(output.artifacts[0].validate_digest());
+        assert_eq!(output.artifacts[0].target.abi, PORTABLE_ABI);
+    }
+
+    #[test]
+    fn provider_descriptor_is_the_same_public_contract_as_third_party_providers() {
+        let provider = DefaultCompiler::new();
+        let descriptor = provider.descriptor();
+        descriptor.validate().unwrap();
+        assert_eq!(descriptor.provider_id, DEFAULT_PROVIDER_ID);
+        assert_eq!(descriptor.protocol, ProtocolVersion::default());
+    }
+
+    #[test]
+    fn unsupported_dialect_is_a_hard_error_not_silently_discarded() {
+        let provider = DefaultCompiler::new();
+        let mut module = sample();
+        module.functions[0].blocks[0].instructions.push(ir::Instruction {
+            result: None,
+            operation: InstructionKind::Dialect { dialect: "vendor.math".into(), dialect_version: 1, operation: "special".into(), attributes: BTreeMap::new() },
+            operands: vec![], source: None,
+        });
+        let mut req = request();
+        req.module = module;
+        assert_eq!(provider.compile(&req).unwrap_err().code, "BCEP_UNSUPPORTED_DIALECT");
+    }
+}

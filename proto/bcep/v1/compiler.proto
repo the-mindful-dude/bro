@@ -1,0 +1,116 @@
+syntax = "proto3";
+
+package bro.bcep.v1;
+
+option java_multiple_files = true;
+option go_package = "github.com/the-mindful-dude/bro/gen/bcep/v1;bcepv1";
+option csharp_namespace = "Bro.Bcep.V1";
+
+// Normative cross-process BCEP service. Rust in-process providers are adapters
+// over these same logical messages; non-Rust providers implement this service.
+service CompilerEngine {
+  rpc Describe(DescribeRequest) returns (CompilerEngineDescriptor);
+  rpc Compile(CompileRequest) returns (stream CompileEvent);
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message DescribeRequest {}
+
+message ProtocolVersion {
+  uint32 major = 1;
+  uint32 minor = 2;
+}
+
+message CompilerTarget {
+  string triple = 1;
+  string abi = 2;
+  string artifact_format = 3;
+}
+
+message CompilerEngineDescriptor {
+  string provider_id = 1;
+  string provider_version = 2;
+  ProtocolVersion protocol = 3;
+  repeated uint32 supported_ir_schemas = 4;
+  repeated CompilerTarget targets = 5;
+  repeated string capabilities = 6;
+}
+
+message CompileRequest {
+  string request_id = 1;
+  bytes verified_program_ir_json = 2;
+  uint32 ir_schema = 3;
+  CompilerTarget target = 4;
+  repeated string required_capabilities = 5;
+  bytes canonical_options_json = 6;
+  string source_provenance_json = 7;
+}
+
+message CompileEvent {
+  oneof event {
+    CompileProgress progress = 1;
+    CompilerDiagnostic diagnostic = 2;
+    CompilerArtifact artifact = 3;
+    CompileFinished finished = 4;
+  }
+}
+
+message CompileProgress {
+  uint32 percent = 1;
+  string message = 2;
+}
+
+enum DiagnosticSeverity {
+  DIAGNOSTIC_SEVERITY_UNSPECIFIED = 0;
+  DIAGNOSTIC_INFO = 1;
+  DIAGNOSTIC_WARNING = 2;
+  DIAGNOSTIC_ERROR = 3;
+}
+
+message CompilerDiagnostic {
+  DiagnosticSeverity severity = 1;
+  string code = 2;
+  string message = 3;
+  string function = 4;
+  string block = 5;
+  string source_id = 6;
+  uint32 start_byte = 7;
+  uint32 end_byte = 8;
+}
+
+message CompilerArtifact {
+  string artifact_id = 1;
+  string media_type = 2;
+  CompilerTarget target = 3;
+  bytes content = 4;
+  string content_sha256 = 5;
+}
+
+message CompileFinished {
+  string request_id = 1;
+  string provider_id = 2;
+  string provider_version = 3;
+  bool success = 4;
+}
+
+message CancelRequest {
+  string request_id = 1;
+}
+
+enum CancelStatus {
+  CANCEL_STATUS_UNSPECIFIED = 0;
+  CANCEL_ACCEPTED = 1;
+  ALREADY_COMPLETED = 2;
+  UNKNOWN_REQUEST = 3;
+  CANCELLATION_UNSUPPORTED = 4;
+}
+
+message CancelResponse { CancelStatus status = 1; }
+
+message HealthRequest {}
+
+message HealthResponse {
+  bool ready = 1;
+  string status = 2;
+}
