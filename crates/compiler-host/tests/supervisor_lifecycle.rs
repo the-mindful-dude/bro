@@ -38,6 +38,13 @@ async fn supervises_provider_start_health_restart_and_shutdown() {
     assert_eq!(registry.descriptors()[0], descriptor);
     provider.health().await.unwrap();
 
+    // A stopped provider is recovered through the same restart policy and
+    // the already-registered managed handle remains usable.
+    supervisor.shutdown().await.unwrap();
+    supervisor.ensure_ready().await.unwrap();
+    assert_eq!(supervisor.restart_count(), 2);
+    provider.health().await.unwrap();
+
     supervisor.shutdown().await.unwrap();
     assert!(supervisor.health().await.is_err());
 }
