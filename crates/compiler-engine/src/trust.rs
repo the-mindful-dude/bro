@@ -21,6 +21,16 @@ pub struct RemoteTlsConfig {
     pub client_identity: Option<(Vec<u8>, Vec<u8>)>,
 }
 
+impl std::fmt::Debug for RemoteTlsConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("RemoteTlsConfig")
+            .field("ca_certificate_configured", &self.ca_certificate_pem.is_some())
+            .field("server_name", &self.server_name)
+            .field("client_identity_configured", &self.client_identity.is_some())
+            .finish()
+    }
+}
+
 /// Transport policy applied before a remote provider can be negotiated.
 #[derive(Clone)]
 pub struct RemoteTransportSecurity {
@@ -28,6 +38,15 @@ pub struct RemoteTransportSecurity {
     pub allow_insecure_loopback: bool,
     /// TLS trust roots, hostname override, and optional client identity.
     pub tls: RemoteTlsConfig,
+}
+
+impl std::fmt::Debug for RemoteTransportSecurity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("RemoteTransportSecurity")
+            .field("allow_insecure_loopback", &self.allow_insecure_loopback)
+            .field("tls", &self.tls)
+            .finish()
+    }
 }
 
 impl Default for RemoteTransportSecurity {
