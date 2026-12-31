@@ -22,7 +22,7 @@ Loopback is available without TLS for local development. A non-loopback listener
 - Compile accepts serialized verified ProgramIR, dialect contract JSON, target, required capabilities, and canonical options. It delegates to the registry so validation and artifact integrity checks are not duplicated or bypassed.
 - Compile streams diagnostics, artifact bytes and SHA-256 metadata, followed by a terminal result.
 - Health reports service readiness.
-- Cancel explicitly returns cancellation-unsupported until providers expose a cancellation contract.
+- Cancel signals the request-scoped cooperative cancellation context and distinguishes accepted, completed, and unknown request IDs.
 
 The host handles Ctrl-C and SIGTERM and allows up to 30 seconds for the gRPC server to drain.
 
