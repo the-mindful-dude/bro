@@ -29,7 +29,7 @@ The host handles Ctrl-C and SIGTERM and allows up to 30 seconds for the gRPC ser
 ## External provider supervision API
 
 The `compiler-host` library now exposes `CompilerProcessSupervisor`,
-`ProviderProcessSpec`, and `ManagedCompilerEngine`. The supervisor:
+`ProviderProcessSpec`, `ProcessResourceLimits`, and `ManagedCompilerEngine`. The supervisor:
 
 - Launches a configured executable with explicit arguments and environment.
 - Keeps stdin/stdout isolated and inherits stderr for provider diagnostics.
@@ -42,6 +42,8 @@ The `compiler-host` library now exposes `CompilerProcessSupervisor`,
   bounded process replacement; host-internal and trust/configuration failures
   remain visible rather than causing restart loops.
 - Applies bounded exponential restart backoff and restart limits.
+- On Unix, creates a dedicated session/process group for each provider and kills the entire group on shutdown, including provider-spawned descendants.
+- Applies opt-in kernel resource ceilings before provider execution: CPU time, virtual address space, per-file size, open file descriptors, and (on Linux) process count. Limits are inherited by descendants.
 - Preserves one registry-facing `ManagedCompilerEngine` handle while swapping
   the underlying remote channel after a restart. The complete negotiated descriptor must remain unchanged across
   restarts, including supported schemas, targets, dialects, and capabilities.
@@ -50,13 +52,20 @@ A host can register the managed handle once:
 
 ```rust,no_run
 use compiler_engine::CompilerRegistry;
-use compiler_host::{CompilerProcessSupervisor, ProviderProcessSpec};
+use compiler_host::{CompilerProcessSupervisor, ProcessResourceLimits, ProviderProcessSpec};
 
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-let spec = ProviderProcessSpec::new(
+let mut spec = ProviderProcessSpec::new(
     "/path/to/compiler-provider",
     "http://127.0.0.1:55051",
 );
+spec.resource_limits = ProcessResourceLimits {
+    cpu_time_seconds: Some(300),
+    address_space_bytes: Some(4 * 1024 * 1024 * 1024),
+    file_size_bytes: Some(1024 * 1024 * 1024),
+    open_files: Some(256),
+    process_count: Some(64), // Linux; omit on other Unix platforms.
+};
 let mut supervisor = CompilerProcessSupervisor::start(spec).await?;
 let mut registry = CompilerRegistry::new();
 registry.register(Box::new(supervisor.provider()))?;
@@ -67,6 +76,5 @@ registry.register(Box::new(supervisor.provider()))?;
 
 The supervisor is currently a library API; package-based provider discovery and
 CLI configuration are not wired up. Authenticated non-loopback mTLS transport and cooperative request
-cancellation are implemented. OS-level sandboxing and certificate lifecycle
-management remain outstanding. Shutdown currently uses bounded forced termination rather than a
+cancellation are implemented. These controls are resource containment and process-tree cleanup, not a complete security sandbox: filesystem namespace isolation, network isolation, privilege dropping, syscall filtering, and certificate lifecycle management remain outstanding. Resource ceilings are opt-in and must be configured by the host for untrusted providers. Shutdown currently uses bounded forced termination rather than a
 provider-defined graceful-shutdown RPC.
