@@ -1,0 +1,43 @@
+use compiler_host::{CompilerProcessSupervisor, ProviderProcessSpec};
+use compiler_engine::CompilerRegistry;
+use std::{collections::BTreeMap, net::TcpListener, time::Duration};
+
+fn free_loopback_address() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn supervises_provider_start_health_restart_and_shutdown() {
+    let address = free_loopback_address();
+    let mut spec = ProviderProcessSpec::new(
+        env!("CARGO_BIN_EXE_compiler-host"),
+        format!("http://{address}"),
+    );
+    spec.env = BTreeMap::from([(
+        "BRO_COMPILER_LISTEN".into(),
+        address.into(),
+    )]);
+    spec.startup_timeout = Duration::from_secs(10);
+    spec.shutdown_timeout = Duration::from_secs(3);
+    spec.health_interval = Duration::from_millis(50);
+    spec.restart_policy.max_restarts = 1;
+
+    let mut supervisor = CompilerProcessSupervisor::start(spec).await.unwrap();
+    let provider = supervisor.provider();
+    let descriptor = provider.descriptor();
+    assert_eq!(descriptor.provider_id, compiler_default::DEFAULT_PROVIDER_ID);
+    provider.health().await.unwrap();
+
+    // A managed handle is registered once; restarting swaps its remote channel
+    // without invalidating the registry's provider object or descriptor.
+    let mut registry = CompilerRegistry::new();
+    registry.register(Box::new(provider.clone())).unwrap();
+    supervisor.restart().await.unwrap();
+    assert_eq!(supervisor.restart_count(), 1);
+    assert_eq!(registry.descriptors()[0], descriptor);
+    provider.health().await.unwrap();
+
+    supervisor.shutdown().await.unwrap();
+    assert!(supervisor.health().await.is_err());
+}
