@@ -474,9 +474,9 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [x] Add a real gRPC roundtrip integration test covering Describe, Health, Compile artifact streaming, terminal status, and explicit unsupported cancellation.
 - [x] Add `RemoteCompilerEngine`, a registry-compatible gRPC client adapter with descriptor handshake, protocol compatibility checks, Health readiness checks, absolute request deadlines, bounded artifact/event transfer, terminal-event and identity validation, and structured diagnostic preservation.
 - [x] Exercise the remote adapter against a live TCP service for both successful artifact compilation and structured target-preflight failure.
-- [ ] Implement the supervised external-provider process manager: launch and reap child processes, enforce startup/health deadlines, restart policy, bounded shutdown, and cancellation coordination.
+- [x] Implement the supervised external-provider process manager library: executable launch with explicit args/environment, Describe+Health startup handshake, startup deadlines, child ownership/reaping, kill-on-drop safety, health monitoring, bounded exponential restart policy, and a stable registry-facing provider handle that is rebound after restart.
 - [ ] Implement authenticated remote transport, provider trust decisions, and sandbox policy before allowing non-loopback provider endpoints.
-- [ ] Implement the supervised external-provider client/process manager, provider handshake, startup/compile timeouts, streaming, cooperative cancellation, bounded shutdown, and process reaping.
+- [ ] Add cooperative cancellation from registry request lifecycle through the remote client, gRPC service, and supervised provider process; retain the explicit unsupported response until the full path exists.
 - [ ] Implement package-based provider installation, integrity pinning, explicit selection and lockfile integration.
 - [ ] Add a second compiler provider implemented in a different language and run the same cross-language conformance suite.
 - [ ] Implement a ProgramEngine for `bro-bytecode-v1`; keep execution separate from compiler-provider selection.
