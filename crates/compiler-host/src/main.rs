@@ -29,7 +29,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await
     });
 
-    wait_for_shutdown().await;
+    tokio::select! {
+        result = &mut server => {
+            // A bind/serve failure must terminate the process immediately;
+            // waiting for an OS signal would hide the actual startup error.
+            result??;
+            return Ok(());
+        }
+        _ = wait_for_shutdown() => {}
+    }
     let _ = shutdown_tx.send(());
     match tokio::time::timeout(Duration::from_secs(30), server).await {
         Ok(joined) => joined??,
