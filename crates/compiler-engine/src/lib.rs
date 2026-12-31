@@ -312,6 +312,32 @@ mod tests {
     }
 
     #[test]
+    fn exact_dialect_contract_is_preflighted_before_provider_invocation() {
+        let mut registry = CompilerRegistry::new();
+        registry.register(Box::new(FakeProvider { id: "test.provider", target: target() })).unwrap();
+        let mut req = request();
+        req.module.functions[0].blocks[0].instructions.push(ir::Instruction {
+            result: None,
+            operation: InstructionKind::Dialect {
+                dialect: "sample.math".into(), dialect_version: 2, operation: "special".into(),
+                attributes: BTreeMap::new(),
+            },
+            operands: vec![],
+            source: None,
+        });
+        req.dialects = vec![ir::DialectDescriptor {
+            id: "sample.math".into(), contract_version: 2,
+            operations: vec![ir::DialectOperation {
+                id: "special".into(), operands: vec![], result: None,
+                effects: BTreeSet::new(), required_attributes: BTreeMap::new(),
+            }],
+        }];
+        // FakeProvider returns a diagnostic response if invoked. The host must
+        // reject the missing dialect capability before calling it.
+        assert_eq!(registry.compile("test.provider", &req).unwrap_err().code, "BCEP_DIALECT_UNSUPPORTED");
+    }
+
+    #[test]
     fn rejects_invalid_program_ir_before_provider_invocation() {
         let mut registry = CompilerRegistry::new();
         registry.register(Box::new(FakeProvider { id: "test.provider", target: target() })).unwrap();

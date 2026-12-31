@@ -226,6 +226,21 @@ mod tests {
     }
 
     #[test]
+    fn portable_artifact_preserves_source_spans_and_visibility() {
+        let registry = registry_with_default().unwrap();
+        let mut req = request();
+        req.module.source = Some(ir::SourceSpan { source_id: "example.bro".into(), start_byte: 0, end_byte: 12 });
+        req.module.functions[0].source = Some(ir::SourceSpan { source_id: "example.bro".into(), start_byte: 0, end_byte: 12 });
+        req.module.functions[0].blocks[0].source = Some(ir::SourceSpan { source_id: "example.bro".into(), start_byte: 5, end_byte: 12 });
+        let output = registry.compile(DEFAULT_PROVIDER_ID, &req).unwrap();
+        let artifact: serde_json::Value = serde_json::from_slice(&output.artifacts[0].bytes).unwrap();
+        assert_eq!(artifact["source"]["source_id"], "example.bro");
+        assert_eq!(artifact["functions"][0]["visibility"], "public");
+        assert_eq!(artifact["functions"][0]["source"]["source_id"], "example.bro");
+        assert_eq!(artifact["functions"][0]["blocks"][0]["source"]["start_byte"], 5);
+    }
+
+    #[test]
     fn provider_descriptor_is_the_same_public_contract_as_third_party_providers() {
         let provider = DefaultCompiler::new();
         let descriptor = provider.descriptor();
