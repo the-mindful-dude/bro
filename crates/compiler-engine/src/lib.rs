@@ -191,7 +191,7 @@ impl CompilerRegistry {
     pub fn new() -> Self { Self::default() }
 
     pub fn register(&mut self, provider: Box<dyn CompilerEngine>) -> Result<(), CompilerHostError> {
-        let descriptor = &provider.descriptor;
+        let descriptor = provider.descriptor();
         descriptor.validate()?;
         if descriptor.protocol.major != BCEP_MAJOR {
             return Err(CompilerHostError::new("BCEP_PROTOCOL_MAJOR_UNSUPPORTED", format!("provider '{}' implements BCEP major {}, host supports {}", descriptor.provider_id, descriptor.protocol.major, BCEP_MAJOR)));
@@ -211,7 +211,7 @@ impl CompilerRegistry {
         request.validate()?;
         let provider = self.providers.get(provider_id)
             .ok_or_else(|| CompilerHostError::new("BCEP_PROVIDER_NOT_FOUND", format!("compiler provider '{}' is not installed", provider_id)))?;
-        let descriptor = provider.descriptor();
+        let descriptor = &provider.descriptor;
         if !descriptor.supported_ir_schemas.contains(&request.ir_schema) {
             return Err(CompilerHostError::new("BCEP_IR_SCHEMA_UNSUPPORTED", format!("provider '{}' does not support ProgramIR schema {}", provider_id, request.ir_schema)));
         }

@@ -556,10 +556,10 @@ mod tests {
         let mut invalid = descriptor("sample.invalid-dialect-language");
         invalid.required_dialects.insert("sample.effects".into(), 0);
         assert_eq!(invalid.validate().unwrap_err().code, "LANG_INVALID_DIALECT_VERSION");
-        let mut descriptor = descriptor("sample.dialect-language");
-        descriptor.required_dialects.insert("sample.effects".into(), 3);
+        let mut language_descriptor = descriptor("sample.dialect-language");
+        language_descriptor.required_dialects.insert("sample.effects".into(), 3);
         let mut registry = LanguageRegistry::new();
-        registry.register(frontend(descriptor)).unwrap();
+        registry.register(frontend(language_descriptor)).unwrap();
         let missing = registry.resolve(["sample.dialect-language"]).unwrap_err();
         assert_eq!(missing.code, "LANG_DIALECT_NOT_REGISTERED");
 
@@ -776,6 +776,7 @@ mod tests {
             descriptor: descriptor("test.invalid"),
             commands: CommandCatalog::default(),
             invalid_lowering: true,
+            lowered_module: None,
         })).unwrap();
         let invalid_profile = invalid_registry.resolve(["test.invalid"]).unwrap();
         assert!(matches!(invalid_profile.lower("test.invalid", "source"),
