@@ -193,15 +193,21 @@ impl CompilerProcessSupervisor {
 
     /// Checks both the child-process state and the provider Health RPC.
     pub async fn health(&mut self) -> Result<(), CompilerHostError> {
-        let status = {
+        let (pid, status) = {
             let child = self.child.as_mut().ok_or_else(|| {
                 CompilerHostError::new("BCEP_SUPERVISOR_STOPPED", "provider process is stopped")
             })?;
-            child.try_wait().map_err(|error| {
+            let pid = child.id();
+            let status = child.try_wait().map_err(|error| {
                 CompilerHostError::new("BCEP_SUPERVISOR_WAIT_FAILED", error.to_string())
-            })?
+            })?;
+            (pid, status)
         };
         if let Some(status) = status {
+            #[cfg(unix)]
+            if let Some(pid) = pid {
+                kill_process_group(pid)?;
+            }
             self.last_exit = Some(status);
             self.child = None;
             return Err(CompilerHostError::new(
@@ -296,11 +302,8 @@ impl Drop for CompilerProcessSupervisor {
         // kill_on_drop covers the direct child; terminate its process group as
         // well so provider-spawned workers do not survive an abandoned host.
         #[cfg(unix)]
-        if let Some(child) = self.child.as_ref() {
-            if let Some(pid) = child.id() {
-                // SAFETY: the provider was launched in a dedicated session.
-                let _ = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-            }
+        if let Some(pid) = self.child.as_ref().and_then(Child::id) {
+            let _ = kill_process_group(pid);
         }
         let _ = self.child.take();
     }
@@ -505,20 +508,24 @@ fn apply_unix_resource_limits(limits: &ProcessResourceLimits) -> std::io::Result
     Ok(())
 }
 
+#[cfg(unix)]
+fn kill_process_group(pid: u32) -> Result<(), CompilerHostError> {
+    // SAFETY: every supervised Unix provider is launched in a new session,
+    // making its PID the process-group ID for the lifetime of that group.
+    let result = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+    if result != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(CompilerHostError::new("BCEP_SUPERVISOR_KILL_FAILED", error.to_string()));
+        }
+    }
+    Ok(())
+}
+
 async fn terminate(child: &mut Child, deadline: Duration) -> Result<(), CompilerHostError> {
     #[cfg(unix)]
-    {
-        if let Some(pid) = child.id() {
-            // Kill the isolated process group so grandchildren cannot outlive the provider.
-            // SAFETY: a negative PID addresses the process group created by setsid.
-            let result = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-            if result != 0 {
-                let error = std::io::Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(CompilerHostError::new("BCEP_SUPERVISOR_KILL_FAILED", error.to_string()));
-                }
-            }
-        }
+    if let Some(pid) = child.id() {
+        kill_process_group(pid)?;
     }
     #[cfg(not(unix))]
     if child.try_wait().map_err(|error| CompilerHostError::new("BCEP_SUPERVISOR_WAIT_FAILED", error.to_string()))?.is_none() {
