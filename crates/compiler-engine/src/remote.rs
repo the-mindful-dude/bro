@@ -263,13 +263,7 @@ impl RemoteCompilerEngine {
         if !success && (!artifacts.is_empty() || !has_error) {
             return Err(CompilerHostError::new("BCEP_REMOTE_FAILURE_INVALID", "failed compilation must include an error diagnostic and no artifacts"));
         }
-        if !success {
-            return Err(CompilerHostError::new(
-                diagnostics.first().map(|diagnostic| diagnostic.code.as_str()).unwrap_or("BCEP_REMOTE_COMPILE_FAILED"),
-                diagnostics.first().map(|diagnostic| diagnostic.message.as_str()).unwrap_or("remote compiler reported failure"),
-            ));
-        }
-
+        // Preserve structured diagnostics for the shared host registry to validate.
         Ok(CompileResponse {
             request_id: request.request_id,
             provider_id: descriptor.provider_id,
