@@ -217,7 +217,7 @@ impl RemoteCompilerEngine {
                             "BCEP_REMOTE_CANCELLATION_UNSUPPORTED",
                             "remote provider does not support request cancellation",
                         )),
-                        CancelStatus::CancelStatusUnspecified => return Err(CompilerHostError::new(
+                        CancelStatus::Unspecified => return Err(CompilerHostError::new(
                             "BCEP_REMOTE_CANCEL_STATUS_INVALID",
                             "provider returned an unspecified cancellation status",
                         )),
@@ -266,7 +266,7 @@ impl RemoteCompilerEngine {
                                 "BCEP_REMOTE_CANCELLATION_UNSUPPORTED",
                                 "remote provider does not support request cancellation",
                             )),
-                            CancelStatus::CancelStatusUnspecified => return Err(CompilerHostError::new(
+                            CancelStatus::Unspecified => return Err(CompilerHostError::new(
                                 "BCEP_REMOTE_CANCEL_STATUS_INVALID",
                                 "provider returned an unspecified cancellation status",
                             )),
