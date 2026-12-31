@@ -38,15 +38,21 @@ async fn supervises_provider_start_health_restart_and_shutdown() {
     assert_eq!(registry.descriptors()[0], descriptor);
     provider.health().await.unwrap();
 
-    // A stopped provider is recovered through the same restart policy and
-    // the already-registered managed handle remains usable.
+    // The background monitor recovers a stopped process using the same
+    // restart policy while preserving the already-registered managed handle.
     supervisor.shutdown().await.unwrap();
-    supervisor.ensure_ready().await.unwrap();
-    assert_eq!(supervisor.restart_count(), 2);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let monitor = tokio::spawn(async move {
+        let result = supervisor.monitor(shutdown_rx).await;
+        (result, supervisor.restart_count())
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
     provider.health().await.unwrap();
-
-    supervisor.shutdown().await.unwrap();
-    assert!(supervisor.health().await.is_err());
+    shutdown_tx.send(true).unwrap();
+    let (result, restart_count) = monitor.await.unwrap();
+    result.unwrap();
+    assert_eq!(restart_count, 2);
+    assert!(provider.health().await.is_err());
 }
 
 
