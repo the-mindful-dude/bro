@@ -163,7 +163,6 @@ impl std::fmt::Display for CompilerHostError {
 }
 impl std::error::Error for CompilerHostError {}
 
-#[derive(Default)]
 struct RegisteredCompiler {
     descriptor: CompilerEngineDescriptor,
     engine: Box<dyn CompilerEngine>,
