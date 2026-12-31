@@ -6,15 +6,17 @@ The source program must not name a compiler vendor or implementation language. A
 
 ## Current implementation
 
-The current composition IR exposes a CompilerBackend trait and a registry that can register or replace a backend for a component language. It preflights language support, target support, and both participating backends' support for cross-language boundaries. It returns per-component backend identities and opaque artifacts.
+The composition IR exposes a separate `CompilerBackend` trait and registry for component-language compilation. It preflights language support, target support, and cross-language boundary compatibility. This remains a composition-level contract and is not the semantic ProgramIR path.
 
-This is a real composition-level dispatch contract, but it is not yet the semantic ProgramIR compiler path or a full build system. The registry currently stores one backend per language, compiles each component in isolation, and leaves linking, packaging, caching, and execution to the host. Existing composition tests use test backends; they prove registration, preflight, dispatch, and artifact-envelope contracts—not production Rust/Go/C compiler adapters.
+The repository now also contains `compiler-engine`, which defines the initial host-side BCEP models and deterministic provider registry, and `compiler-default`, which ships `bro.default.portable`. The default provider consumes verified ProgramIR and emits a versioned `bro-bytecode-v1` portable artifact for `bro-portable` / `bro-vm-v1`. It uses the same provider descriptor, capability preflight, compile request/response, response identity checks, and artifact digest validation as other native providers. Unsupported dialect operations are rejected. The artifact preserves source spans and visibility.
+
+This is an initial real ProgramIR compiler backend, not a native machine-code toolchain or full build system. The portable ProgramEngine, generated cross-language protobuf bindings, supervised gRPC host, package installation/selection, and independent cross-language providers remain unimplemented. Linking, packaging, caching, and execution remain host/ProgramEngine responsibilities.
 
 ## Missing ProgramIR bridge
 
 The current backend trait accepts the composition-level `CompilationUnit`. That type contains per-component source text and interfaces; it is not the verified `ProgramModule` defined by `crates/ir`. No production adapter currently transforms verified ProgramIR into a backend input. The IR pass manager is also distinct from a compiler target-lowering pipeline.
 
-Before claiming that Bro compiles a language program, the compiler package must define a versioned input contract for verified ProgramIR and supported dialects, preserve provenance, preflight compatibility, and invoke at least one real toolchain adapter. The full path needs a test that starts with source, passes through a real frontend and verified IR, produces a real artifact, and can be repeated with a compatible replacement backend.
+The initial versioned ProgramIR request contract, dialect descriptors, provenance preservation, compatibility preflight, and portable provider now exist. Before claiming that Bro compiles a general-purpose language program, the frontend must lower source into verified ProgramIR, the host must support cross-language provider processes, and the portable artifact must be executable through a separate ProgramEngine. The end-to-end path must be repeatable with a compatible replacement provider.
 
 ## Compiler provider descriptor
 
