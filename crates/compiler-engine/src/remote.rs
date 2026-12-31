@@ -40,6 +40,24 @@ impl Default for RemoteCompilerLimits {
     }
 }
 
+impl RemoteCompilerLimits {
+    fn validate(&self) -> Result<(), CompilerHostError> {
+        if self.connect_timeout.is_zero() || self.request_timeout.is_zero() {
+            return Err(CompilerHostError::new(
+                "BCEP_REMOTE_LIMITS_INVALID",
+                "connection and request deadlines must be greater than zero",
+            ));
+        }
+        if self.max_artifact_bytes > self.max_response_bytes || self.max_events == 0 {
+            return Err(CompilerHostError::new(
+                "BCEP_REMOTE_LIMITS_INVALID",
+                "artifact limit cannot exceed the response limit and event limit must be non-zero",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A remote provider that conforms to the BCEP gRPC service.
 #[derive(Clone)]
 pub struct RemoteCompilerEngine {
@@ -55,6 +73,7 @@ impl RemoteCompilerEngine {
         uri: impl Into<String>,
         limits: RemoteCompilerLimits,
     ) -> Result<Self, CompilerHostError> {
+        limits.validate()?;
         let endpoint = Endpoint::from_shared(uri.into())
             .map_err(|error| CompilerHostError::new("BCEP_REMOTE_ENDPOINT_INVALID", error.to_string()))?
             .connect_timeout(limits.connect_timeout)
@@ -311,5 +330,16 @@ mod tests {
     #[test]
     fn wire_diagnostic_severity_is_not_silently_defaulted() {
         assert_eq!(WireSeverity::try_from(99).ok(), None);
+    }
+
+    #[test]
+    fn rejects_inconsistent_remote_resource_limits() {
+        let mut limits = RemoteCompilerLimits::default();
+        limits.max_artifact_bytes = limits.max_response_bytes + 1;
+        assert_eq!(limits.validate().unwrap_err().code, "BCEP_REMOTE_LIMITS_INVALID");
+
+        let mut limits = RemoteCompilerLimits::default();
+        limits.request_timeout = Duration::ZERO;
+        assert_eq!(limits.validate().unwrap_err().code, "BCEP_REMOTE_LIMITS_INVALID");
     }
 }
