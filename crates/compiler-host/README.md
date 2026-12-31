@@ -24,4 +24,4 @@ Non-loopback addresses are rejected. The service currently uses unauthenticated 
 - Health reports service readiness.
 - Cancel explicitly returns cancellation-unsupported until providers expose a cancellation contract.
 
-The host exits on Ctrl-C and allows up to 30 seconds for the gRPC server to drain. This is a provider service, not yet the supervising host that launches arbitrary external provider executables. External process discovery, handshake policy, cooperative cancellation, process reaping, TLS, and package-based provider installation remain separate host responsibilities.
+The host handles Ctrl-C and SIGTERM and allows up to 30 seconds for the gRPC server to drain. This is a provider service, not yet the supervising host that launches arbitrary external provider executables. External process discovery, handshake policy, cooperative cancellation, process reaping, TLS, and package-based provider installation remain separate host responsibilities.
