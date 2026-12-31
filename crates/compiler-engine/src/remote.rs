@@ -8,8 +8,8 @@
 use crate::{
     transport::proto::{
         compiler_engine_client::CompilerEngineClient, compile_event,
-        CompileRequest as WireCompileRequest, DescribeRequest, HealthRequest,
-        CompilerTarget as WireTarget, DiagnosticSeverity as WireSeverity,
+        CompileRequest as WireCompileRequest, DescribeRequest, HealthRequest, CancelRequest,
+        CancelStatus, CompilerTarget as WireTarget, DiagnosticSeverity as WireSeverity,
     },
     CompilerArtifact, CompilerDiagnostic, CompilerEngine, CompilerEngineDescriptor,
     CompilerHostError, CompilerTarget, CompileRequest, CompileResponse, DiagnosticSeverity,
@@ -158,6 +158,7 @@ impl RemoteCompilerEngine {
         descriptor: CompilerEngineDescriptor,
         limits: RemoteCompilerLimits,
         request: CompileRequest,
+        context: crate::CompileContext,
     ) -> Result<CompileResponse, CompilerHostError> {
         let module = serde_json::to_vec(&request.module)
             .map_err(|error| CompilerHostError::new("BCEP_REMOTE_REQUEST_ENCODE", error.to_string()))?;
@@ -182,7 +183,7 @@ impl RemoteCompilerEngine {
             dialect_contracts_json,
         };
 
-        let mut client = CompilerEngineClient::new(channel);
+        let mut client = CompilerEngineClient::new(channel.clone());
         let deadline = tokio::time::Instant::now() + limits.request_timeout;
         let response = tokio::time::timeout_at(deadline, client.compile(wire_request))
             .await
@@ -194,12 +195,46 @@ impl RemoteCompilerEngine {
         let mut response_bytes = 0usize;
         let mut event_count = 0usize;
         let mut terminal = None;
+        let mut cancellation_sent = false;
 
         loop {
-            let event = tokio::time::timeout_at(deadline, stream.message())
-                .await
-                .map_err(|_| CompilerHostError::new("BCEP_REMOTE_STREAM_TIMEOUT", "remote compile stream stalled beyond its deadline"))?
-                .map_err(|error| CompilerHostError::new("BCEP_REMOTE_STREAM_FAILED", error.to_string()))?;
+            let event = if cancellation_sent {
+                tokio::time::timeout_at(deadline, stream.message())
+                    .await
+                    .map_err(|_| CompilerHostError::new("BCEP_REMOTE_STREAM_TIMEOUT", "remote compile stream stalled beyond its deadline"))?
+                    .map_err(|error| CompilerHostError::new("BCEP_REMOTE_STREAM_FAILED", error.to_string()))?
+            } else {
+                tokio::select! {
+                    result = tokio::time::timeout_at(deadline, stream.message()) => {
+                        result
+                            .map_err(|_| CompilerHostError::new("BCEP_REMOTE_STREAM_TIMEOUT", "remote compile stream stalled beyond its deadline"))?
+                            .map_err(|error| CompilerHostError::new("BCEP_REMOTE_STREAM_FAILED", error.to_string()))?
+                    }
+                    _ = wait_for_cancellation(context.clone()) => {
+                        let status = send_cancel(channel.clone(), request.request_id.clone(), deadline).await?;
+                        match status {
+                            CancelStatus::CancelAccepted => return Err(CompilerHostError::new(
+                                "BCEP_REMOTE_COMPILE_CANCELLED",
+                                "provider accepted the cancellation request",
+                            )),
+                            CancelStatus::AlreadyCompleted | CancelStatus::UnknownRequest => {
+                                // Completion won the race. Keep consuming the stream so
+                                // the caller receives the authoritative terminal result.
+                                cancellation_sent = true;
+                                continue;
+                            }
+                            CancelStatus::CancellationUnsupported => return Err(CompilerHostError::new(
+                                "BCEP_REMOTE_CANCELLATION_UNSUPPORTED",
+                                "remote provider does not support request cancellation",
+                            )),
+                            CancelStatus::CancelStatusUnspecified => return Err(CompilerHostError::new(
+                                "BCEP_REMOTE_CANCEL_STATUS_INVALID",
+                                "provider returned an unspecified cancellation status",
+                            )),
+                        }
+                    }
+                }
+            };
             let Some(event) = event else { break };
             if terminal.is_some() {
                 return Err(CompilerHostError::new("BCEP_REMOTE_EVENT_AFTER_FINISH", "provider emitted an event after its terminal result"));
@@ -319,20 +354,56 @@ impl CompilerEngine for RemoteCompilerEngine {
     }
 
     fn compile(&self, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
+        self.compile_with_context(request, &crate::CompileContext::new())
+    }
+
+    fn compile_with_context(
+        &self,
+        request: &CompileRequest,
+        context: &crate::CompileContext,
+    ) -> Result<CompileResponse, CompilerHostError> {
+        context.check_cancelled()?;
         let channel = self.channel.clone();
         let descriptor = self.descriptor.clone();
         let limits = self.limits.clone();
         let request = request.clone();
+        let context = context.clone();
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|error| CompilerHostError::new("BCEP_REMOTE_RUNTIME", error.to_string()))?;
-            runtime.block_on(Self::compile_remote(channel, descriptor, limits, request))
+            runtime.block_on(Self::compile_remote(channel, descriptor, limits, request, context))
         })
         .join()
         .map_err(|_| CompilerHostError::new("BCEP_REMOTE_THREAD_PANIC", "remote compiler worker thread panicked"))?
     }
+}
+
+
+async fn wait_for_cancellation(context: crate::CompileContext) {
+    while !context.is_cancelled() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn send_cancel(
+    channel: Channel,
+    request_id: String,
+    deadline: tokio::time::Instant,
+) -> Result<CancelStatus, CompilerHostError> {
+    let mut client = CompilerEngineClient::new(channel);
+    let response = tokio::time::timeout_at(
+        deadline,
+        client.cancel(CancelRequest { request_id }),
+    ).await
+        .map_err(|_| CompilerHostError::new("BCEP_REMOTE_CANCEL_TIMEOUT", "provider cancellation request timed out"))?
+        .map_err(|error| CompilerHostError::new("BCEP_REMOTE_CANCEL_FAILED", error.to_string()))?
+        .into_inner();
+    CancelStatus::try_from(response.status).map_err(|_| CompilerHostError::new(
+        "BCEP_REMOTE_CANCEL_STATUS_INVALID",
+        format!("provider returned unknown cancellation status {}", response.status),
+    ))
 }
 
 #[cfg(test)]
