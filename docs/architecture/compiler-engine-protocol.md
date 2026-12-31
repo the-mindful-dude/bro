@@ -215,3 +215,7 @@ These are precedents for shared representations, service protocols, typed interf
 ## Implementation status
 
 The protobuf schema is compiled into Rust bindings during Cargo builds using vendored protoc; the gRPC service adapter and loopback-only standalone default-provider server are implemented. The adapter streams artifacts, diagnostics, and terminal status through the same provider registry used by in-process compilation. Cancellation is explicitly reported as unsupported until a provider cancellation contract is implemented. It is an initial real compiler backend, not a native code generator or executable general-purpose language toolchain. Provider process supervision, package installation/selection, cross-language provider conformance, source-to-ProgramIR integration, and the matching ProgramEngine remain roadmap work.
+
+### Cooperative cancellation
+
+BCEP hosts assign each active compile request a monotonic cancellation context. The Cancel RPC signals that context and returns `CANCEL_ACCEPTED` only while the request is active; otherwise it returns `UNKNOWN_REQUEST`. The provider trait exposes a backward-compatible `compile_with_context` hook. Existing providers are checked before and after their legacy compile call; providers performing long-running work should override the hook and poll at safe phase boundaries. Cancellation is cooperative, not process preemption. Remote-client propagation and cross-language conformance tests remain outstanding.
