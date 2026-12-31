@@ -1,0 +1,17 @@
+[package]
+name = "ir"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Bro-owned typed semantic program representation and verifier."
+readme = "README.md"
+repository = "https://github.com/the-mindful-dude/bro"
+keywords = ["compiler", "intermediate-representation", "language"]
+categories = ["compilers", "development-tools"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+anyhow = "1.0.105"

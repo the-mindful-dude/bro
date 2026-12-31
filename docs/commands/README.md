@@ -1,0 +1,58 @@
+# Command Reference
+
+This directory contains dedicated documentation for every top-level command, nested command, and pipeline stage.
+
+## Top-level commands
+
+- [create](create.md): create files and directories.
+- [copy](copy.md): copy files and directories.
+- [move](move.md): move files and directories.
+- [delete](delete.md): delete files and directories with recovery.
+- [restore](restore.md): restore a quarantined deletion.
+- [recover](recover.md): inspect and purge quarantined deletions.
+- [find](find.md): search names and file content.
+- [list](list.md): list directory contents.
+- [write](write.md): write UTF-8 content.
+- [config](config.md): manage global settings.
+- [env](env.md): manage Bro-managed named values.
+- [completions](completions.md): generate shell Tab-completion integration.
+
+## Nested commands
+
+- [create file](create-file.md), [create dir](create-dir.md)
+- [copy file](copy-file.md), [copy dir](copy-dir.md)
+- [delete file](delete-file.md), [delete dir](delete-dir.md)
+- [find file](find-file.md), [find dir](find-dir.md)
+- [list file](list-file.md), [list dir](list-dir.md)
+- [config set](config-set.md), [config get](config-get.md), [config list](config-list.md), [config unset](config-unset.md)
+- [env set](env-set.md), [env get](env-get.md), [env list](env-list.md), [env unset](env-unset.md)
+
+## Pipeline stages
+
+- [Pipeline overview](pipeline.md)
+- [where](where.md): filter typed resources.
+- [copy to](copy-to.md), [move to](move-to.md): copy or move selected resources.
+- [delete](delete-stage.md), [create](create-stage.md), [write file](write-stage.md): mutate selected resources.
+- [take](take.md), [skip](skip.md), [reverse](reverse.md), [sort](sort.md): transform the ordered result sequence.
+
+## Diagnostics
+
+- [Error messages and recovery](errors.md): common causes, safe recovery steps, and examples.
+
+## Shared syntax
+
+The [CLI overview](../CLI.md) documents global flags, output contracts, pipeline execution, errors, and supported predicates.
+
+A where clause filters resources from the immediately preceding resource-producing command or stage. It does not search the filesystem independently. Inside where, and/or are SQL-like boolean operators; and binds more tightly than or. Parentheses group and may nest. Quote parentheses as separate arguments so the shell passes them literally:
+
+~~~bash
+bro list . where type = file and extension = rs or name contains README
+bro list . where '(' type = file or name contains README ')' and extension = rs
+bro list . where type = file and extension = rs and copy to backup/
+~~~
+
+In the final example, the first and combines predicates; and copy starts the next pipeline action stage.
+
+## Shell completion
+
+See [completions](completions.md) for Bash, Zsh, Fish, and PowerShell completion, including fuzzy command suggestions.

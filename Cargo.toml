@@ -1,18 +1,31 @@
-[package]
-name = "bro"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.85"
-description = "A practical filesystem management utility for the command line."
-readme = "README.md"
-repository = "https://github.com/the-mindful-dude/bro"
-keywords = ["cli", "filesystem", "file-management"]
-categories = ["command-line-utilities"]
-
-[dependencies]
-anyhow = "1.0.105"
-clap = { version = "4.6.10", features = ["derive"] }
-thiserror = "2.0.21"
-
-[dev-dependencies]
-tempfile = "3.27.0"
+[workspace]
+members = [
+    "apps/cli",
+    "crates/config",
+    "crates/platform",
+    "crates/diagnostics",
+    "crates/execution",
+    "crates/filesystem",
+    "crates/filesystem-journal",
+    "crates/language",
+    "crates/ir",
+    "crates/provider",
+    "crates/resource",
+    "crates/sqlite-provider",
+    "integrations/xiron-executor",
+]
+default-members = [
+    "apps/cli",
+    "crates/sqlite-provider",
+    "crates/config",
+    "crates/platform",
+    "crates/diagnostics",
+    "crates/execution",
+    "crates/filesystem",
+    "crates/language",
+    "crates/ir",
+    "crates/provider",
+    "crates/resource",
+    "integrations/xiron-executor",
+]
+resolver = "3"

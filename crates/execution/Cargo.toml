@@ -1,0 +1,17 @@
+[package]
+name = "execution"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Host replaceable execution interface for provider operation plans."
+readme = "README.md"
+repository = "https://github.com/the-mindful-dude/bro"
+keywords = ["execution", "engine", "host-integration"]
+categories = ["development-tools"]
+
+[dependencies]
+anyhow = "1.0.105"
+provider = { path = "../provider" }
+resource = { path = "../resource" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

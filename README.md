@@ -1,118 +1,92 @@
-# bro
+# Bro
 
-**A practical filesystem management utility for the command line.**
+<p align="center"><strong>A language and program infrastructure platform designed to keep languages independent from the systems that implement them.</strong></p>
+<p align="center"><img src="assets/bro-terminal.svg" alt="The Bro command line application" width="100%"></p>
 
-bro is a Rust-based command-line application for working with files and directories through one consistent interface. It brings common filesystem operations together under a predictable command model: action first, resource second, followed by the arguments and options needed to complete the operation.
+## Why Bro exists
 
-The goal is to make routine filesystem work easier to understand, easier to repeat, and straightforward to automate. Instead of remembering a different command shape for every operation, users work with a small set of consistent verbs such as **create**, **find**, **copy**, **move**, and **delete**.
+A programming language should not be permanently tied to the compiler, runtime, or implementation that happens to execute it today. When a better implementation becomes available, teams should be able to change that implementation without rewriting a program whose language and meaning have not changed.
 
-## Why bro
+Bro exists to make that separation practical. It should own the language-facing contracts and semantic representation that preserve program meaning, while compiler implementations and execution hosts remain replaceable.
 
-Filesystem work is part of almost every development workflow. Creating project files, locating source code, inspecting directories, moving resources, and cleaning up generated files are ordinary tasks, but the commands and conventions used to perform them can vary across shells and operating systems.
+Bro's intended language-level concern is reliability without compulsory ceremony. Safe code should have strong type, ownership, lifecycle, and concurrency rules. Developers should be able to opt into stronger contracts, resource-protocol checks, deterministic test controls, instrumentation, and recovery integrations where the risk justifies them. Failure and cancellation should have explicit semantics; remote operations with unknown outcomes must not be treated as definite failures or retried blindly.
 
-bro aims to provide a focused, coherent interface for these operations. Its command structure is designed to be predictable, its defaults are intended to avoid accidental overwrites, and its output is designed to work both for people in a terminal and for scripts that need structured data.
+Read [the Bro Vision](docs/VISION.md) for the intended product, language, and platform direction. A central Bro feature is compiler-engine interchangeability: an implementation supplied by another team and written in another language should be installable through the standard Bro Compiler Engine Protocol, selected by project/build/host configuration, and used without rewriting .bro source. The provider consumes verified ProgramIR; compiler selection is not a vendor-specific source keyword.
 
-bro is not intended to replace a shell or become a general-purpose command interpreter. It concentrates on filesystem management and keeps shell responsibilities such as changing the current shell directory out of scope.
+The general-purpose language is a compact, statically typed design: variables, functions, methods, and collection elements use ordinary identifiers; `@` is reserved for declaration attributes supplied by Bro or installed packages. The grammar is deterministic, not arbitrary natural-language interpretation. See the [language specification](docs/language-specification.md) and [compiler-engine protocol](docs/architecture/compiler-engine-protocol.md).
 
-## What it is for
+## The platform
 
-bro is being designed for workflows such as:
+Bro is being built around independent responsibilities:
 
-- **Project setup:** create nested directories and files without having to create each parent directory separately.
-- **Codebase discovery:** find files by name or locate text within files, with controls for hidden paths, patterns, and search depth.
-- **Everyday file management:** list, read, write, copy, move, and delete files or directories through a consistent command grammar.
-- **Inspection and maintenance:** examine filesystem metadata and prepare cleanup operations.
-- **Automation:** use **--json** for structured output and **--dry-run** to preview supported changes before applying them.
+- **Languages and frontends** own their syntax, AST, semantic analysis, diagnostics, editor services, and optional lowering into Bro's semantic representation.
+- **ProgramIR** is Bro-owned, typed, versioned, serializable, and verified. Its current schema-1 implementation includes typed SSA, control flow, namespaced dialect operations, declared effects, and source provenance.
+- **IR transformations** run through a deterministic pass manager. Each pass declares a versioned contract; the manager verifies input and candidate output before accepting a transformation. A same-block constant-folding pass is implemented.
+- **Composition** describes how independently authored units connect. It is distinct from the operations and semantics inside each program.
+- **Compiler engines** are intended to be independently installable providers behind the Bro Compiler Engine Protocol. Compatible providers may be implemented in different languages and selected without changing .bro source; they produce identified artifacts and diagnostics, not execute them.
+- **Execution engines and hosts** choose how resource plans or future compiled programs are executed. Compiler-provider selection is separate from ProgramEngine selection; the existing resource-plan engine is not a general-purpose program runtime.
 
-## Command model
+These are real foundations, not a claim that the full pipeline is complete. The built-in command frontend does not yet lower general-purpose programs. The current composition-level compiler interface is not yet connected to `ProgramModule`; the repository has no production compiler backend or general-purpose `ProgramEngine`. Those are explicit remaining engineering tasks. See the [architecture overview](docs/architecture/README.md) and [common IR design](docs/architecture/common-ir.md).
 
-The interface follows this structure:
+## The language should stay simple
 
-~~~text
-bro [global-options] <command> [resource] [arguments] [options]
-~~~
+The present CLI offers a small, task-oriented command language for resources. The general-purpose language is a separate Rust-inspired, statically typed design with explicit ownership, typed errors, structured concurrency, and versioned extension contracts. It is intended for general application and systems programming; resources are only one application domain.
 
-The main command groups planned for the first stable interface are:
+For the language direction, see [Bro Vision](docs/VISION.md), [Bro language design](docs/language-design.md) and the [canonical language specification](docs/language-specification.md). Both distinguish supported CLI commands from proposed general-purpose syntax and explain the attribute-only use of `@` and the simpler package workflow.
 
-~~~text
-bro
-├── create
-│   ├── file
-│   └── dir
-├── find
-├── list
-├── read
-│   └── file
-├── write
-│   └── file
-├── copy
-│   ├── file
-│   └── dir
-├── move
-│   ├── file
-│   └── dir
-├── delete
-│   ├── file
-│   └── dir
-├── info
-└── config
-    ├── show
-    ├── path
-    ├── init
-    └── set
-~~~
+## A practical application today
 
-A few examples illustrate the intended workflow:
+Bro also provides a command-line application for resource-oriented operations such as creating, copying, finding, listing, writing, and managing files and directories. This is a useful application of the platform, not the limit of what Bro is intended to become.
 
 ~~~bash
-# Create files and directories, including missing parent directories
-bro create file workspace/src/main.rs
-bro create dir workspace/config
-
-# Find resources by name or text content
-bro find -n "main" workspace
-bro find -c "TODO" workspace/src
-
-# Inspect and manage resources
-bro list workspace/src --long
-bro read file workspace/src/main.rs
-bro write file notes.txt "Review filesystem behavior"
-
-# Copy, move, and remove resources
-bro copy dir workspace backup
-bro move file notes.txt archive/
-bro delete dir workspace/cache --recursive
+bro create file notes/today.txt
+bro write notes/today.txt --content "Review the release plan"
+bro find file README.md .
+bro list . where type = file and extension = rs and sort name asc and take 10
+bro copy notes/today.txt archive/today.txt
 ~~~
 
-Creating a file or directory automatically creates any missing parent directories. Recursive directory deletion is explicit: **--recursive** is required, and that flag is sufficient. It does not require **--yes**.
+The CLI uses provider-neutral resource requests and a replaceable execution engine. The filesystem provider remains the default. An optional persistent SQLite provider can be selected through configuration:
 
-## Output and automation
+~~~bash
+bro config set provider.backend sqlite
+bro config set provider.sqlite.path .bro/resources.sqlite
+bro create file records/main.json
+bro list .
+~~~
 
-Human-readable terminal output is the default. Commands that return structured results will also support JSON through the global **--json** option.
+The SQLite backend persists resource descriptors and payloads and transactionally records mutation idempotency and fencing state. Provider capability checks prevent unsupported operations from silently falling back to another backend. Filesystem-specific `recover` and `restore` commands remain filesystem-scoped; provider-neutral recovery services are separate host integration surfaces.
 
-Common options such as **--force**, **--recursive**, **--verbose**, **--cwd**, and **--dry-run** are designed to behave consistently across the commands where they apply. Global options can be placed before or after the command.
-
-See the [CLI reference](docs/CLI.md) for the complete command grammar, option behavior, path resolution rules, and examples.
-
-## Project status
-
-bro is in early development. The current repository contains the initial Rust project structure and a basic command-line scaffold. The README and CLI reference describe the intended first-version interface; they are a design specification, not a claim that every documented command or option is already available in the current binary.
-
-Implementation will proceed incrementally against that documented interface. The initial scope is deliberately limited to core filesystem operations and configuration. Broader features such as directory trees, duplicate detection, filesystem statistics, batch operations, and filesystem watching can be considered after the core behavior is established.
+See the [CLI reference](docs/CLI.md), [command documentation](docs/commands/README.md), and [language design document](docs/language-design.md).
 
 ## Development
 
-The project uses Cargo.
+Bro is maintained as a Cargo workspace with independently owned packages and explicit public contracts. The aim is to make each subsystem understandable, testable, and replaceable without exposing its internal implementation to other packages.
+
+Install the development CLI with:
 
 ~~~bash
-cargo check
-cargo test
-cargo fmt --check
-cargo build --release
+bash scripts/install-dev.sh
 ~~~
 
-The executable is produced under **target/release/** after a successful release build.
+Run workspace checks with:
 
-## Documentation
+~~~bash
+bash scripts/script.sh
+~~~
 
-- [CLI reference](docs/CLI.md): command syntax, resources, options, global flags, and behavior.
+## Design and architecture documents
+
+- [Bro Vision](docs/VISION.md) — purpose, goals, differentiators, non-goals, and adopted design decisions.
+- [General-purpose language specification](docs/language-specification.md) — proposed source syntax and semantic guarantees.
+- [Language design overview](docs/language-design.md) — readability, declarations, attributes, and package workflow.
+- [Bro Compiler Engine Protocol](docs/architecture/compiler-engine-protocol.md) — standard contract for independently implemented, installable compiler providers.
+- [Common Intermediate Representation](docs/architecture/common-ir.md) — Bro-owned semantic IR and verification.
+- [Compiler backends and artifacts](docs/architecture/compiler-backends.md) — provider integration and artifact production.
+- [Stable language portability](docs/architecture/language-portability.md) — compatibility rules for replacing implementations.
+- [Execution engines and host capabilities](docs/architecture/execution-engines.md) — program execution, host authority, and lifecycle.
+- [Architecture overview](docs/architecture/README.md) — subsystem ownership and implementation boundaries.
+- [Engineering roadmap](todos/TODO.md) — implementation tasks and release gates.
+- [Engineering rules](AGENTS.md) — repository-wide constraints for contributors.
+
+The active engineering roadmap is [todos/TODO.md](todos/TODO.md). Repository engineering requirements are in [AGENTS.md](AGENTS.md).
