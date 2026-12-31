@@ -361,3 +361,169 @@ async fn cancel_rpc_signals_the_matching_active_compile_request() {
     let _ = shutdown_tx.send(());
     server.await.unwrap();
 }
+
+
+#[tokio::test]
+async fn remote_adapter_enforces_real_mutual_tls_and_server_identity() {
+    use rcgen::{
+        BasicConstraints, CertificateParams, DistinguishedName, DnType,
+        ExtendedKeyUsagePurpose, IsCa, KeyPair,
+    };
+    use tonic::transport::{Certificate, Identity, ServerTlsConfig};
+
+    // Generate an isolated test CA and distinct server/client identities for
+    // every run. No private keys or time-sensitive certificates are committed.
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = CertificateParams::default();
+    ca_params.distinguished_name = DistinguishedName::new();
+    ca_params.distinguished_name.push(DnType::CommonName, "Bro BCEP integration CA");
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+
+    let server_key = KeyPair::generate().unwrap();
+    let mut server_params = CertificateParams::new(vec!["compiler.test".into()]).unwrap();
+    server_params.distinguished_name.push(DnType::CommonName, "compiler.test");
+    server_params.extended_key_usages.push(ExtendedKeyUsagePurpose::ServerAuth);
+    let server_cert = server_params.signed_by(&server_key, &ca_cert, &ca_key).unwrap();
+
+    let client_key = KeyPair::generate().unwrap();
+    let mut client_params = CertificateParams::default();
+    client_params.distinguished_name.push(DnType::CommonName, "bro integration client");
+    client_params.extended_key_usages.push(ExtendedKeyUsagePurpose::ClientAuth);
+    let client_cert = client_params.signed_by(&client_key, &ca_cert, &ca_key).unwrap();
+
+    let server_tls = ServerTlsConfig::new()
+        .identity(Identity::from_pem(server_cert.pem(), server_key.serialize_pem()))
+        .client_ca_root(Certificate::from_pem(ca_cert.pem()));
+
+    let registry = Arc::new(compiler_default::registry_with_default().unwrap());
+    let service = compiler_engine::BcepGrpcService::new(
+        Arc::clone(&registry),
+        compiler_default::DEFAULT_PROVIDER_ID,
+    ).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        Server::builder()
+            .tls_config(server_tls)
+            .unwrap()
+            .add_service(CompilerEngineServer::new(service))
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
+                let _ = shutdown_rx.await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let uri = format!("https://127.0.0.1:{}", address.port());
+    let limits = compiler_engine::RemoteCompilerLimits::default();
+    let security = compiler_engine::RemoteTransportSecurity {
+        allow_insecure_loopback: false,
+        provider_trust: compiler_engine::ProviderTrustPolicy {
+            allowed_provider_ids: [compiler_default::DEFAULT_PROVIDER_ID.to_owned()]
+                .into_iter().collect(),
+            ..Default::default()
+        },
+        tls: compiler_engine::RemoteTlsConfig {
+            ca_certificate_pem: Some(ca_cert.pem().into_bytes()),
+            server_name: Some("compiler.test".into()),
+            client_identity: Some((
+                client_cert.pem().into_bytes(),
+                client_key.serialize_pem().into_bytes(),
+            )),
+        },
+    };
+
+    // The production adapter must negotiate, health-check, and compile over
+    // the mutually authenticated TLS channel.
+    let remote = compiler_engine::RemoteCompilerEngine::connect_with_security(
+        uri.clone(), limits.clone(), security.clone(),
+    ).await.unwrap();
+    remote.health().await.unwrap();
+    assert_eq!(
+        remote.negotiated_descriptor().provider_id,
+        compiler_default::DEFAULT_PROVIDER_ID,
+    );
+
+    let compile_request = compiler_engine::CompileRequest {
+        request_id: "mutual-tls-compile".into(),
+        module: module(),
+        ir_schema: PROGRAM_IR_SCHEMA_VERSION,
+        target: compiler_engine::CompilerTarget {
+            triple: compiler_default::PORTABLE_TARGET.into(),
+            abi: compiler_default::PORTABLE_ABI.into(),
+            artifact_format: compiler_default::PORTABLE_FORMAT.into(),
+        },
+        dialects: vec![],
+        required_capabilities: ["portable-bytecode".into()].into_iter().collect(),
+        options: Default::default(),
+    };
+    let compiled = tokio::task::spawn_blocking(move || {
+        compiler_engine::CompilerEngine::compile(&remote, &compile_request)
+    }).await.unwrap().unwrap();
+    assert_eq!(compiled.artifacts.len(), 1);
+    assert!(compiled.artifacts[0].validate_digest());
+
+    // A trusted server certificate is insufficient when the server requires a
+    // client identity. This proves that the mTLS client-auth challenge is active.
+    let missing_client_identity = compiler_engine::RemoteTransportSecurity {
+        tls: compiler_engine::RemoteTlsConfig {
+            ca_certificate_pem: Some(ca_cert.pem().into_bytes()),
+            server_name: Some("compiler.test".into()),
+            client_identity: None,
+        },
+        ..security.clone()
+    };
+    assert!(
+        compiler_engine::RemoteCompilerEngine::connect_with_security(
+            uri.clone(), limits.clone(), missing_client_identity,
+        ).await.is_err(),
+        "server must reject a client without a trusted certificate",
+    );
+
+    // A client certificate cannot compensate for a mismatched server name.
+    let wrong_server_name = compiler_engine::RemoteTransportSecurity {
+        tls: compiler_engine::RemoteTlsConfig {
+            ca_certificate_pem: Some(ca_cert.pem().into_bytes()),
+            server_name: Some("attacker.test".into()),
+            client_identity: Some((
+                client_cert.pem().into_bytes(),
+                client_key.serialize_pem().into_bytes(),
+            )),
+        },
+        ..security.clone()
+    };
+    assert!(
+        compiler_engine::RemoteCompilerEngine::connect_with_security(
+            uri.clone(), limits.clone(), wrong_server_name,
+        ).await.is_err(),
+        "client must reject a certificate whose SAN does not match the configured server name",
+    );
+
+    // A different trust anchor must not authenticate the provider certificate.
+    let wrong_ca_key = KeyPair::generate().unwrap();
+    let mut wrong_ca_params = CertificateParams::default();
+    wrong_ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let wrong_ca = wrong_ca_params.self_signed(&wrong_ca_key).unwrap();
+    let wrong_trust_root = compiler_engine::RemoteTransportSecurity {
+        tls: compiler_engine::RemoteTlsConfig {
+            ca_certificate_pem: Some(wrong_ca.pem().into_bytes()),
+            server_name: Some("compiler.test".into()),
+            client_identity: Some((
+                client_cert.pem().into_bytes(),
+                client_key.serialize_pem().into_bytes(),
+            )),
+        },
+        ..security
+    };
+    assert!(
+        compiler_engine::RemoteCompilerEngine::connect_with_security(
+            uri, limits, wrong_trust_root,
+        ).await.is_err(),
+        "client must reject a server certificate outside its configured trust roots",
+    );
+
+    let _ = shutdown_tx.send(());
+    server.await.unwrap();
+}
