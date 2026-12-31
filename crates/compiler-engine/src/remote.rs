@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn wire_diagnostic_severity_is_not_silently_defaulted() {
-        assert_eq!(WireSeverity::try_from(0).ok(), Some(WireSeverity::DiagnosticSeverityUnspecified));
+        assert_eq!(WireSeverity::try_from(0).ok(), Some(WireSeverity::Unspecified));
         assert_eq!(WireSeverity::try_from(99).ok(), None);
     }
 }
