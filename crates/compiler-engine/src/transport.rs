@@ -11,6 +11,7 @@ use futures_core::Stream;
 use std::{collections::BTreeMap, pin::Pin, sync::Arc};
 use tonic::{Request, Response, Status};
 
+#[allow(clippy::result_large_err)]
 pub mod proto {
     tonic::include_proto!("bro.bcep.v1");
 }
