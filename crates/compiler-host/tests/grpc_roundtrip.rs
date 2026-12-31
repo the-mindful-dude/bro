@@ -63,11 +63,12 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
             .unwrap();
     });
 
-    let mut client = Endpoint::from_shared(format!("http://{address}"))
+    let channel = Endpoint::from_shared(format!("http://{address}"))
         .unwrap()
         .connect()
         .await
         .unwrap();
+    let mut client = CompilerEngineClient::new(channel);
 
     let descriptor = client.describe(DescribeRequest {}).await.unwrap().into_inner();
     assert_eq!(descriptor.provider_id, compiler_default::DEFAULT_PROVIDER_ID);
