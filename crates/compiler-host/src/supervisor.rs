@@ -6,7 +6,7 @@
 
 use compiler_engine::{
     CompilerEngine, CompilerEngineDescriptor, CompilerHostError, CompileRequest,
-    CompileResponse, RemoteCompilerEngine, RemoteCompilerLimits,
+    CompileResponse, RemoteCompilerEngine, RemoteCompilerLimits, RemoteTransportSecurity,
 };
 use std::{
     collections::BTreeMap,
@@ -46,6 +46,7 @@ pub struct ProviderProcessSpec {
     pub env: BTreeMap<OsString, OsString>,
     pub endpoint: String,
     pub remote_limits: RemoteCompilerLimits,
+    pub remote_security: RemoteTransportSecurity,
     pub startup_timeout: Duration,
     pub shutdown_timeout: Duration,
     pub health_interval: Duration,
@@ -60,6 +61,7 @@ impl ProviderProcessSpec {
             env: BTreeMap::new(),
             endpoint: endpoint.into(),
             remote_limits: RemoteCompilerLimits::default(),
+            remote_security: RemoteTransportSecurity::default(),
             startup_timeout: Duration::from_secs(20),
             shutdown_timeout: Duration::from_secs(5),
             health_interval: Duration::from_secs(2),
@@ -327,7 +329,7 @@ async fn spawn_and_connect(
 
         match timeout_at(
             deadline,
-            RemoteCompilerEngine::connect(spec.endpoint.clone(), spec.remote_limits.clone()),
+            RemoteCompilerEngine::connect_with_security(spec.endpoint.clone(), spec.remote_limits.clone(), spec.remote_security.clone()),
         ).await {
             Ok(Ok(remote)) => loop {
                 match timeout_at(deadline, remote.health()).await {
