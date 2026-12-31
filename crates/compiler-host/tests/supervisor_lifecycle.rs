@@ -46,8 +46,16 @@ async fn supervises_provider_start_health_restart_and_shutdown() {
         let result = supervisor.monitor(shutdown_rx).await;
         (result, supervisor.restart_count())
     });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    provider.health().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if provider.health().await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("monitor must restart the stopped provider within the startup budget");
     shutdown_tx.send(true).unwrap();
     let (result, restart_count) = monitor.await.unwrap();
     result.unwrap();
