@@ -25,6 +25,7 @@ pub struct RemoteCompilerLimits {
     pub request_timeout: Duration,
     pub max_artifact_bytes: usize,
     pub max_response_bytes: usize,
+    pub max_events: usize,
 }
 
 impl Default for RemoteCompilerLimits {
@@ -34,6 +35,7 @@ impl Default for RemoteCompilerLimits {
             request_timeout: Duration::from_secs(300),
             max_artifact_bytes: 256 * 1024 * 1024,
             max_response_bytes: 512 * 1024 * 1024,
+            max_events: 100_000,
         }
     }
 }
@@ -141,7 +143,8 @@ impl RemoteCompilerEngine {
         };
 
         let mut client = CompilerEngineClient::new(channel);
-        let response = tokio::time::timeout(limits.request_timeout, client.compile(wire_request))
+        let deadline = tokio::time::Instant::now() + limits.request_timeout;
+        let response = tokio::time::timeout_at(deadline, client.compile(wire_request))
             .await
             .map_err(|_| CompilerHostError::new("BCEP_REMOTE_COMPILE_TIMEOUT", "remote compilation exceeded its deadline"))?
             .map_err(|error| CompilerHostError::new("BCEP_REMOTE_COMPILE_FAILED", error.to_string()))?;
@@ -149,10 +152,11 @@ impl RemoteCompilerEngine {
         let mut diagnostics = Vec::new();
         let mut artifacts = Vec::new();
         let mut response_bytes = 0usize;
+        let mut event_count = 0usize;
         let mut terminal = None;
 
         loop {
-            let event = tokio::time::timeout(limits.request_timeout, stream.message())
+            let event = tokio::time::timeout_at(deadline, stream.message())
                 .await
                 .map_err(|_| CompilerHostError::new("BCEP_REMOTE_STREAM_TIMEOUT", "remote compile stream stalled beyond its deadline"))?
                 .map_err(|error| CompilerHostError::new("BCEP_REMOTE_STREAM_FAILED", error.to_string()))?;
@@ -160,13 +164,31 @@ impl RemoteCompilerEngine {
             if terminal.is_some() {
                 return Err(CompilerHostError::new("BCEP_REMOTE_EVENT_AFTER_FINISH", "provider emitted an event after its terminal result"));
             }
+            event_count = event_count.checked_add(1)
+                .ok_or_else(|| CompilerHostError::new("BCEP_REMOTE_EVENT_LIMIT", "event count overflowed"))?;
+            if event_count > limits.max_events {
+                return Err(CompilerHostError::new("BCEP_REMOTE_EVENT_LIMIT", format!("compile stream exceeds the {} event limit", limits.max_events)));
+            }
             match event.event {
                 Some(compile_event::Event::Progress(progress)) => {
+                    response_bytes = response_bytes.saturating_add(progress.message.len());
+                    if response_bytes > limits.max_response_bytes {
+                        return Err(CompilerHostError::new("BCEP_REMOTE_RESPONSE_LIMIT", format!("response exceeds the {} byte limit", limits.max_response_bytes)));
+                    }
                     if progress.percent > 100 {
                         return Err(CompilerHostError::new("BCEP_REMOTE_PROGRESS_INVALID", "provider progress exceeded 100 percent"));
                     }
                 }
                 Some(compile_event::Event::Diagnostic(diagnostic)) => {
+                    response_bytes = response_bytes
+                        .saturating_add(diagnostic.code.len())
+                        .saturating_add(diagnostic.message.len())
+                        .saturating_add(diagnostic.function.len())
+                        .saturating_add(diagnostic.block.len())
+                        .saturating_add(diagnostic.source_id.len());
+                    if response_bytes > limits.max_response_bytes {
+                        return Err(CompilerHostError::new("BCEP_REMOTE_RESPONSE_LIMIT", format!("response exceeds the {} byte limit", limits.max_response_bytes)));
+                    }
                     let severity = match WireSeverity::try_from(diagnostic.severity).ok() {
                         Some(WireSeverity::DiagnosticInfo) => DiagnosticSeverity::Info,
                         Some(WireSeverity::DiagnosticWarning) => DiagnosticSeverity::Warning,
@@ -222,6 +244,17 @@ impl RemoteCompilerEngine {
         let success = terminal.ok_or_else(|| {
             CompilerHostError::new("BCEP_REMOTE_TERMINAL_MISSING", "provider closed the compile stream without a terminal result")
         })?;
+        for artifact in &artifacts {
+            if artifact.artifact_id.trim().is_empty() || artifact.media_type.trim().is_empty() {
+                return Err(CompilerHostError::new("BCEP_REMOTE_ARTIFACT_INVALID", "artifact id and media type must be non-empty"));
+            }
+            if artifact.target != request.target {
+                return Err(CompilerHostError::new("BCEP_REMOTE_ARTIFACT_TARGET", "remote provider returned an artifact for a different target or ABI"));
+            }
+            if !artifact.validate_digest() {
+                return Err(CompilerHostError::new("BCEP_REMOTE_ARTIFACT_DIGEST", format!("remote artifact '{}' failed SHA-256 validation", artifact.artifact_id)));
+            }
+        }
         let has_error = diagnostics.iter().any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error);
         if success && (artifacts.is_empty() || has_error) {
             return Err(CompilerHostError::new("BCEP_REMOTE_SUCCESS_INVALID", "provider marked compilation successful without artifacts or with error diagnostics"));
@@ -276,6 +309,7 @@ mod tests {
     fn default_limits_bound_individual_and_aggregate_artifacts() {
         let limits = RemoteCompilerLimits::default();
         assert!(limits.max_artifact_bytes <= limits.max_response_bytes);
+        assert!(limits.max_events > 0);
         assert!(limits.connect_timeout < limits.request_timeout);
     }
 
