@@ -8,7 +8,7 @@
 use crate::{
     transport::proto::{
         compiler_engine_client::CompilerEngineClient, compile_event,
-        CompileRequest as WireCompileRequest, DescribeRequest,
+        CompileRequest as WireCompileRequest, DescribeRequest, HealthRequest,
         CompilerTarget as WireTarget, DiagnosticSeverity as WireSeverity,
     },
     CompilerArtifact, CompilerDiagnostic, CompilerEngine, CompilerEngineDescriptor,
@@ -131,6 +131,26 @@ impl RemoteCompilerEngine {
     /// Returns the negotiated immutable descriptor.
     pub fn negotiated_descriptor(&self) -> &CompilerEngineDescriptor {
         &self.descriptor
+    }
+
+    /// Checks provider readiness using the negotiated endpoint and request deadline.
+    pub async fn health(&self) -> Result<(), CompilerHostError> {
+        let mut client = CompilerEngineClient::new(self.channel.clone());
+        let response = tokio::time::timeout(
+            self.limits.request_timeout,
+            client.health(HealthRequest {}),
+        )
+        .await
+        .map_err(|_| CompilerHostError::new("BCEP_REMOTE_HEALTH_TIMEOUT", "provider health check timed out"))?
+        .map_err(|error| CompilerHostError::new("BCEP_REMOTE_HEALTH_FAILED", error.to_string()))?
+        .into_inner();
+        if !response.ready {
+            return Err(CompilerHostError::new(
+                "BCEP_REMOTE_NOT_READY",
+                if response.status.is_empty() { "provider is not ready".into() } else { response.status },
+            ));
+        }
+        Ok(())
     }
 
     async fn compile_remote(
