@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("BCEP provider {provider} listening on {address}");
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(async move {
+    let mut server = tokio::spawn(async move {
         Server::builder()
             .add_service(CompilerEngineServer::new(service))
             .serve_with_shutdown(address, async {
