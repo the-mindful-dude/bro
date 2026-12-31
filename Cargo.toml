@@ -5,7 +5,6 @@ members = [
     "crates/compiler-engine",
     "crates/compiler-default",
     "crates/compiler-host",
-    "crates/compiler-host",
     "crates/platform",
     "crates/diagnostics",
     "crates/execution",
@@ -20,6 +19,7 @@ members = [
 ]
 default-members = [
     "apps/cli",
+    "crates/compiler-host",
     "crates/sqlite-provider",
     "crates/config",
     "crates/compiler-engine",
