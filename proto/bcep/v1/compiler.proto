@@ -35,6 +35,12 @@ message CompilerEngineDescriptor {
   repeated uint32 supported_ir_schemas = 4;
   repeated CompilerTarget targets = 5;
   repeated string capabilities = 6;
+  repeated DialectSupport supported_dialects = 7;
+}
+
+message DialectSupport {
+  string dialect_id = 1;
+  uint32 contract_version = 2;
 }
 
 message CompileRequest {
@@ -45,6 +51,7 @@ message CompileRequest {
   repeated string required_capabilities = 5;
   bytes canonical_options_json = 6;
   string source_provenance_json = 7;
+  repeated bytes dialect_contracts_json = 8;
 }
 
 message CompileEvent {

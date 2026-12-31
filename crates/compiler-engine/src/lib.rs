@@ -4,7 +4,7 @@
 //! providers implement the normative protobuf service and map to these logical
 //! request/response semantics.
 
-use ir::ProgramModule;
+use ir::{DialectDescriptor, DialectRegistry, InstructionKind, ProgramModule};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,6 +35,8 @@ pub struct CompilerEngineDescriptor {
     pub protocol: ProtocolVersion,
     pub supported_ir_schemas: BTreeSet<u32>,
     pub targets: Vec<CompilerTarget>,
+    #[serde(default)]
+    pub supported_dialects: BTreeMap<String, u32>,
     pub capabilities: BTreeSet<String>,
 }
 
@@ -53,6 +55,9 @@ impl CompilerEngineDescriptor {
                 return Err(CompilerHostError::new("BCEP_TARGET_INVALID", "provider target descriptors must be complete and unique"));
             }
         }
+        if self.supported_dialects.iter().any(|(id, version)| id.trim().is_empty() || *version == 0) {
+            return Err(CompilerHostError::new("BCEP_DIALECT_DESCRIPTOR_INVALID", "supported dialect identities and contract versions must be non-empty and non-zero"));
+        }
         Ok(())
     }
 
@@ -68,6 +73,8 @@ pub struct CompileRequest {
     pub ir_schema: u32,
     pub target: CompilerTarget,
     #[serde(default)]
+    pub dialects: Vec<DialectDescriptor>,
+    #[serde(default)]
     pub required_capabilities: BTreeSet<String>,
     #[serde(default)]
     pub options: BTreeMap<String, serde_json::Value>,
@@ -81,7 +88,11 @@ impl CompileRequest {
         if self.ir_schema != self.module.schema_version {
             return Err(CompilerHostError::new("BCEP_IR_SCHEMA_MISMATCH", "request IR schema does not match the supplied module"));
         }
-        let diagnostics = self.module.verify();
+        let mut dialect_registry = DialectRegistry::new();
+        for dialect in &self.dialects {
+            dialect_registry.register(dialect.clone()).map_err(|error| CompilerHostError::new(error.code, error.message))?;
+        }
+        let diagnostics = self.module.verify_with_dialects(&dialect_registry);
         if !diagnostics.is_empty() {
             return Err(CompilerHostError::new("BCEP_IR_INVALID", format!("compiler input failed ProgramIR verification with {} diagnostic(s)", diagnostics.len())));
         }
@@ -157,6 +168,20 @@ pub struct CompilerRegistry {
     providers: BTreeMap<String, Box<dyn CompilerEngine>>,
 }
 
+fn required_dialects(module: &ProgramModule) -> BTreeMap<String, u32> {
+    let mut required = BTreeMap::new();
+    for function in &module.functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let InstructionKind::Dialect { dialect, dialect_version, .. } = &instruction.operation {
+                    required.insert(dialect.clone(), *dialect_version);
+                }
+            }
+        }
+    }
+    required
+}
+
 impl CompilerRegistry {
     pub fn new() -> Self { Self::default() }
 
@@ -187,6 +212,11 @@ impl CompilerRegistry {
         }
         if !descriptor.supports_target(&request.target) {
             return Err(CompilerHostError::new("BCEP_TARGET_UNSUPPORTED", format!("provider '{}' does not support target '{}'", provider_id, request.target.triple)));
+        }
+        for (dialect, version) in required_dialects(&request.module) {
+            if descriptor.supported_dialects.get(&dialect) != Some(&version) {
+                return Err(CompilerHostError::new("BCEP_DIALECT_UNSUPPORTED", format!("provider {} does not support dialect {} contract version {}", provider_id, dialect, version)));
+            }
         }
         let missing: Vec<_> = request.required_capabilities.difference(&descriptor.capabilities).cloned().collect();
         if !missing.is_empty() {
@@ -224,7 +254,7 @@ mod tests {
             CompilerEngineDescriptor {
                 provider_id: self.id.into(), provider_version: "1.0.0".into(),
                 protocol: ProtocolVersion::default(), supported_ir_schemas: [1].into_iter().collect(),
-                targets: vec![self.target.clone()], capabilities: ["debug-info".into()].into_iter().collect(),
+                targets: vec![self.target.clone()], supported_dialects: BTreeMap::new(), capabilities: ["debug-info".into()].into_iter().collect(),
             }
         }
         fn compile(&self, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
@@ -248,7 +278,7 @@ mod tests {
             }], source: None,
         }] };
         CompileRequest { request_id: "req-1".into(), ir_schema: 1, module, target: target(),
-            required_capabilities: BTreeSet::new(), options: BTreeMap::new() }
+            dialects: vec![], required_capabilities: BTreeSet::new(), options: BTreeMap::new() }
     }
 
     #[test]

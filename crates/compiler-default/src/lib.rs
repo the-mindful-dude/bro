@@ -10,7 +10,7 @@ use compiler_engine::{
 };
 use ir::{InstructionKind, ProgramModule, TerminatorKind, PROGRAM_IR_SCHEMA_VERSION};
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub const DEFAULT_PROVIDER_ID: &str = "bro.default.portable";
 pub const DEFAULT_PROVIDER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -136,6 +136,7 @@ impl CompilerEngine for DefaultCompiler {
             protocol: ProtocolVersion::default(),
             supported_ir_schemas: [PROGRAM_IR_SCHEMA_VERSION].into_iter().collect(),
             targets: vec![Self::target()],
+            supported_dialects: Default::default(),
             capabilities: ["portable-bytecode".into(), "structured-diagnostics".into()].into_iter().collect(),
         }
     }
@@ -234,6 +235,9 @@ mod tests {
         });
         let mut req = request();
         req.module = module;
+        req.dialects = vec![ir::DialectDescriptor { id: "vendor.math".into(), contract_version: 1, operations: vec![ir::DialectOperation {
+            id: "special".into(), operands: vec![], result: None, effects: BTreeSet::new(), required_attributes: Default::default(),
+        }] }];
         assert_eq!(provider.compile(&req).unwrap_err().code, "BCEP_UNSUPPORTED_DIALECT");
     }
 }
