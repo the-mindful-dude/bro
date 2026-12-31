@@ -164,8 +164,14 @@ impl std::fmt::Display for CompilerHostError {
 impl std::error::Error for CompilerHostError {}
 
 #[derive(Default)]
+struct RegisteredCompiler {
+    descriptor: CompilerEngineDescriptor,
+    engine: Box<dyn CompilerEngine>,
+}
+
+#[derive(Default)]
 pub struct CompilerRegistry {
-    providers: BTreeMap<String, Box<dyn CompilerEngine>>,
+    providers: BTreeMap<String, RegisteredCompiler>,
 }
 
 fn required_dialects(module: &ProgramModule) -> BTreeMap<String, u32> {
@@ -186,7 +192,7 @@ impl CompilerRegistry {
     pub fn new() -> Self { Self::default() }
 
     pub fn register(&mut self, provider: Box<dyn CompilerEngine>) -> Result<(), CompilerHostError> {
-        let descriptor = provider.descriptor();
+        let descriptor = &provider.descriptor;
         descriptor.validate()?;
         if descriptor.protocol.major != BCEP_MAJOR {
             return Err(CompilerHostError::new("BCEP_PROTOCOL_MAJOR_UNSUPPORTED", format!("provider '{}' implements BCEP major {}, host supports {}", descriptor.provider_id, descriptor.protocol.major, BCEP_MAJOR)));
@@ -194,12 +200,12 @@ impl CompilerRegistry {
         if self.providers.contains_key(&descriptor.provider_id) {
             return Err(CompilerHostError::new("BCEP_PROVIDER_DUPLICATE", format!("provider '{}' is already registered", descriptor.provider_id)));
         }
-        self.providers.insert(descriptor.provider_id.clone(), provider);
+        self.providers.insert(descriptor.provider_id.clone(), RegisteredCompiler { descriptor, engine: provider });
         Ok(())
     }
 
     pub fn descriptors(&self) -> Vec<CompilerEngineDescriptor> {
-        self.providers.values().map(|provider| provider.descriptor()).collect()
+        self.providers.values().map(|provider| provider.descriptor.clone()).collect()
     }
 
     pub fn compile(&self, provider_id: &str, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
@@ -223,12 +229,15 @@ impl CompilerRegistry {
             return Err(CompilerHostError::new("BCEP_CAPABILITY_UNSUPPORTED", format!("provider '{}' lacks required capabilities: {}", provider_id, missing.join(", "))));
         }
 
-        let response = provider.compile(request)?;
+        let response = provider.engine.compile(request)?;
         if response.request_id != request.request_id || response.provider_id != descriptor.provider_id
             || response.provider_version != descriptor.provider_version {
             return Err(CompilerHostError::new("BCEP_RESPONSE_IDENTITY_MISMATCH", "provider response identity does not match the request and negotiated descriptor"));
         }
         for artifact in &response.artifacts {
+            if artifact.artifact_id.trim().is_empty() || artifact.media_type.trim().is_empty() {
+                return Err(CompilerHostError::new("BCEP_ARTIFACT_METADATA_INVALID", "artifact id and media type must be non-empty"));
+            }
             if artifact.target != request.target {
                 return Err(CompilerHostError::new("BCEP_ARTIFACT_TARGET_MISMATCH", "provider returned an artifact for a different target or ABI"));
             }
@@ -236,7 +245,11 @@ impl CompilerRegistry {
                 return Err(CompilerHostError::new("BCEP_ARTIFACT_DIGEST_INVALID", format!("artifact '{}' failed SHA-256 validation", artifact.artifact_id)));
             }
         }
-        if response.artifacts.is_empty() && !response.diagnostics.iter().any(|d| d.severity == DiagnosticSeverity::Error) {
+        let has_error = response.diagnostics.iter().any(|d| d.severity == DiagnosticSeverity::Error);
+        if has_error && !response.artifacts.is_empty() {
+            return Err(CompilerHostError::new("BCEP_ARTIFACT_ON_FAILURE", "provider returned artifacts together with error diagnostics"));
+        }
+        if response.artifacts.is_empty() && !has_error {
             return Err(CompilerHostError::new("BCEP_EMPTY_SUCCESS", "provider returned neither an artifact nor an error diagnostic"));
         }
         Ok(response)

@@ -23,6 +23,8 @@ pub const PORTABLE_MEDIA_TYPE: &str = "application/vnd.bro.bytecode+json;version
 pub struct PortableModule {
     pub format_version: u32,
     pub module_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<ir::SourceSpan>,
     pub source_ir_schema: u32,
     pub functions: Vec<PortableFunction>,
 }
@@ -127,7 +129,7 @@ impl DefaultCompiler {
             functions.push(PortableFunction { id: function.id.clone(), name: function.name.clone(), visibility: function.visibility, source: function.source.clone(), parameters: function.parameters.clone(),
                 result_type: function.result_type.clone(), effects: function.effects.clone(), entry: function.entry.0.clone(), blocks });
         }
-        Ok(PortableModule { format_version: 1, module_id: module.id.clone(), source_ir_schema: module.schema_version, functions })
+        Ok(PortableModule { format_version: 1, module_id: module.id.clone(), source: module.source.clone(), source_ir_schema: module.schema_version, functions })
     }
 }
 
