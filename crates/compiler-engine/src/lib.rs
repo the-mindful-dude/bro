@@ -8,6 +8,9 @@ use ir::{DialectDescriptor, DialectRegistry, InstructionKind, ProgramModule};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod transport;
+pub use transport::BcepGrpcService;
+
 pub const BCEP_MAJOR: u32 = 1;
 pub const BCEP_MINOR: u32 = 0;
 
