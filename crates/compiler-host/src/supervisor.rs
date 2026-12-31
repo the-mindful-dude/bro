@@ -156,12 +156,15 @@ impl CompilerProcessSupervisor {
 
     /// Checks both the child-process state and the provider Health RPC.
     pub async fn health(&mut self) -> Result<(), CompilerHostError> {
-        let child = self.child.as_mut().ok_or_else(|| {
-            CompilerHostError::new("BCEP_SUPERVISOR_STOPPED", "provider process is stopped")
-        })?;
-        if let Some(status) = child.try_wait().map_err(|error| {
-            CompilerHostError::new("BCEP_SUPERVISOR_WAIT_FAILED", error.to_string())
-        })? {
+        let status = {
+            let child = self.child.as_mut().ok_or_else(|| {
+                CompilerHostError::new("BCEP_SUPERVISOR_STOPPED", "provider process is stopped")
+            })?;
+            child.try_wait().map_err(|error| {
+                CompilerHostError::new("BCEP_SUPERVISOR_WAIT_FAILED", error.to_string())
+            })?
+        };
+        if let Some(status) = status {
             self.last_exit = Some(status);
             self.child = None;
             return Err(CompilerHostError::new(
@@ -232,7 +235,7 @@ impl Drop for CompilerProcessSupervisor {
     fn drop(&mut self) {
         // Child is configured with kill_on_drop(true), so dropping the
         // supervisor cannot orphan a provider process.
-        self.child.take();
+        let _ = self.child.take();
     }
 }
 
