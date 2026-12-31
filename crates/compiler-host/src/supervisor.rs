@@ -51,6 +51,24 @@ pub struct ProviderProcessSpec {
     pub shutdown_timeout: Duration,
     pub health_interval: Duration,
     pub restart_policy: RestartPolicy,
+    /// Kernel-enforced per-process resource ceilings. None preserves OS defaults.
+    pub resource_limits: ProcessResourceLimits,
+}
+
+/// Optional kernel-enforced limits applied before executing a provider.
+/// Limits are inherited by descendants. Values are hard ceilings, not hints.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProcessResourceLimits {
+    /// Maximum CPU time in seconds (RLIMIT_CPU on Unix).
+    pub cpu_time_seconds: Option<u64>,
+    /// Maximum virtual address space in bytes (RLIMIT_AS on Unix).
+    pub address_space_bytes: Option<u64>,
+    /// Maximum size of an individual file the provider may create (RLIMIT_FSIZE).
+    pub file_size_bytes: Option<u64>,
+    /// Maximum number of open file descriptors (RLIMIT_NOFILE).
+    pub open_files: Option<u64>,
+    /// Maximum number of processes for the provider's user (RLIMIT_NPROC, Linux).
+    pub process_count: Option<u64>,
 }
 
 impl ProviderProcessSpec {
@@ -66,6 +84,7 @@ impl ProviderProcessSpec {
             shutdown_timeout: Duration::from_secs(5),
             health_interval: Duration::from_secs(2),
             restart_policy: RestartPolicy::default(),
+            resource_limits: ProcessResourceLimits::default(),
         }
     }
 }
@@ -294,6 +313,20 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
             "maximum restart backoff cannot be less than initial backoff",
         ));
     }
+    for (name, value) in [
+        ("CPU time", spec.resource_limits.cpu_time_seconds),
+        ("address space", spec.resource_limits.address_space_bytes),
+        ("file size", spec.resource_limits.file_size_bytes),
+        ("open files", spec.resource_limits.open_files),
+        ("process count", spec.resource_limits.process_count),
+    ] {
+        if value == Some(0) {
+            return Err(CompilerHostError::new(
+                "BCEP_SUPERVISOR_SPEC_INVALID",
+                format!("{name} resource limit must be greater than zero"),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -308,6 +341,7 @@ async fn spawn_and_connect(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .kill_on_drop(true);
+    configure_child_process(&mut command, &spec.resource_limits)?;
     let mut child = command.spawn().map_err(|error| {
         CompilerHostError::new(
             "BCEP_SUPERVISOR_SPAWN_FAILED",
@@ -398,15 +432,83 @@ fn is_retryable_health_error(error: &CompilerHostError) -> bool {
     )
 }
 
-async fn terminate(child: &mut Child, deadline: Duration) -> Result<(), CompilerHostError> {
-    if child.try_wait().map_err(|error| {
-        CompilerHostError::new("BCEP_SUPERVISOR_WAIT_FAILED", error.to_string())
-    })?.is_some() {
-        return Ok(());
+fn configure_child_process(
+    command: &mut Command,
+    limits: &ProcessResourceLimits,
+) -> Result<(), CompilerHostError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let limits = limits.clone();
+        // SAFETY: this pre-exec hook invokes only async-signal-safe libc calls
+        // and performs no allocation, locking, or interaction with Tokio.
+        unsafe {
+            command.as_std_mut().pre_exec(move || {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                apply_unix_resource_limits(&limits)
+            });
+        }
     }
-    child.start_kill().map_err(|error| {
-        CompilerHostError::new("BCEP_SUPERVISOR_KILL_FAILED", error.to_string())
-    })?;
+    #[cfg(not(unix))]
+    if limits != &ProcessResourceLimits::default() {
+        return Err(CompilerHostError::new(
+            "BCEP_SUPERVISOR_LIMITS_UNSUPPORTED",
+            "kernel resource limits are currently implemented only on Unix hosts",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn apply_unix_resource_limits(limits: &ProcessResourceLimits) -> std::io::Result<()> {
+    fn set(resource: libc::__rlimit_resource_t, value: Option<u64>) -> std::io::Result<()> {
+        if let Some(value) = value {
+            let limit: libc::rlim_t = value.try_into().map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "resource limit exceeds platform range")
+            })?;
+            let setting = libc::rlimit { rlim_cur: limit, rlim_max: limit };
+            // SAFETY: setting is a valid initialized rlimit structure.
+            if unsafe { libc::setrlimit(resource, &setting) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
+    set(libc::RLIMIT_CPU, limits.cpu_time_seconds)?;
+    set(libc::RLIMIT_AS, limits.address_space_bytes)?;
+    set(libc::RLIMIT_FSIZE, limits.file_size_bytes)?;
+    set(libc::RLIMIT_NOFILE, limits.open_files)?;
+    #[cfg(target_os = "linux")]
+    set(libc::RLIMIT_NPROC, limits.process_count)?;
+    #[cfg(not(target_os = "linux"))]
+    if limits.process_count.is_some() {
+        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "process-count limits are currently supported only on Linux"));
+    }
+    Ok(())
+}
+
+async fn terminate(child: &mut Child, deadline: Duration) -> Result<(), CompilerHostError> {
+    #[cfg(unix)]
+    {
+        if let Some(pid) = child.id() {
+            // Kill the isolated process group so grandchildren cannot outlive the provider.
+            // SAFETY: a negative PID addresses the process group created by setsid.
+            let result = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+            if result != 0 {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ESRCH) {
+                    return Err(CompilerHostError::new("BCEP_SUPERVISOR_KILL_FAILED", error.to_string()));
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    if child.try_wait().map_err(|error| CompilerHostError::new("BCEP_SUPERVISOR_WAIT_FAILED", error.to_string()))?.is_none() {
+        child.start_kill().map_err(|error| CompilerHostError::new("BCEP_SUPERVISOR_KILL_FAILED", error.to_string()))?;
+    }
     timeout_at(Instant::now() + deadline, child.wait()).await
         .map_err(|_| CompilerHostError::new(
             "BCEP_SUPERVISOR_SHUTDOWN_TIMEOUT",
@@ -438,6 +540,13 @@ mod tests {
         ] {
             assert!(!is_recoverable_provider_error(&CompilerHostError::new(code, "failed")));
         }
+    }
+
+    #[test]
+    fn rejects_zero_resource_limits() {
+        let mut spec = ProviderProcessSpec::new("provider", "http://127.0.0.1:50051");
+        spec.resource_limits.open_files = Some(0);
+        assert_eq!(validate_spec(&spec).unwrap_err().code, "BCEP_SUPERVISOR_SPEC_INVALID");
     }
 
     #[test]
