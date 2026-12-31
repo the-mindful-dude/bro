@@ -308,6 +308,37 @@ async fn cancel_rpc_signals_the_matching_active_compile_request() {
     }).await.unwrap().into_inner();
     assert_eq!(unknown.status, CancelStatus::UnknownRequest as i32);
 
+    // Exercise caller-side cancellation through the production remote adapter:
+    // the local context must trigger a BCEP Cancel RPC on the remote endpoint.
+    let remote = compiler_engine::RemoteCompilerEngine::connect(
+        format!("http://{address}"),
+        compiler_engine::RemoteCompilerLimits::default(),
+    ).await.unwrap();
+    let mut remote_registry = compiler_engine::CompilerRegistry::new();
+    remote_registry.register(Box::new(remote)).unwrap();
+    let context = compiler_engine::CompileContext::new();
+    let worker_context = context.clone();
+    let remote_request = compiler_engine::CompileRequest {
+        request_id: "remote-cancel-me".into(),
+        module: module(),
+        ir_schema: PROGRAM_IR_SCHEMA_VERSION,
+        target: compiler_engine::CompilerTarget {
+            triple: "bro-portable".into(),
+            abi: "bro-vm-v1".into(),
+            artifact_format: "bro-bytecode-v1".into(),
+        },
+        dialects: vec![],
+        required_capabilities: Default::default(),
+        options: Default::default(),
+    };
+    let remote_task = tokio::task::spawn_blocking(move || {
+        remote_registry.compile_with_context("test.cancellable", &remote_request, &worker_context)
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(context.cancel());
+    let remote_error = remote_task.await.unwrap().unwrap_err();
+    assert_eq!(remote_error.code, "BCEP_REMOTE_COMPILE_CANCELLED");
+
     let _ = shutdown_tx.send(());
     server.await.unwrap();
 }
