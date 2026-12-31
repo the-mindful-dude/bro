@@ -118,6 +118,31 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
         .await.unwrap().into_inner();
     assert_eq!(cancelled.status, CancelStatus::CancellationUnsupported as i32);
 
+    // Exercise the production synchronous adapter against the same real TCP
+    // service, not only the generated protobuf client.
+    let remote = compiler_engine::RemoteCompilerEngine::connect(
+        format!("http://{address}"),
+        compiler_engine::RemoteCompilerLimits::default(),
+    ).await.unwrap();
+    assert_eq!(remote.descriptor().provider_id, compiler_default::DEFAULT_PROVIDER_ID);
+    let response = compiler_engine::CompilerEngine::compile(&remote, &compiler_engine::CompileRequest {
+        request_id: "remote-adapter-1".into(),
+        module: module(),
+        ir_schema: PROGRAM_IR_SCHEMA_VERSION,
+        target: compiler_engine::CompilerTarget {
+            triple: compiler_default::PORTABLE_TARGET.into(),
+            abi: compiler_default::PORTABLE_ABI.into(),
+            artifact_format: compiler_default::PORTABLE_FORMAT.into(),
+        },
+        dialects: vec![],
+        required_capabilities: ["portable-bytecode".into()].into_iter().collect(),
+        options: Default::default(),
+    }).unwrap();
+    assert_eq!(response.request_id, "remote-adapter-1");
+    assert_eq!(response.provider_id, compiler_default::DEFAULT_PROVIDER_ID);
+    assert_eq!(response.artifacts.len(), 1);
+    assert!(response.artifacts[0].validate_digest());
+
     let _ = shutdown_tx.send(());
     server.await.unwrap();
 }
