@@ -527,3 +527,15 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [x] Align compiler-host and BCEP architecture documentation with the implemented mTLS, cancellation, full-descriptor restart invariants, and health-recovery behavior.
 
 Full CI passed on implementation head `11ce358e327de2ea9b06922bb0e3e8b7a7a5b0fb`: [run #53025462188](https://github.com/the-mindful-dude/bro/actions/runs/53025462188). Workspace check, Clippy with warnings denied, all workspace tests (including live unhealthy-process recovery), documentation tests, Xiron Go host build/race tests/vet, and shell syntax checks passed.
+
+
+## Compiler provider process containment — 31 December 2026
+
+- [x] Add an explicit, reusable `ProcessResourceLimits` policy to `ProviderProcessSpec` for CPU time, virtual address space, per-file size, open descriptors, and Linux process count.
+- [x] Apply hard and soft kernel rlimits in the child pre-exec phase; reject zero limits and fail startup if the host cannot apply a requested limit.
+- [x] Place Unix providers in a dedicated session/process group and terminate the complete group on restart/shutdown so provider-spawned descendants are not orphaned.
+- [x] Add regression coverage for resource ceilings observed inside the launched provider and for descendant termination.
+- [ ] Add filesystem namespace/workspace isolation, network namespace policy, privilege dropping, and syscall filtering before treating third-party providers as safely sandboxed.
+- [ ] Add certificate rotation/revocation and workload identity integration.
+
+The resource policy is opt-in and is not a complete sandbox. Full filesystem/network/privilege isolation remains required for untrusted provider execution.
