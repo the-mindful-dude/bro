@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod transport;
 pub mod remote;
+pub mod cancellation;
+pub use cancellation::CompileContext;
 pub use transport::BcepGrpcService;
 pub use remote::{RemoteCompilerEngine, RemoteCompilerLimits};
 
@@ -147,6 +149,15 @@ pub struct CompileResponse {
 pub trait CompilerEngine: Send + Sync {
     fn descriptor(&self) -> CompilerEngineDescriptor;
     fn compile(&self, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError>;
+
+    /// Cancellation-aware entry point. Existing providers remain source-compatible;
+    /// long-running providers should override this method and poll at safe checkpoints.
+    fn compile_with_context(&self, request: &CompileRequest, context: &CompileContext) -> Result<CompileResponse, CompilerHostError> {
+        context.check_cancelled()?;
+        let response = self.compile(request)?;
+        context.check_cancelled()?;
+        Ok(response)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,6 +224,11 @@ impl CompilerRegistry {
     }
 
     pub fn compile(&self, provider_id: &str, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
+        self.compile_with_context(provider_id, request, &CompileContext::new())
+    }
+
+    pub fn compile_with_context(&self, provider_id: &str, request: &CompileRequest, context: &CompileContext) -> Result<CompileResponse, CompilerHostError> {
+        context.check_cancelled()?;
         request.validate()?;
         let provider = self.providers.get(provider_id)
             .ok_or_else(|| CompilerHostError::new("BCEP_PROVIDER_NOT_FOUND", format!("compiler provider '{}' is not installed", provider_id)))?;
@@ -233,7 +249,9 @@ impl CompilerRegistry {
             return Err(CompilerHostError::new("BCEP_CAPABILITY_UNSUPPORTED", format!("provider '{}' lacks required capabilities: {}", provider_id, missing.join(", "))));
         }
 
-        let response = provider.engine.compile(request)?;
+        context.check_cancelled()?;
+        let response = provider.engine.compile_with_context(request, context)?;
+        context.check_cancelled()?;
         if response.request_id != request.request_id || response.provider_id != descriptor.provider_id
             || response.provider_version != descriptor.provider_version {
             return Err(CompilerHostError::new("BCEP_RESPONSE_IDENTITY_MISMATCH", "provider response identity does not match the request and negotiated descriptor"));
