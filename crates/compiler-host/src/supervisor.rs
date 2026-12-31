@@ -112,10 +112,21 @@ impl CompilerEngine for ManagedCompilerEngine {
     }
 
     fn compile(&self, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
+        self.compile_with_context(request, &compiler_engine::CompileContext::new())
+    }
+
+    fn compile_with_context(
+        &self,
+        request: &CompileRequest,
+        context: &compiler_engine::CompileContext,
+    ) -> Result<CompileResponse, CompilerHostError> {
+        // Clone the channel adapter while holding the lock only briefly. A
+        // concurrent supervisor restart can then rebind the stable handle
+        // without blocking an in-flight compile or losing its cancellation.
         let remote = self.remote.read().map_err(|_| {
             CompilerHostError::new("BCEP_SUPERVISOR_LOCK_POISONED", "managed provider lock was poisoned")
-        })?;
-        remote.compile(request)
+        })?.clone();
+        remote.compile_with_context(request, context)
     }
 }
 
