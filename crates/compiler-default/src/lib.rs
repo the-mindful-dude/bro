@@ -30,6 +30,9 @@ pub struct PortableModule {
 #[derive(Debug, Clone, Serialize)]
 pub struct PortableFunction {
     pub id: String,
+    pub visibility: ir::Visibility,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<ir::SourceSpan>,
     pub name: String,
     pub parameters: Vec<ir::FunctionParameter>,
     pub result_type: ir::IrType,
@@ -41,6 +44,8 @@ pub struct PortableFunction {
 #[derive(Debug, Clone, Serialize)]
 pub struct PortableBlock {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<ir::SourceSpan>,
     pub parameters: Vec<ir::ValueDefinition>,
     pub instructions: Vec<PortableInstruction>,
     pub terminator: PortableTerminator,
@@ -49,6 +54,8 @@ pub struct PortableBlock {
 #[derive(Debug, Clone, Serialize)]
 pub struct PortableInstruction {
     pub result: Option<ir::ValueDefinition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<ir::SourceSpan>,
     pub opcode: PortableOpcode,
     pub operands: Vec<ir::ValueId>,
 }
@@ -106,7 +113,7 @@ impl DefaultCompiler {
                             return Err(CompilerHostError::new("BCEP_UNSUPPORTED_DIALECT", format!("default portable compiler does not implement dialect operation '{}.{}'", dialect, operation)));
                         }
                     };
-                    instructions.push(PortableInstruction { result: instruction.result.clone(), opcode, operands: instruction.operands.clone() });
+                    instructions.push(PortableInstruction { result: instruction.result.clone(), source: instruction.source.clone(), opcode, operands: instruction.operands.clone() });
                 }
                 let terminator = match block.terminator.as_ref().map(|t| &t.operation) {
                     Some(TerminatorKind::Branch { target, arguments }) => PortableTerminator::Branch { target: target.0.clone(), arguments: arguments.clone() },
@@ -115,9 +122,9 @@ impl DefaultCompiler {
                     Some(TerminatorKind::Return { value }) => PortableTerminator::Return { value: value.clone() },
                     None => return Err(CompilerHostError::new("BCEP_IR_TERMINATOR_MISSING", format!("block '{}' has no terminator", block.id.0))),
                 };
-                blocks.push(PortableBlock { id: block.id.0.clone(), parameters: block.parameters.clone(), instructions, terminator });
+                blocks.push(PortableBlock { id: block.id.0.clone(), source: block.source.clone(), parameters: block.parameters.clone(), instructions, terminator });
             }
-            functions.push(PortableFunction { id: function.id.clone(), name: function.name.clone(), parameters: function.parameters.clone(),
+            functions.push(PortableFunction { id: function.id.clone(), name: function.name.clone(), visibility: function.visibility, source: function.source.clone(), parameters: function.parameters.clone(),
                 result_type: function.result_type.clone(), effects: function.effects.clone(), entry: function.entry.0.clone(), blocks });
         }
         Ok(PortableModule { format_version: 1, module_id: module.id.clone(), source_ir_schema: module.schema_version, functions })
@@ -190,6 +197,7 @@ mod tests {
     use super::*;
     use compiler_engine::{CompileRequest, CompilerEngine};
     use ir::{Block, BlockId, BlockTerminator, Function, IrType, ProgramModule, TerminatorKind, Visibility};
+    use std::collections::BTreeMap;
 
     fn sample() -> ProgramModule {
         ProgramModule { schema_version: PROGRAM_IR_SCHEMA_VERSION, id: "example".into(), source: None, functions: vec![Function {
@@ -203,7 +211,7 @@ mod tests {
 
     fn request() -> CompileRequest {
         CompileRequest { request_id: "compile-1".into(), ir_schema: PROGRAM_IR_SCHEMA_VERSION,
-            module: sample(), target: DefaultCompiler::target(), required_capabilities: BTreeSet::new(), options: BTreeMap::new() }
+            module: sample(), target: DefaultCompiler::target(), dialects: vec![], required_capabilities: BTreeSet::new(), options: Default::default() }
     }
 
     #[test]
