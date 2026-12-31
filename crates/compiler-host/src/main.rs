@@ -29,11 +29,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await
     });
 
-    tokio::signal::ctrl_c().await?;
+    wait_for_shutdown().await;
     let _ = shutdown_tx.send(());
     match tokio::time::timeout(Duration::from_secs(30), server).await {
         Ok(joined) => joined??,
         Err(_) => return Err("BCEP server exceeded its 30-second shutdown deadline".into()),
     }
     Ok(())
+}
+
+async fn wait_for_shutdown() {
+    #[cfg(unix)]
+    {
+        let mut terminate = tokio::signal::unix::signal(
+            tokio::signal::unix::SignalKind::terminate(),
+        )
+        .expect("SIGTERM handler can be installed");
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => {
+                if let Err(error) = result {
+                    eprintln!("failed to listen for Ctrl-C: {error}");
+                }
+            }
+            _ = terminate.recv() => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        eprintln!("failed to listen for shutdown signal: {error}");
+    }
 }
