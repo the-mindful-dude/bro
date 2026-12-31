@@ -1,6 +1,8 @@
-# Compiler Backends and Artifacts
+# Compiler Engines, Providers, and Artifacts
 
-A compiler backend is an implementation of a declared language/IR-to-artifact contract. Bro owns backend descriptors, selection policy, compatibility checks, artifact metadata, and conformance infrastructure. A backend may invoke an external toolchain, but Bro must not represent an absent toolchain as an implemented compiler.
+A compiler engine is an independently replaceable implementation of Bro's verified-IR-to-artifact contract. It may be developed outside the Bro repository and written in any implementation language that conforms to the standard [Bro Compiler Engine Protocol](compiler-engine-protocol.md) (BCEP). Bro owns the semantic contract, provider descriptors, selection policy, compatibility checks, artifact metadata, and conformance infrastructure. A provider may invoke LLVM, MLIR, GCC, a vendor toolchain, or its own code generator; those internals are not part of the user's .bro source.
+
+The source program must not name a compiler vendor or implementation language. A provider is installed as an ordinary package dependency and selected through project/build/host configuration. The source code remains unchanged when a compatible provider is switched. BCEP is the external protocol; the internal CompilerBackend is an adapter boundary, not a promise of a stable native Rust ABI.
 
 ## Current implementation
 
@@ -14,11 +16,11 @@ The current backend trait accepts the composition-level `CompilationUnit`. That 
 
 Before claiming that Bro compiles a language program, the compiler package must define a versioned input contract for verified ProgramIR and supported dialects, preserve provenance, preflight compatibility, and invoke at least one real toolchain adapter. The full path needs a test that starts with source, passes through a real frontend and verified IR, produces a real artifact, and can be repeated with a compatible replacement backend.
 
-## Backend descriptor
+## Compiler provider descriptor
 
-A production descriptor should declare backend identity/version, supported Bro editions, required language features and package-provided attribute contracts, supported IR core and dialect versions, ownership/async lowering capabilities, target platforms, output artifact formats, ABI and serialization boundary capabilities, toolchain identity, configuration, dependencies, and platform constraints. Attribute providers expand or lower declarations before the backend consumes verified ProgramIR; the backend must receive provider/package provenance and reject unsupported dialects or required semantics before code generation.
+A production provider descriptor should declare provider identity/version, BCEP protocol versions, supported Bro editions, required language features and package-provided attribute contracts, supported IR core and dialect versions, ownership/async lowering capabilities, target platforms, output artifact formats, ABI and serialization boundary capabilities, toolchain identity, configuration, dependencies, and platform constraints. Attribute providers expand or lower declarations before the backend consumes verified ProgramIR; the backend must receive provider/package provenance and reject unsupported dialects or required semantics before code generation.
 
-Backend selection should support multiple implementations of one language. It must resolve deterministically using explicit target, feature, compatibility, trust, and policy inputs. Registration order must never silently select a production compiler.
+Compiler-provider selection must support multiple implementations of one Bro edition. It must resolve deterministically using explicit provider identity, target, features, compatibility, trust, and host/project policy. A host may use its default provider, a project may pin a preferred provider in bro.toml, and an explicit build override may select another installed compatible provider. Registration order must never silently select a production compiler. The resolved choice is recorded in build provenance.
 
 ## Reproducible artifacts
 
@@ -33,3 +35,10 @@ Compilation returns artifacts and diagnostics. It must not launch the produced c
 ## Compatibility
 
 A backend must support the exact Bro edition, required language features, and package-provided attribute contracts represented in the verified ProgramIR. The resolved package versions, attribute-provider identities, and their contract versions belong in build provenance and artifact cache keys. Conformance and differential tests provide evidence; they do not mathematically prove equivalence for every program. Hosts retain rollout, fallback, canary, and rollback policy.
+
+
+## Standard provider protocol
+
+BCEP defines external discovery, capability negotiation, compile, cancel, health, diagnostics, and artifact-transfer contracts. The complete requirements and conformance target are described in [the protocol document](compiler-engine-protocol.md). No provider is interchangeable until it consumes verified ProgramIR and passes relevant conformance tests.
+
+The external protocol must not depend on a stable Rust dynamic-library ABI. A trusted host may support an embedded adapter, but independently maintained providers must communicate through the published language-neutral protocol.

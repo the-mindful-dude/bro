@@ -46,7 +46,7 @@ The current engine contract executes resource-operation plans. It is not the fut
 
 ## Language and compiler contract
 
-A language frontend owns how authored text becomes structured, validated meaning. A compiler backend receives a verified representation it advertises support for and returns artifacts plus diagnostics. A compiler backend must not start processes or execute artifacts as a side effect of compilation.
+A language frontend owns how authored text becomes structured, validated meaning. A compiler provider receives verified Bro ProgramIR through BCEP, advertises the semantic/IR/target capabilities it supports, and returns artifacts plus diagnostics. It may be implemented in any language that conforms to the published binding. A provider must not redefine language semantics, execute artifacts, or silently discard unsupported operations. Provider selection belongs to project/build/host configuration, not .bro source. Compilation must not execute artifacts.
 
 The common IR must preserve effects, types, interfaces, source origin, and semantics required by a selected lowering. When a target cannot represent a required feature, lowering must fail explicitly.
 

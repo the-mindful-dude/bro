@@ -40,6 +40,16 @@ A declarative package manifest describes package identity and dependencies. It m
 
 Do not promise a stable Rust dynamic-library ABI in v1 until symbol stability, dependency isolation, versioning, and unload behavior have been designed.
 
+## Compiler engine provider packages
+
+Compiler engines are ordinary installable packages that implement the [Bro Compiler Engine Protocol](compiler-engine-protocol.md). They are not language frontends and do not add keywords to the language. A provider consumes verified ProgramIR and emits artifacts/diagnostics for the capabilities it declares.
+
+A project may depend on one or more compiler-provider packages in the same dependency graph as libraries and declaration-attribute providers. The preferred provider may be recorded in bro.toml; a build command or trusted host may override it. bro.lock pins provider package version and integrity digest. There is no separate compiler-plugin manifest or compiler lockfile.
+
+The provider is selected outside .bro source. Changing providers must not require changing function syntax, imports, declarations, or application logic. The source remains stable; target, ABI, artifact format, and ProgramEngine compatibility are still checked.
+
+Compiler packages execute build-time code. The package manager/host must apply trust policy and isolation; provider packages must declare build-time requirements and must not inherit application runtime capabilities automatically.
+
 ## General-purpose Bro language extension contract
 
 The proposed first general-purpose Bro language is specified in [the language specification](../language-specification.md). Existing LanguageProfile snapshots remain an internal host/compiler resolution object; ordinary projects do not configure or manage user-facing language profiles.
@@ -50,7 +60,7 @@ The first edition does not support arbitrary user-defined keywords that rewrite 
 
 A company may replace a selected implementation policy for one binding, struct, class, field, or function by applying a package-provided attribute or implementing a public trait. The adapter must preserve the core verifier's static typing, ownership/borrowing, effect, and safety invariants. A dependency cannot globally change the meaning of core syntax; an incompatible language fork is outside the normal package workflow.
 
-Compiler backends, ProgramEngines, schedulers, allocators, and host services are independent implementation choices. Compatible replacements preserve the selected Bro edition's observable contract. They are selected by the trusted build/deployment host, not by vendor-specific keywords in source.
+Compiler engines, ProgramEngines, schedulers, allocators, and host services are independent implementation choices. Compatible replacements preserve the selected Bro edition's observable contract. Compiler providers may be selected in bro.toml, by an explicit build override, or by trusted host configuration; they are never selected through vendor-specific keywords in .bro source. ProgramEngine selection remains separate.
 
 The initial extension implementation may compile native Rust packages into the host. Any later Wasm or out-of-process protocol must specify sandboxing, capability grants, memory/resource quotas, cancellation, version negotiation, and error transport. No extension may grant itself runtime authority by being imported or parsed.
 

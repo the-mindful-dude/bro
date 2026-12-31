@@ -11,7 +11,9 @@ Bro exists to make that separation practical. It should own the language-facing 
 
 Bro's intended language-level concern is reliability without compulsory ceremony. Safe code should have strong type, ownership, lifecycle, and concurrency rules. Developers should be able to opt into stronger contracts, resource-protocol checks, deterministic test controls, instrumentation, and recovery integrations where the risk justifies them. Failure and cancellation should have explicit semantics; remote operations with unknown outcomes must not be treated as definite failures or retried blindly.
 
-Read [the Bro Vision](docs/VISION.md) for the intended product, language, and platform direction. The general-purpose language is a compact Rust-inspired, statically typed design: variables, functions, methods, and collection elements use ordinary identifiers; `@` is reserved for declaration attributes supplied by Bro or installed packages. The grammar is deterministic, not arbitrary natural-language interpretation. The proposed syntax and semantic contract are in [the language specification](docs/language-specification.md).
+Read [the Bro Vision](docs/VISION.md) for the intended product, language, and platform direction. A central Bro feature is compiler-engine interchangeability: an implementation supplied by another team and written in another language should be installable through the standard Bro Compiler Engine Protocol, selected by project/build/host configuration, and used without rewriting .bro source. The provider consumes verified ProgramIR; compiler selection is not a vendor-specific source keyword.
+
+The general-purpose language is a compact, statically typed design: variables, functions, methods, and collection elements use ordinary identifiers; `@` is reserved for declaration attributes supplied by Bro or installed packages. The grammar is deterministic, not arbitrary natural-language interpretation. See the [language specification](docs/language-specification.md) and [compiler-engine protocol](docs/architecture/compiler-engine-protocol.md).
 
 ## The platform
 
@@ -21,8 +23,8 @@ Bro is being built around independent responsibilities:
 - **ProgramIR** is Bro-owned, typed, versioned, serializable, and verified. Its current schema-1 implementation includes typed SSA, control flow, namespaced dialect operations, declared effects, and source provenance.
 - **IR transformations** run through a deterministic pass manager. Each pass declares a versioned contract; the manager verifies input and candidate output before accepting a transformation. A same-block constant-folding pass is implemented.
 - **Composition** describes how independently authored units connect. It is distinct from the operations and semantics inside each program.
-- **Compiler backends** are intended to be replaceable implementations that produce identified artifacts, not launch them.
-- **Execution engines and hosts** choose how resource plans or future compiled programs are executed. The existing resource-plan engine is not a general-purpose program runtime.
+- **Compiler engines** are intended to be independently installable providers behind the Bro Compiler Engine Protocol. Compatible providers may be implemented in different languages and selected without changing .bro source; they produce identified artifacts and diagnostics, not execute them.
+- **Execution engines and hosts** choose how resource plans or future compiled programs are executed. Compiler-provider selection is separate from ProgramEngine selection; the existing resource-plan engine is not a general-purpose program runtime.
 
 These are real foundations, not a claim that the full pipeline is complete. The built-in command frontend does not yet lower general-purpose programs. The current composition-level compiler interface is not yet connected to `ProgramModule`; the repository has no production compiler backend or general-purpose `ProgramEngine`. Those are explicit remaining engineering tasks. See the [architecture overview](docs/architecture/README.md) and [common IR design](docs/architecture/common-ir.md).
 
@@ -72,5 +74,19 @@ Run workspace checks with:
 ~~~bash
 bash scripts/script.sh
 ~~~
+
+## Design and architecture documents
+
+- [Bro Vision](docs/VISION.md) — purpose, goals, differentiators, non-goals, and adopted design decisions.
+- [General-purpose language specification](docs/language-specification.md) — proposed source syntax and semantic guarantees.
+- [Language design overview](docs/language-design.md) — readability, declarations, attributes, and package workflow.
+- [Bro Compiler Engine Protocol](docs/architecture/compiler-engine-protocol.md) — standard contract for independently implemented, installable compiler providers.
+- [Common Intermediate Representation](docs/architecture/common-ir.md) — Bro-owned semantic IR and verification.
+- [Compiler backends and artifacts](docs/architecture/compiler-backends.md) — provider integration and artifact production.
+- [Stable language portability](docs/architecture/language-portability.md) — compatibility rules for replacing implementations.
+- [Execution engines and host capabilities](docs/architecture/execution-engines.md) — program execution, host authority, and lifecycle.
+- [Architecture overview](docs/architecture/README.md) — subsystem ownership and implementation boundaries.
+- [Engineering roadmap](todos/TODO.md) — implementation tasks and release gates.
+- [Engineering rules](AGENTS.md) — repository-wide constraints for contributors.
 
 The active engineering roadmap is [todos/TODO.md](todos/TODO.md). Repository engineering requirements are in [AGENTS.md](AGENTS.md).

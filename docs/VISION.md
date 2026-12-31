@@ -159,9 +159,13 @@ Compiler and runtime tools should make important costs easier to see: allocation
 
 A Bro program should not need to name a compiler vendor, scheduler, allocator, or execution engine in its source.
 
-Bro should own a typed, versioned semantic representation with verifiers and explicit transformation contracts. Frontends should preserve source meaning when lowering into that representation. Backends and engines should declare the language features, effects, concurrency model, ABI, capabilities, and artifact contracts they support. Unsupported semantics must fail explicitly; they must not be silently erased or approximated.
+Bro should own a typed, versioned semantic representation with verifiers and explicit transformation contracts. Frontends should preserve source meaning when lowering into that representation. Compiler engines should consume verified ProgramIR through a standard, versioned, language-neutral provider contract and produce artifacts. A provider may be implemented and maintained by an independent team in another programming language. It must not need to change the user's .bro source or redefine Bro's semantics.
 
-A compiler produces an artifact. An execution engine or host decides how an artifact or supported semantic representation is executed. Those responsibilities must remain separate. Hosts own deployment, process supervision, isolation, resource limits, and service configuration.
+Compiler engines should be independently installable, selectable, replaceable, and testable. A project may prefer a provider package in its normal bro.toml manifest; a host or command-line build may select or override a compatible provider. The exact provider and toolchain are pinned or recorded in build provenance. Compiler selection is never a vendor-specific keyword in application source. The source program remains the same when a compatible compiler provider is changed.
+
+The proposed Bro Compiler Engine Protocol (BCEP) defines discovery, capability negotiation, compilation requests, diagnostics, artifact transfer, cancellation, health, versioning, provenance, and conformance. Its first normative wire binding should use Protocol Buffers and gRPC, allowing independent providers to implement the same typed service contract without sharing a native Rust ABI. Bro owns the protocol and semantic contract; providers own their code-generation strategies and toolchain choices.
+
+A compiler produces an artifact. A separate ProgramEngine or host decides how a compatible artifact or supported semantic representation is executed. Changing a compiler provider does not automatically change the ProgramEngine. The host must verify that the artifact's target, ABI, runtime requirements, and execution engine are compatible. Hosts own deployment, process supervision, isolation, resource limits, and service configuration.
 
 Xiron is an important optional integration for durable execution and workflow orchestration. It should be usable where its guarantees are needed, but Bro must remain useful without it. Bro should describe resource operations and their idempotency or reconciliation requirements; Xiron should own the durable workflow scheduler, checkpointing, leases, retries, timers, and restart recovery that belong to its runtime. Bro must not create a competing Xiron workflow engine or claim that Xiron makes arbitrary external side effects exactly once.
 
@@ -178,7 +182,8 @@ Its intended distinction is the discipline with which they fit together:
 - Structured concurrency, cancellation, and deadlines with specified behavior.
 - Explicit effects and host-granted authority.
 - Tooling that helps test, inspect, and diagnose behavior under failure.
-- A semantic IR and replaceable compiler/runtime architecture that preserve program meaning across implementations.
+- A Bro-owned semantic IR and standard compiler-provider protocol that let independently implemented compiler engines be installed and switched without rewriting application source.
+- Replaceable execution engines behind separate, compatible contracts.
 - Optional integrations, including Xiron, without making the language dependent on one runtime.
 
 Bro should make important engineering guarantees understandable and usable without forcing every application to adopt the strictest possible discipline.
@@ -210,7 +215,7 @@ The exclusion of data schema evolution does not remove the need for explicit com
 
 Bro is succeeding when a developer can choose the level of assurance appropriate to a component and understand exactly what that choice guarantees.
 
-A developer should be able to state a contract on a critical function and receive a precise account of what was checked, what was proven, and what remains unverified. A resource protocol should make invalid transitions difficult or impossible in safe code. A cancelled task should not leave unowned child work behind. A remote timeout should not be mistaken for proof that a mutation did not happen. Retrying should require a defensible idempotency or reconciliation contract. A host should be able to grant limited authority. A production trace should connect related work without exposing secrets. A failure should be diagnosable from preserved provenance. A compatible compiler or engine should be replaceable without silently changing the language's meaning.
+A developer should be able to state a contract on a critical function and receive a precise account of what was checked, what was proven, and what remains unverified. A resource protocol should make invalid transitions difficult or impossible in safe code. A cancelled task should not leave unowned child work behind. A remote timeout should not be mistaken for proof that a mutation did not happen. Retrying should require a defensible idempotency or reconciliation contract. A host should be able to grant limited authority. A production trace should connect related work without exposing secrets. A failure should be diagnosable from preserved provenance. A compatible compiler provider should be installable from the normal package ecosystem, selected through project/build/host configuration, and replaced without editing .bro source. An independent implementation written in another language should be able to pass BCEP conformance and compile the same ProgramIR without depending on Bro's native implementation language.
 
 These outcomes are design acceptance criteria, not claims about current implementation.
 
@@ -231,16 +236,41 @@ These sources show that individual elements of Bro's intended design are establi
 
 ## Decisions that still require design work
 
-The vision sets direction, but several details require prototypes and explicit review before the language contract is frozen:
+## Decisions adopted for the design baseline
 
-- What contract syntax is readable, composable, and compatible with ordinary declarations?
-- Which contract expressions can be statically checked, which may be runtime-checked, and how should "unknown" or "unproven" be represented in compiler diagnostics?
-- Which resource protocols should be expressible using ordinary types and traits, and which—if any—justify dedicated language support?
-- What precisely happens to resource cleanup when an async task is cancelled, a host call blocks, or a process is terminated?
-- How should an indeterminate remote-operation outcome be represented in the standard library without implying that every provider can reconcile it?
-- What is the smallest standard retry contract that makes idempotency, deadlines, backoff, and caller policy explicit without automating dangerous behavior?
-- Which task failures cancel sibling tasks by default, and how are multiple failures represented deterministically?
-- Which source and runtime context must survive compilation and task scheduling to support useful diagnostics and portable instrumentation?
-- What test-control interfaces belong in the standard library, and which should remain engine-specific test services?
+The following choices resolve the major direction questions. They guide prototypes and implementation; exact grammar and wire schemas still require validation.
 
-These questions should be resolved through small executable prototypes, conformance tests, and review of the failure cases they are intended to prevent.
+### Optional contracts
+
+Contracts use dedicated declaration clauses such as requires and ensures, with type invariants attached to the type declaration. They are optional and are not declaration attributes; @ remains reserved for package-provided declaration metadata. Contract clauses use a pure, side-effect-free expression subset. The first practical enforcement mode is opt-in runtime checking. Static analysis may establish properties only where it can justify the result. Bro will not require a theorem prover for ordinary projects, and no tool may report a runtime assertion as a static proof.
+
+Contract checking is selected per declaration and controlled for a build/test invocation by explicit tooling policy. A project-wide default may live in the existing bro.toml/build configuration when needed. Bro will not introduce a second profile manifest or require every declaration to carry contracts.
+
+### Resource protocols
+
+Use ordinary types, traits, ownership, and consuming state transitions as the first mechanism for resource protocols. Do not add dedicated state-machine keywords to Edition 1 unless working prototypes demonstrate an important capability that ordinary types cannot express cleanly. Local drop/cleanup and fallible external cleanup remain distinct.
+
+### Indeterminate operations and retries
+
+Provide a standard typed OperationOutcome concept that distinguishes completed, definitely-not-committed, and indeterminate outcomes. A separate reconciliation capability may query a provider by stable operation identity. Retry policy is an explicit standard-library value/API with limits, deadline, backoff, and jitter; executing retries is opt-in and remains owned by the calling library or host. No arbitrary mutation is retried implicitly. Durable workflow scheduling and delivery retry remain optional runtime responsibilities, including Xiron's.
+
+### Structured task groups
+
+Task groups use fail-fast sibling cancellation when an uncaught child failure is observed. The scope still joins every child before it returns, so no child may outlive borrowed scope data. All actual child failures are retained and reported in deterministic spawn order; cancellation caused by sibling failure is not substituted for the original child failure. Parent cancellation remains a distinct outcome.
+
+### Compiler-engine replacement
+
+Compiler engines are independently installable providers behind the Bro Compiler Engine Protocol. A provider is selected outside .bro source through bro.toml preference, explicit build/CLI override, or trusted host/deployment configuration. Ordinary package dependencies and the single bro.lock pin provider versions and integrity. A compatible provider can be implemented in another programming language and replaced without rewriting application source. Compiler-provider selection and ProgramEngine selection are separate decisions.
+
+### Remaining implementation questions
+
+The following details still need prototypes and conformance tests:
+
+- The exact pure expression subset, snapshot rules, and successful/error return semantics for requires, ensures, and type invariants.
+- The exact public type signatures and status-reconciliation traits for OperationOutcome.
+- The precise retry helper API and how caller cancellation/deadlines interact with it.
+- The source/provenance fields and privacy controls required for portable diagnostics and instrumentation.
+- The exact BCEP Protocol Buffers messages, gRPC service definition, process launch contract, sandbox policy, and artifact streaming limits.
+- How the protocol conformance suite will test optimization correctness and semantic equivalence across independent compiler implementations.
+
+These questions should be resolved through executable prototypes, conformance fixtures, and review of the failure cases they are intended to prevent.

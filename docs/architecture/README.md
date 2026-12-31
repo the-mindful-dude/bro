@@ -20,6 +20,9 @@ Bro is not a wrapper around LLVM, MLIR, Xiron, or a runtime. Those systems can b
 12. The safe-language baseline is mandatory and backend-independent; optional assurance must report exactly what was checked and must not overstate proof.
 13. Resource lifecycle, cancellation, and failure semantics are part of program meaning; host/runtime implementations must preserve them or reject unsupported programs.
 14. Unknown external outcomes must remain distinct from definite failures; retries require an explicit idempotency or reconciliation contract.
+15. Compiler engines are independent, installable providers behind BCEP; selection is external to .bro source.
+16. Compiler providers consume verified ProgramIR and produce artifacts; ProgramEngine execution is a separate contract.
+17. Protocol compatibility, not a shared native ABI or registration order, determines compiler-provider interoperability.
 
 ## The language to artifact path
 
@@ -51,7 +54,9 @@ The built in filesystem CLI is a host application that consumes reusable package
 
 [Command language and execution flow](command-flow.md)
 
-[Compiler backends](compiler-backends.md)
+[Compiler backends and artifacts](compiler-backends.md)
+
+[Bro Compiler Engine Protocol](compiler-engine-protocol.md)
 
 [Execution engines](execution-engines.md)
 
@@ -63,4 +68,4 @@ The built in filesystem CLI is a host application that consumes reusable package
 
 The public library, source language service, composition representation, compiler registry, resource contract, provider registry, provider operation engine, and filesystem CLI exist in the inspected implementation. They are isolated into workspace packages.
 
-The next major work is to implement the general-purpose language contract in [the language specification](../language-specification.md), connect its frontend to verified ProgramIR, define a compiler input contract that consumes that representation, and implement at least one real compiler backend and a distinct ProgramEngine. Ownership/borrowing, async state machines, concurrency, host capability checks, and language-profile extensions must be represented and verified before the language is described as production-ready. The current composition compiler interface still consumes composition components with source text; it is not yet the ProgramIR compiler path. Provider and resource integrations remain one capability of the wider platform, not its defining scope.
+The next major work is to implement the general-purpose language contract in [the language specification](../language-specification.md), connect its frontend to verified ProgramIR, publish BCEP and generated bindings, implement a provider host/registry and independent compiler providers, and implement a distinct ProgramEngine. Ownership/borrowing, async state machines, concurrency, host capability checks, and language-profile extensions must be represented and verified before the language is described as production-ready. The current composition compiler interface still consumes composition components with source text; it is not yet the ProgramIR compiler path. Provider and resource integrations remain one capability of the wider platform, not its defining scope.

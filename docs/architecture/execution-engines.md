@@ -34,6 +34,14 @@ The engine must not automatically retry an arbitrary failed mutation. Retry requ
 
 Bro's runtime boundary should also allow opt-in instrumentation and controllable test services. A test engine may inject a virtual clock, deterministic scheduler, random source, or faulting provider. Production hosts are not required to use these facilities, and telemetry export remains host-selected.
 
+## Compiler provider is not ProgramEngine
+
+Compiler providers follow the [Bro Compiler Engine Protocol](compiler-engine-protocol.md). They consume verified ProgramIR and produce artifacts. They do not execute, deploy, or supervise the output. A ProgramEngine is a separate replaceable runtime contract that may interpret a supported verified IR or execute a compatible artifact.
+
+Compiler-provider selection and ProgramEngine selection are independent. Every artifact must declare its target, ABI, format, and runtime requirements. The host checks that the selected ProgramEngine can execute that artifact before launch. Switching a compiler must not silently switch the runtime or claim that output formats are universally interchangeable.
+
+A future ProgramEngine provider may itself use an out-of-process protocol, but it must not be treated as a compiler backend or inherit compiler-provider guarantees automatically.
+
 ## Host capability boundary
 
 An engine may request host capabilities through explicit contracts. Potential capabilities include filesystem access, network access, process creation, secrets, environment variables, and clock/randomness. Permissions must be declared and enforced by the host; a language package cannot grant itself authority by writing a declaration.

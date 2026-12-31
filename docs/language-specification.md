@@ -451,7 +451,7 @@ public async fn load_dashboard(id: UserId) -> Result<Dashboard, DashboardError> 
 }
 ~~~
 
-A task_group owns every child spawned inside it. The group joins children before leaving scope. Parent cancellation propagates to children. A child failure cancels siblings according to the group's fail-fast policy, and the group does not return while children are still accessing scoped data. Detached work requires an explicitly granted host capability and is not part of ordinary safe concurrency.
+A task_group owns every child spawned inside it. The group uses fail-fast behavior: when an uncaught child failure is observed, it requests cancellation of the other children. The group still joins every child before leaving scope and does not return while children are accessing scoped data. All actual child failures are retained and reported in deterministic spawn order; cancellation caused only by sibling failure does not replace the originating failure. Parent cancellation is a distinct outcome. Detached work requires an explicitly granted host capability and is not part of ordinary safe concurrency.
 
 Every task spawned into a task_group must be Send so a compatible scheduler may run it on another worker thread. Values shared by reference across threads must be Sync. Arc<T> is shareable across threads only when T satisfies Sync. A scheduler cannot bypass these compile-time requirements. Child tasks are joined by the owning group and cannot outlive borrowed values from that group.
 
@@ -630,13 +630,13 @@ Bro should support declaration-level preconditions, postconditions, and invarian
 
 The compiler and tools should distinguish a contract accepted as well-formed; a contract dynamically checked in a selected build or runtime mode; a contract statically established by an analysis that supports the claim; and a contract that remains unproven or unverifiable. Runtime checking and static proof are different assurances. Failure to prove a contract must not silently become success, and the tool must not claim a proof when it only inserted an assertion.
 
-A syntax sketch such as requires and ensures is illustrative only. The grammar, expression subset, inheritance/composition rules, runtime-check policy, and proof status model remain open until tested in a frontend prototype. The normal type, ownership, effect, and capability rules remain mandatory for safe code regardless of whether additional contracts are declared.
+Contracts use dedicated declaration clauses such as requires and ensures, with type invariants attached to the type declaration. They are not declaration attributes: @ remains reserved for package-provided declaration metadata. Contract clauses are optional and use a pure, side-effect-free expression subset. The first practical enforcement mode is opt-in runtime checking. Tooling may report static establishment only when an analysis actually proves the property under documented assumptions; otherwise it reports runtime-checked, declared-but-unchecked, or unproven status. No full theorem prover is required for the first general-purpose release. Contract checks are selected per declaration and controlled by explicit build/test policy; project-wide defaults belong in the existing bro.toml/build configuration, not a separate profile manifest. The normal type, ownership, effect, and capability rules remain mandatory for safe code regardless of whether additional contracts are declared.
 
 ### 8.2 Explicit operation outcomes and retry safety
 
-Result<T, E> represents ordinary success or a typed failure. It is not sufficient by itself to describe every distributed operation: a request may have reached a remote system and committed even though the caller lost the response. The standard library and provider contracts should support a distinct indeterminate-outcome state, together with an operation identity or other evidence needed for reconciliation. The exact public type is not frozen.
+Result<T, E> represents ordinary success or a typed failure. It is not sufficient by itself to describe every distributed operation: a request may have reached a remote system and committed even though the caller lost the response. Bro should provide a standard OperationOutcome<T, E> concept with three states: Completed(T), NotCommitted(E), and Indeterminate(OperationId, E). NotCommitted may be returned only when the provider can establish that the side effect did not commit. Indeterminate preserves the operation identity and cause so an OperationReconciler capability can query the provider later. A provider that cannot establish the result must not convert uncertainty into a definite failure.
 
-Retry permission must be represented separately from failure classification. An operation may be retried only when its idempotency contract, idempotency key, conditional request, or provider reconciliation behavior makes the retry safe under the selected policy. Retry policies must make attempt limits, overall deadlines, backoff, jitter, and terminal outcomes explicit. Bro must not retry arbitrary mutations automatically or promise exactly-once external side effects.
+Retry permission is represented separately from failure classification. An operation may be retried only when its idempotency contract, idempotency key, conditional request, or provider reconciliation behavior makes the retry safe under the selected policy. The standard library should provide an explicit RetryPolicy value/API for attempt limits, deadlines, backoff, and jitter; executing retries is opt-in and belongs to the calling library or host. Bro must not retry arbitrary mutations automatically or promise exactly-once external side effects.
 
 Recovery is a policy decision and may involve read-only status reconciliation, compensation, or application intervention. Cancellation and timeout must not be interpreted as proof that a side effect did not commit. Durable workflow scheduling, checkpointing, and restart recovery may be supplied by an optional host integration such as Xiron; they are not mandatory Bro core services.
 
@@ -718,13 +718,21 @@ The initial in-process extension contract may use native Rust packages compiled 
 
 The parser and type checker must not run arbitrary untrusted extension code with unrestricted host privileges. Extensions must declare build-time and runtime effects.
 
-### 9.5 Host-selected implementation
+### 9.5 Installable compiler engines and standard provider protocol
 
-The package manifest describes the application and its dependencies, not its deployment topology. A developer should not need to configure compiler plugins, schedulers, allocators, runtime providers, or deployment profiles just to build an ordinary project.
+A compiler engine is a replaceable implementation of Bro's verified-IR-to-artifact contract. It may be developed independently, implemented in another programming language, packaged, installed, and selected without changing the application's .bro source.
 
-At deployment, a trusted host chooses compatible implementations through its own deployment configuration or embedding API. That configuration is owned by the operator, not copied into every application's `bro.toml`. A replacement is accepted only when it supports the program's Bro edition, IR contract, required attributes, effects, ABI, and artifact format.
+The Bro Compiler Engine Protocol (BCEP) is the standard external provider contract. It defines capability discovery and negotiation, versioned compile requests, diagnostics, artifact transfer, cancellation, health, provenance, and conformance. Its first normative wire binding should use Protocol Buffers and gRPC. The provider consumes verified ProgramIR and returns artifacts; it does not define Bro source semantics, parse around the frontend, execute the artifact, or grant itself host permissions. See [the compiler-engine protocol](architecture/compiler-engine-protocol.md).
 
-The source program and package manifest remain unchanged when a compatible host changes its compiler or engine. Compatibility is tested against results, typed failures, cancellation, effects, memory safety, and concurrency behavior.
+Provider packages are ordinary dependencies resolved by the existing package manager and pinned by bro.lock. A project may select a preferred compiler provider in bro.toml, or a build/host may override it. The exact manifest fields and CLI commands remain to be implemented. There is no second plugin manifest or provider lockfile. Compiler selection is never a vendor-specific .bro keyword or declaration attribute.
+
+The host preflights the provider's BCEP version, Bro semantic edition, ProgramIR schema, dialects, required features and attributes, target, ABI, artifact format, and runtime requirements. An incompatible provider is rejected before compilation. Build provenance and cache identity include provider identity, version, protocol version, package digest, toolchain identity, and compilation inputs.
+
+Compiler-provider selection and ProgramEngine selection are separate. A compatible compiler may emit artifacts for a target/runtime pair that the current host cannot execute. The host must validate artifact compatibility; changing compilers does not automatically change the runtime.
+
+The trusted host owns provider launch, isolation, resource limits, build-time capabilities, and process lifecycle. The provider may be implemented in any language that can implement the published BCEP binding. Bro must not require a stable native Rust plugin ABI. An embedded adapter may be supported, but the out-of-process protocol is the portable provider boundary.
+
+A replacement is accepted only when it supports the program's Bro edition, semantic contract, IR and dialect versions, required attributes, effects, ABI, target, and artifact/runtime requirements. Conformance is tested against the required language semantics, typed failures, resource lifecycle, cancellation, effects, and concurrency behavior.
 
 ## 10. Compilation and execution pipeline
 
@@ -752,10 +760,13 @@ verified Bro ProgramIR
 verified IR optimization and target lowering
       |
       v
-replaceable compiler backend
+Bro Compiler Engine Protocol (BCEP)
       |
       v
-identified artifact + provenance
+selected compiler engine provider
+      |
+      v
+identified artifact + provider provenance
       |
       v
 host-selected ProgramEngine
@@ -798,8 +809,9 @@ The first edition should not attempt every possible feature at once. A productio
 5. Effects and host capability checking.
 6. Async functions, cancellation, structured task groups, typed channels, and scheduler conformance.
 7. Lowering into verified ProgramIR, including types, ownership, errors, async state machines, and concurrency operations.
-8. At least one production compiler backend and one separate ProgramEngine path.
-9. A replaceable compiler and engine demonstration with semantic conformance tests.
+8. A published BCEP schema, provider host/registry, at least one production compiler provider, and one separate ProgramEngine path.
+9. A second independent provider in a different implementation language that passes the same protocol/semantic conformance suite.
+10. A replaceable compiler and engine demonstration with semantic conformance tests.
 10. Package resolution, lockfile integrity, package-provided attribute validation, extension trust, and host capability checks.
 11. Explicit resource cleanup and failure semantics, including the distinction between a definite operation failure and an indeterminate external outcome.
 12. Defined structured cancellation, child-task joining, and optional monotonic deadlines across scheduler and host boundaries.

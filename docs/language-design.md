@@ -150,7 +150,9 @@ public fn main() -> Result<Unit, AppError> {
 
 ## 5. Replaceable implementation, stable source
 
-The source program should not need to know which compiler, scheduler, allocator, or program engine will run it. A host can select compatible implementations behind versioned contracts. Compiler and runtime replacement must preserve the selected language semantics.
+The .bro source program must not need to know which compiler implementation or vendor will build it. Bro should define a standard [Compiler Engine Protocol](architecture/compiler-engine-protocol.md) so independent teams can implement compiler providers in other languages, package and install them, and select them through the project manifest, build command, or trusted host configuration. Compatible replacement preserves source-language semantics and requires no application-source rewrite.
+
+A compiler provider produces artifacts; a ProgramEngine executes compatible IR or artifacts. They are distinct contracts and must be selected and validated separately. The host must not run an artifact with an incompatible ABI or runtime.
 
 Extensions should normally opt declarations into behavior with attributes or implement public traits. Changing the meaning of core syntax globally is a language fork, not a normal package install. That boundary prevents one dependency from unexpectedly changing every variable, class, or function in a project.
 
@@ -216,6 +218,7 @@ The general-purpose syntax and package behavior above remain design targets. The
 ## Related architecture
 
 - [Bro Vision](VISION.md)
+- [Bro Compiler Engine Protocol](architecture/compiler-engine-protocol.md)
 - [Language Specification](language-specification.md)
 - [Language packages and frontends](architecture/language-packages.md)
 - [Common Intermediate Representation](architecture/common-ir.md)

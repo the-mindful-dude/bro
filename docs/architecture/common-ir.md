@@ -81,6 +81,14 @@ For external operations, the IR must preserve whether the result is known, faile
 
 Every operation must have defined semantics, verifier invariants, and transformation behavior. Unknown or unsupported operations must fail explicitly. Do not silently erase constructs to make a backend appear compatible.
 
+## Compiler-provider input boundary
+
+The future compiler-provider interface consumes verified ProgramIR, not an unchecked source string or the composition-level CompilationUnit. The host sends the exact IR schema, Bro semantic contract, required dialect versions, feature/attribute provenance, effects, target, and ABI requirements. The provider advertises those capabilities before selection and rejects unknown or unsupported required semantics.
+
+The ProgramIR verifier remains Bro-owned and authoritative. A compiler provider may implement target-specific lowering and optimization, but its transformations must preserve verified program meaning. It must not reinterpret source declarations, remove effects, weaken ownership/cancellation/resource guarantees, or silently erase dialect operations. Returned artifacts carry provider identity/version, protocol version, input digest, target/ABI, artifact digest, runtime requirements, and diagnostics/provenance.
+
+The external provider protocol is [BCEP](compiler-engine-protocol.md). It is distinct from ProgramEngine: compiler providers produce artifacts; ProgramEngines execute compatible artifacts or supported verified IR.
+
 ## Dialects
 
 A dialect is a namespaced extension to the common representation. Candidate built in dialects include `platform.core`, `platform.types`, `platform.flow`, and `platform.resource`. A separately maintained `xiron.assembly` dialect may describe Assembly concepts without importing Xiron runtime types into Bro core.

@@ -33,6 +33,11 @@ These rules apply to every change in this repository.
 10. Keep resource providers independent from execution policy. Providers implement declared resource operations. Engines decide how plans are validated and executed.
 11. Keep the resource plan execution engine distinct from any future engine for compiled programs or common IR.
 12. Keep Xiron definitions, schemas, manifests, and runtime concepts outside Bro core. Integrate through a versioned adapter and public artifact contract.
+13. Treat compiler engines as independently installable providers behind BCEP. Providers may be implemented in any language that conforms to the published binding; do not require a shared native Rust ABI.
+14. Compiler providers consume verified Bro ProgramIR and return artifacts/diagnostics. They must not redefine language semantics, execute artifacts, or silently drop unsupported IR features.
+15. Select providers outside .bro source through explicit project/build/CLI/host configuration. Use the ordinary package graph and bro.lock; do not add a second plugin manifest or provider lockfile.
+16. Validate provider identity/version, BCEP version, Bro semantic edition, IR/dialect versions, required attributes, target, ABI, and artifact/runtime contracts before compilation.
+17. Keep compiler-provider replacement separate from ProgramEngine/runtime replacement. A compatible artifact/runtime pairing must be checked explicitly.
 
 ## Contracts and compatibility
 
@@ -56,6 +61,8 @@ These rules apply to every change in this repository.
 7. Remove dead code and stale documentation when moving or replacing modules.
 
 ## Documentation
+
+Treat [docs/VISION.md](docs/VISION.md) as the aspirational project north star and read it before making language- or platform-direction changes. Use [BCEP](docs/architecture/compiler-engine-protocol.md) for compiler-provider work, [the language specification](docs/language-specification.md) for source semantics, [common IR](docs/architecture/common-ir.md) for ProgramIR, and [language portability](docs/architecture/language-portability.md) for replacement guarantees.
 
 1. Update the relevant package README, architecture documentation, and `todos/TODO.md` whenever ownership, public API, contracts, dependencies, or behavior changes.
 2. Update linked GitHub issues when implementation status, scope, dependencies, or acceptance criteria change.

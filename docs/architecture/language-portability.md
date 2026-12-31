@@ -1,8 +1,8 @@
 # Stable Language, Replaceable Implementation
 
-Bro's portability goal is to let a program retain its source-language and observable semantic contract while its compiler implementation or execution host changes.
+Bro's portability goal is to let a program retain its source-language and observable semantic contract while its compiler implementation or execution host changes. Compiler-provider replacement is a first-class product capability: providers are installed and selected independently from application source and must satisfy the [Bro Compiler Engine Protocol](compiler-engine-protocol.md).
 
-This is a compatibility architecture, not a promise that any arbitrary implementation can be swapped without consequences.
+This is a compatibility architecture, not a promise that any arbitrary implementation can be swapped without consequences. Changing the compiler does not mean changing language semantics, and it does not automatically change the ProgramEngine or make every target artifact interchangeable.
 
 ## Four compatibility surfaces
 
@@ -14,6 +14,14 @@ A safe replacement must consider four independent contracts:
 - Implementation: backend identity/version, supported features, target, ABI, runtime requirements, and artifact format.
 
 A replacement is compatible only when it satisfies the contracts required by the program and the host.
+
+## Compiler providers and source independence
+
+A compiler provider may be implemented in a different programming language from the Bro host and independently of the Bro source frontend. The host communicates with it through BCEP rather than requiring a shared in-process native ABI. Providers are installed as ordinary dependencies and selected by project/build configuration or trusted host policy. The selected provider and its version are included in build provenance and cache identity.
+
+Changing provider must not require editing .bro source. It may require changing the preferred provider in bro.toml or overriding selection in a build/deployment command. The host must first verify protocol version, Bro semantic contract, ProgramIR schema, dialects, attributes, target, ABI, and artifact/runtime compatibility.
+
+The compiler provider produces artifacts. ProgramEngine selection is a separate choice and must match the artifact's declared format, target, ABI, and runtime requirements.
 
 ## What can change
 
@@ -40,3 +48,8 @@ Different implementation languages must not assume a common ABI or memory model.
 ## Non-goals
 
 Bro does not mandate one runtime, scheduler, linker, deployment system, or worker lifecycle. It does not promise that every general-purpose language feature can be represented in one common IR. Unsupported semantics must be retained in a dialect or rejected by lowering, never silently erased.
+
+
+## Standard protocol and trust
+
+The provider contract is specified in [BCEP](compiler-engine-protocol.md). Its initial normative wire binding is proposed as Protocol Buffers over gRPC. Providers are executable build-time components and require explicit trust, sandboxing, capability limits, version pinning, and artifact provenance. Merely downloading a compiler package must not grant it unrestricted host authority.

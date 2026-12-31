@@ -6,7 +6,11 @@ The most recent recorded CI attempt did not pass the Rust workspace check. Compi
 
 Bro v1 establishes Bro as a real, independently implemented language and program infrastructure platform. It is not a wrapper around LLVM, MLIR, Xiron, or another runtime. External compiler toolchains may be integrated through explicit backends, but Bro owns its language contracts, frontend APIs, semantic IR, verification, transformation pipeline, registries, lowering contracts, and tooling.
 
-The governing design is [docs/architecture/README.md](../docs/architecture/README.md). The proposed user-facing syntax and readability goals are in [docs/language-design.md](../docs/language-design.md). The current and target package layouts are defined in [docs/architecture/workspace.md](../docs/architecture/workspace.md). Repository rules are in [AGENTS.md](../AGENTS.md).
+The governing product direction is [Bro Vision](../docs/VISION.md). The [architecture overview](../docs/architecture/README.md) defines subsystem ownership. The [Bro Compiler Engine Protocol](../docs/architecture/compiler-engine-protocol.md) defines the intended language-neutral compiler-provider contract. The [language specification](../docs/language-specification.md) is authoritative for source semantics; [language design](../docs/language-design.md) summarizes readability and source conventions. [Stable language portability](../docs/architecture/language-portability.md), [common IR](../docs/architecture/common-ir.md), [compiler backend architecture](../docs/architecture/compiler-backends.md), and [execution engines](../docs/architecture/execution-engines.md) define implementation boundaries. Package layout is defined in [workspace architecture](../docs/architecture/workspace.md). Contributor rules are in [AGENTS.md](../AGENTS.md).
+
+## Project direction and authoritative design documents
+
+Start with [Bro Vision](../docs/VISION.md). Use [BCEP](../docs/architecture/compiler-engine-protocol.md) for compiler-provider work, [language specification](../docs/language-specification.md) for source semantics, [common IR](../docs/architecture/common-ir.md) for typed program meaning, [compiler backend architecture](../docs/architecture/compiler-backends.md) for artifact production, [language portability](../docs/architecture/language-portability.md) for replacement guarantees, and [execution engines](../docs/architecture/execution-engines.md) for runtime responsibilities. Contributor rules are in [AGENTS.md](../AGENTS.md).
 
 ## V1 foundation — Cargo workspace and boundaries
 
@@ -75,7 +79,7 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Define ownership/borrowing, deterministic drop, Send/Sync cross-thread rules, structured task groups, bounded typed channels, and select tie/cancellation behavior as design contracts.
 - [x] Simplify package management to one bro.toml, an automatically maintained bro.lock, and one dependency command surface. Extensions use ordinary package dependencies; no user-managed profile, extension registry, or second lockfile.
 - [ ] Finalize the package metadata contract for attributes, compiler adapters, host integrations, trust, signing, and build-time execution restrictions.
-- [ ] Resolve the Edition 1 open decisions listed in the specification through grammar prototypes and conformance fixtures; do not freeze ambiguous examples as implemented syntax.
+- [ ] Resolve remaining Edition 1 grammar details through prototypes and conformance fixtures; the contract, task-failure, and compiler-provider direction is recorded in the Vision and architecture contracts.
 - [ ] Define a complete formal grammar, precedence table, semantic rules, and valid/invalid/incomplete golden fixtures for every accepted declaration, attribute, and expression.
 - [ ] Extend ProgramIR with verified aggregate, generic, ownership, borrow, drop, Option/Result, effect, async-state-machine, concurrency, and typed attribute-provenance contracts before frontend lowering.
 - [ ] Implement the first general-purpose frontend with source maps, diagnostics, formatter, completion, and hover.
@@ -88,13 +92,13 @@ Related issues: [#9](https://github.com/the-mindful-dude/bro/issues/9), [#12](ht
 
 The intended direction is defined in [Bro Vision](../docs/VISION.md). These items are design and implementation work, not claims that the general-purpose language currently provides these capabilities.
 
-- [ ] Prototype optional preconditions, postconditions, and type invariants; define a small contract expression subset and precise diagnostics.
+- [ ] Implement optional requires/ensures clauses and type invariants with a pure expression subset, opt-in runtime checking, and diagnostics distinguishing runtime-checked, statically established, and unproven properties.
 - [ ] Define distinct assurance evidence for declared, runtime-checked, statically established, and unproven contracts; never label runtime assertions as proofs.
 - [ ] Specify owned-resource cleanup across scope exit, early return, typed failure, partial initialization, and cancellation; define destruction order and the limits of external cleanup.
-- [ ] Prototype typed resource-protocol transitions using ordinary types/traits; reject invalid transitions when the type system can establish them without forcing every type to use protocol annotations.
-- [ ] Define explicit operation outcomes for known success, known failure, and indeterminate external side effects; specify status reconciliation interfaces.
-- [ ] Define retry-safety contracts independently from error types; require idempotency, idempotency keys, conditional semantics, or provider reconciliation before retry.
-- [ ] Specify cancellation observation points, child-task failure aggregation, and cleanup semantics across scheduler and provider boundaries.
+- [ ] Encode resource-protocol transitions through ordinary types, traits, ownership, and consuming methods; do not add dedicated state-machine keywords to Edition 1 without a demonstrated expressiveness gap.
+- [ ] Implement the standard OperationOutcome abstraction for completed, definitely-not-committed, and indeterminate external outcomes, plus OperationReconciler by stable operation identity.
+- [ ] Implement explicit retry policy values/helpers for attempt limits, deadlines, backoff, and jitter; never retry arbitrary mutations implicitly and keep durable delivery scheduling host-owned.
+- [ ] Implement fail-fast child-task cancellation, join-all scope exit, deterministic spawn-order aggregation of actual child failures, and cleanup semantics across scheduler/provider boundaries.
 - [ ] Specify monotonic deadline propagation and its interaction with nested tasks, timeouts, retries, and blocking foreign calls.
 - [ ] Extend ProgramIR contracts and conformance fixtures for resource lifecycle, cancellation, deadlines, operation uncertainty, and retry safety.
 - [ ] Define optional instrumentation metadata and stable source/task/operation provenance; require safe handling of secrets and sensitive payloads.
@@ -143,6 +147,23 @@ Related issue: [#8](https://github.com/the-mindful-dude/bro/issues/8)
 - [ ] Preserve source provenance through parsing, IR, lowering, and generated artifacts.
 - [ ] Do not claim the current composition IR is a complete universal semantic IR until implemented.
 
+## Compiler engine interchangeability and BCEP
+
+The intended requirement is that compiler implementations are independently installable providers. The source language and verified semantic IR remain stable while provider implementations and implementation languages may vary. See [BCEP](../docs/architecture/compiler-engine-protocol.md) and [Bro Vision](../docs/VISION.md).
+
+- [x] Decide that compiler selection is external to .bro source and may be configured through the existing bro.toml, build/CLI override, or trusted host policy.
+- [x] Decide that compiler providers are normal package dependencies pinned by the single bro.lock, not a separate plugin registry or lockfile.
+- [x] Define BCEP as the standard, versioned provider contract; use Protocol Buffers/gRPC as the first normative wire binding rather than a native Rust ABI.
+- [ ] Finalize and publish the BCEP .proto schema, generated bindings, protocol versioning rules, and compatibility tests.
+- [ ] Implement provider descriptor discovery and exact capability negotiation for Bro editions, semantics, ProgramIR schemas, dialects, attributes, targets, ABIs, artifacts, and runtime requirements.
+- [ ] Implement the host-side provider manager: install/resolve, trust decisions, launch, handshake, selection, isolation, cancellation, shutdown, and process reaping.
+- [ ] Implement artifact streaming/content validation, diagnostic mapping, source provenance, and provider output validation.
+- [ ] Implement at least one production BCEP compiler provider that consumes verified ProgramIR and generates real artifacts.
+- [ ] Implement a second independent provider in a different implementation language and run the same protocol/semantic conformance suite against both.
+- [ ] Add a project preference and explicit CLI/build override for provider selection without changing .bro source.
+- [ ] Include provider version, digest, BCEP version, toolchain identity, target, IR/dialect versions, and compile options in artifact provenance and cache identity.
+- [ ] Add conformance, differential, failure-injection, cancellation, and replacement tests; reject semantic loss before artifact execution.
+
 ## Phase 4 — Independent compiler infrastructure and reproducible artifacts
 
 Related issues: [#8](https://github.com/the-mindful-dude/bro/issues/8), [#10](https://github.com/the-mindful-dude/bro/issues/10)
@@ -151,8 +172,8 @@ Related issues: [#8](https://github.com/the-mindful-dude/bro/issues/8), [#10](ht
 - [ ] Extract compiler-backend contracts and registry from language into compiler without coupling it to a specific toolchain.
 - [ ] Define and implement a verified-`ProgramModule` input contract between `ir` and `compiler`. The current composition backend contract still consumes `CompilationUnit` source components and is not this bridge.
 - [ ] Implement deterministic compiler target-lowering stages and backend capability negotiation. Do not duplicate the verified IR transformation manager already owned by `ir`.
-- [ ] Allow multiple implementations of one language and resolve them by explicit policy rather than a single backend-per-language map.
-- [ ] Require backend descriptors to declare semantic versions, features, dialects, targets, ABIs, and artifact formats.
+- [ ] Allow multiple compiler providers for one Bro edition and resolve them by explicit project/build/host policy rather than a single backend-per-language map.
+- [ ] Require compiler-provider descriptors to declare BCEP/protocol versions, semantic versions, features, dialects, targets, ABIs, artifact formats, runtime requirements, and trust requirements.
 - [ ] Implement real optional toolchain adapters; never present a fake backend as a production compiler.
 - [ ] Define reproducible build inputs, compiler identity/version, target triple, flags, dependencies, and artifact digests.
 - [ ] Add artifact caching keyed by complete, canonical build inputs.

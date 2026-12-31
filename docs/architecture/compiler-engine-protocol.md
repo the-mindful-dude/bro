@@ -1,0 +1,217 @@
+# Bro Compiler Engine Protocol
+
+**Status:** Architectural contract proposal. The complete Protocol Buffers schema, generated bindings, provider host, conformance suite, package installation workflow, and production compiler providers are not yet implemented.
+
+## Purpose
+
+Bro's compiler implementation must be replaceable independently of the source language. A developer writes a program against a defined Bro edition and semantic contract. A compiler provider consumes verified Bro ProgramIR and produces artifacts. Another conforming provider can replace it without rewriting the program's .bro source.
+
+A provider may be written in Rust, Go, C++, Java, C#, Python, or another language capable of implementing the published protocol binding. Internally it may use LLVM, MLIR, GCC, a vendor toolchain, or its own code generator. Those choices belong to the provider, not to the Bro source program.
+
+The protocol makes compiler implementations independently maintained, installable, discoverable, selectable, and testable. It does not promise that every provider can compile every program or target. Compatibility is explicit and verified before compilation.
+
+## Core separation
+
+Bro must keep these responsibilities separate:
+
+- The language frontend owns source syntax, parsing, name resolution, type checking, and lowering into Bro's semantic representation.
+- Bro's IR and verifier own the canonical semantic contract presented to a compiler provider.
+- A compiler engine provider owns target-specific lowering, code generation, and artifact production for the capabilities it advertises.
+- The host owns provider installation, trust, selection, process lifecycle, sandboxing, configuration, and deployment.
+- A ProgramEngine or artifact runtime owns execution. A compiler provider does not execute or deploy its artifacts.
+
+A provider receives verified ProgramIR and exact contract requirements. It must not need to parse original Bro source or redefine Bro language semantics. It cannot weaken ownership, type, effect, cancellation, resource, or failure guarantees.
+
+A compiler provider is not a ProgramEngine. Selecting a new compiler does not implicitly select a new runtime. The generated artifact must declare its target ABI, artifact format, runtime requirements, and supported execution environments. The host rejects an incompatible compiler/runtime combination.
+
+## Source independence and provider selection
+
+Compiler selection must never be encoded as a vendor-specific keyword, compiler name, or implementation language in ordinary .bro source.
+
+A project may use the host's default compiler provider, declare a preferred provider in the existing bro.toml manifest, or let CI/deployment configuration select a compatible provider. A command-line override may test or compare another provider. A project manifest can pin a provider package, while bro.lock records its exact version and integrity digest.
+
+A proposed workflow is:
+
+~~~sh
+bro add acme/compiler-native
+bro compiler use acme/compiler-native
+bro build
+bro build --compiler acme/compiler-alternative
+~~~
+
+These command names describe the intended user experience; they are not implemented CLI commands.
+
+A corresponding manifest sketch is:
+
+~~~toml
+[package]
+name = "billing"
+version = "0.1.0"
+edition = "1"
+
+[dependencies]
+acme_compiler_native = "1"
+acme_compiler_alternative = "1"
+
+[compiler]
+provider = "acme/compiler-native"
+~~~
+
+This is illustrative metadata, not a frozen package-manager schema. The important constraints are:
+
+- The provider is an ordinary package dependency, not a separate plugin registry or second lockfile.
+- Multiple providers may be available to one project, but selection is explicit and deterministic.
+- A host or command-line override is visible in build provenance.
+- Provider registration order must never decide which compiler is used.
+- Switching providers must not require editing application source. A project preference may change bro.toml; host-level selection may leave the manifest unchanged.
+- Compiler selection is a build/host concern, not a source-language semantic choice.
+
+## Protocol identity and wire contract
+
+The project-level protocol is named the **Bro Compiler Engine Protocol (BCEP)**.
+
+BCEP defines a versioned, language-neutral service contract. Its first normative wire binding should use Protocol Buffers as the schema language and gRPC over HTTP/2 as the transport. This provides generated client/server interfaces, typed messages, streaming for artifacts and progress, and implementations across multiple programming languages.
+
+The protocol contract is owned by Bro. gRPC and Protocol Buffers are the initial wire technologies, not the definition of Bro language semantics. The protocol document, schema, generated bindings, and conformance fixtures must be versioned together. A later transport binding may be added only if it implements the same BCEP semantics and passes the same conformance suite.
+
+The preferred provider boundary is an out-of-process service. This avoids requiring a stable Rust dynamic-library ABI or shared native object layout. An embedded provider may be supported through an adapter, but it must satisfy the same semantic contract and must not become the only extension mechanism.
+
+## Provider discovery and capability negotiation
+
+Before a provider receives a compilation request, the host obtains and validates its descriptor. The descriptor must include:
+
+- Stable provider identity and provider version.
+- Supported BCEP protocol major/minor versions.
+- Supported Bro editions and semantic-contract versions.
+- Supported ProgramIR schema versions.
+- Supported dialect identities and exact dialect contract versions.
+- Supported language features and required attribute-provider contracts.
+- Supported target architectures, operating systems, ABIs, object and executable formats.
+- Supported ownership, async, concurrency, effect, capability, and resource-lifecycle semantics.
+- Supported debug information, diagnostics, source mapping, optimization, and artifact capabilities.
+- Required toolchains, runtime components, configuration, platform constraints, and declared build-time capabilities.
+
+The host selects a provider only when its declared capabilities satisfy the program's requirements. A provider lacking a required dialect, feature, ABI, attribute contract, or target is rejected before code generation. Unknown required features are errors, not best-effort hints.
+
+Capability negotiation is deterministic. Registration order must never decide which compiler is used. Selection records the exact provider identity/version and negotiated protocol contract in the build record.
+
+## Required service operations
+
+The BCEP service contract should expose the following operations.
+
+### Describe
+
+Returns the provider descriptor and supported contract versions for capability negotiation and preflight.
+
+### Compile
+
+Accepts a request containing:
+
+- A canonical serialized, already-verified ProgramIR module or supported module bundle.
+- The exact Bro edition, semantic contract, IR schema, and dialect versions.
+- Required language features, declared effects, capability requirements, and attribute-provider provenance.
+- The target triple, ABI, artifact format, and compatible execution environment requirements.
+- Explicit optimization/debug options and provider configuration.
+- Canonical source provenance and source-map information needed for diagnostics.
+- Content digests and build identity inputs.
+
+Compilation returns a stream of structured events. Events may report bounded progress, source-located diagnostics, artifact metadata and content, warnings, and the terminal result. Artifacts are transferred as protocol-defined binary data or content-addressed payloads; providers must not return arbitrary host filesystem paths and expect the host to trust them.
+
+A successful result identifies every artifact by stable artifact ID, media type/format, digest, target, ABI, runtime requirements, and provider provenance. If required semantics cannot be preserved, compilation fails with a structured unsupported-feature or lowering diagnostic. It must not produce a partial artifact that silently omits required behavior.
+
+### Cancel
+
+Cancels a specific in-flight compilation. Cancellation is cooperative and distinguishes cancellation accepted, compilation already completed, unknown operation, and unsupported cancellation. A cancellation request is not proof that an external toolchain has stopped until the provider confirms termination or the host reaps the process.
+
+### Health
+
+Reports provider readiness and bounded health information. Health inspection must not compile or execute user programs.
+
+A process-hosted provider also has an explicit process lifecycle owned by the host: launch, handshake, admission, cancellation, bounded shutdown, and process reaping. Those mechanics must not be hidden inside Compile.
+
+## Compile request and response invariants
+
+The host passes verified IR, not unchecked source, to the provider. The provider may validate input again, but it must reject unknown schema versions, unsupported operations, missing required dialects, invalid semantic contracts, or incompatible targets.
+
+The provider preserves all semantics represented by the input contract. It may optimize, lower, combine, or eliminate operations only when the transformation preserves language-defined observable behavior. It may not silently:
+
+- Remove a declared effect or capability requirement.
+- Change ownership, borrowing, drop, cancellation, or task-group behavior.
+- Convert an indeterminate external outcome into a definite failure or success.
+- Weaken a declared contract or treat a runtime assertion as a static proof.
+- Ignore a required attribute-provider or dialect operation.
+- Change numeric, error, resource, ordering, or concurrency semantics to fit a target.
+
+The provider returns artifacts and diagnostics only. Running, loading, deploying, or supervising artifacts belongs to a separate ProgramEngine or host.
+
+## Protocol versioning and compatibility
+
+BCEP has an explicit protocol major version and compatible minor-version policy. The host and provider negotiate the highest mutually supported version. A major-version mismatch or unsupported required capability fails before compilation. Additive minor-version changes must not change the meaning of existing fields or operations.
+
+The Protocol Buffers schema follows safe evolution rules: field numbers are permanent, deleted field numbers and names are reserved, and new required semantics are introduced through capability negotiation rather than by assuming old providers understand them.
+
+The ProgramIR schema, Bro semantic contract, dialect contracts, BCEP protocol, provider package version, and target ABI are independent version surfaces. They must not be collapsed into one version number. Compatibility is exact where required and explicitly negotiated where permitted.
+
+A provider may support multiple Bro editions and IR schemas, but must declare each explicitly. The host must not rewrite a program to an older semantic version merely to make a provider accept it.
+
+## Trust, isolation, and permissions
+
+A compiler provider is executable build-time software. Installing a package is not by itself evidence that the provider is safe.
+
+The host applies explicit trust policy before executing a provider. Provider execution should be isolated from application runtime authority, use a bounded workspace, receive only required IR inputs and output access, and have resource limits and cancellation. Network access, secrets, arbitrary filesystem access, process creation, and user credentials must not be granted implicitly.
+
+The provider package declares identity, version, digest, protocol implementation, and build-time requirements. The lockfile pins the resolved provider package. The host records provider and toolchain provenance for reproducibility and incident investigation.
+
+A provider must not modify source files or project semantics during compilation. Generated source or build-script behavior must be separately declared, sandboxed, and recorded in build provenance.
+
+## Reproducibility and cache identity
+
+The build identity includes:
+
+- Canonical source and verified ProgramIR digests.
+- Bro edition and semantic-contract version.
+- IR schema and every required dialect version.
+- Attribute-provider identities and contract versions.
+- BCEP protocol version and compiler provider identity/version/digest.
+- Target triple, ABI, artifact format, runtime requirements, compiler options, and declared environment inputs.
+- Relevant dependency versions and integrity digests.
+
+A cache hit validates the same semantic, provider, target, and provenance constraints as a fresh compile. Provider selection or compiler version changes invalidate the relevant cache identity. A provider should report whether it supports reproducible output for declared inputs; Bro must not assume bit-for-bit determinism when the provider/toolchain does not promise it.
+
+## Conformance and provider certification
+
+A provider is compatible only after it passes a versioned conformance suite for its advertised capabilities. The suite covers:
+
+- Protocol handshake, capability negotiation, and version rejection.
+- Advertised IR schemas, dialects, language features, targets, and artifact formats.
+- Type, ownership, effect, resource-lifecycle, cancellation, and concurrency semantics.
+- Typed errors, failure propagation, and indeterminate-operation semantics.
+- Source-located diagnostics, source maps, artifact metadata, and provenance.
+- Cancellation, timeout, malformed input, process failure, and bounded resource use.
+- Reproducible-build claims and cache-key correctness where advertised.
+- Differential behavior against a reference interpreter or trusted implementation for the supported test domain.
+
+Conformance provides evidence, not mathematical proof that compilers behave identically for every possible program. Hosts should support staged rollout, comparison, fallback, and rollback. A production compiler must not be switched solely because a package registered itself.
+
+## Relationship to existing compiler and engine contracts
+
+CompilerBackend is the Bro-side compilation abstraction. BCEP is the standard external-provider protocol used to implement that abstraction across process and implementation-language boundaries. The internal adapter translates protocol messages into Bro-owned compiler requests and validates returned artifacts.
+
+The composition-level compiler interface currently described elsewhere is not yet the complete verified-ProgramIR path. BCEP does not make that gap disappear. Bro still needs the ProgramIR input contract, provider registry/selection, protocol schema, at least one real provider, and end-to-end tests from source through verified IR to artifact.
+
+The general ProgramEngine remains a separate contract for executing verified IR or compatible artifacts. A future ProgramEngine provider may have its own standard protocol, but it must not be conflated with BCEP.
+
+## Research and design precedents
+
+BCEP follows established architectural patterns without claiming to invent them:
+
+- [LLVM IR](https://llvm.org/docs/LangRef.html) is a common compiler representation used across compiler phases. Bro's ProgramIR has a different scope and remains independently owned.
+- [The Language Server Protocol](https://microsoft.github.io/language-server-protocol/) demonstrates how an independently implemented language service can be reused by multiple editors through a defined inter-process protocol.
+- [The WebAssembly Component Model](https://component-model.bytecodealliance.org/design/component-model-concepts.html) demonstrates language-agnostic typed interfaces and explicit component contracts. Its [Canonical ABI](https://component-model.bytecodealliance.org/advanced/canonical-abi.html) shows why binary boundary rules must be specified rather than inferred from native layouts.
+- [gRPC](https://grpc.io/docs/what-is-grpc/introduction/) and [Protocol Buffers](https://protobuf.dev/overview/) provide a schema-driven cross-language RPC approach. Their compatibility rules must be followed deliberately; using Protobuf does not automatically make every schema change safe.
+
+These are precedents for shared representations, service protocols, typed interfaces, and boundary versioning. Bro's specific goal is to make compiler-provider replacement a normal, supported platform capability while keeping source semantics independent from a vendor implementation.
+
+## Implementation status
+
+This is a proposed protocol contract. The repository does not yet contain the complete BCEP schema, generated cross-language bindings, production provider host, package installation/selection workflow, or a production general-purpose compiler provider. These remain explicit roadmap work.
