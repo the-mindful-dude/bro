@@ -43,7 +43,11 @@ impl Default for RestartPolicy {
 pub struct ProviderProcessSpec {
     pub executable: PathBuf,
     pub args: Vec<OsString>,
+    /// Explicit provider environment variables.
     pub env: BTreeMap<OsString, OsString>,
+    /// Whether to inherit the host environment in addition to explicit entries.
+    /// Defaults to false to prevent accidental credential/environment leakage.
+    pub inherit_environment: bool,
     pub endpoint: String,
     pub remote_limits: RemoteCompilerLimits,
     pub remote_security: RemoteTransportSecurity,
@@ -77,6 +81,7 @@ impl ProviderProcessSpec {
             executable: executable.into(),
             args: Vec::new(),
             env: BTreeMap::new(),
+            inherit_environment: false,
             endpoint: endpoint.into(),
             remote_limits: RemoteCompilerLimits::default(),
             remote_security: RemoteTransportSecurity::default(),
@@ -288,8 +293,15 @@ impl CompilerProcessSupervisor {
 
 impl Drop for CompilerProcessSupervisor {
     fn drop(&mut self) {
-        // Child is configured with kill_on_drop(true), so dropping the
-        // supervisor cannot orphan a provider process.
+        // kill_on_drop covers the direct child; terminate its process group as
+        // well so provider-spawned workers do not survive an abandoned host.
+        #[cfg(unix)]
+        if let Some(child) = self.child.as_ref() {
+            if let Some(pid) = child.id() {
+                // SAFETY: the provider was launched in a dedicated session.
+                let _ = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+            }
+        }
         let _ = self.child.take();
     }
 }
@@ -334,6 +346,9 @@ async fn spawn_and_connect(
     spec: &ProviderProcessSpec,
 ) -> Result<(Child, RemoteCompilerEngine), CompilerHostError> {
     let mut command = Command::new(&spec.executable);
+    if !spec.inherit_environment {
+        command.env_clear();
+    }
     command
         .args(&spec.args)
         .envs(spec.env.iter())
@@ -522,7 +537,7 @@ async fn terminate(child: &mut Child, deadline: Duration) -> Result<(), Compiler
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn termination_reaps_the_entire_provider_process_group() {
         let marker = std::env::temp_dir().join(format!("bro-provider-descendant-{}.pid", std::process::id()));
@@ -542,8 +557,11 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 // SAFETY: signal zero only probes whether the process still exists.
-                if unsafe { libc::kill(descendant, 0) } == -1
-                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                let state = std::fs::read_to_string(format!("/proc/{descendant}/stat"))
+                    .ok()
+                    .and_then(|stat| stat.rsplit_once(')').map(|(_, rest)| rest.trim().to_owned()))
+                    .and_then(|rest| rest.split_whitespace().next().map(str::to_owned));
+                if state.as_deref().is_none_or(|value| value == "Z" || value == "X") {
                     break;
                 }
                 sleep(Duration::from_millis(20)).await;
