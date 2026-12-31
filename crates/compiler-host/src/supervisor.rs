@@ -48,6 +48,7 @@ pub struct ProviderProcessSpec {
     pub remote_limits: RemoteCompilerLimits,
     pub startup_timeout: Duration,
     pub shutdown_timeout: Duration,
+    pub health_interval: Duration,
     pub restart_policy: RestartPolicy,
 }
 
@@ -61,6 +62,7 @@ impl ProviderProcessSpec {
             remote_limits: RemoteCompilerLimits::default(),
             startup_timeout: Duration::from_secs(20),
             shutdown_timeout: Duration::from_secs(5),
+            health_interval: Duration::from_secs(2),
             restart_policy: RestartPolicy::default(),
         }
     }
@@ -222,6 +224,27 @@ impl CompilerProcessSupervisor {
         }
     }
 
+    /// Runs periodic process/Health checks until the shutdown signal changes to
+    /// true or its sender is dropped. Failed process checks invoke the bounded
+    /// restart policy; unrecoverable restart failures are returned to the host.
+    pub async fn monitor(
+        &mut self,
+        mut shutdown: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), CompilerHostError> {
+        loop {
+            tokio::select! {
+                _ = sleep(self.spec.health_interval) => {
+                    self.ensure_ready().await?;
+                }
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        return self.shutdown().await;
+                    }
+                }
+            }
+        }
+    }
+
     /// Terminates and reaps the child within the configured shutdown deadline.
     pub async fn shutdown(&mut self) -> Result<(), CompilerHostError> {
         if let Some(mut child) = self.child.take() {
@@ -246,10 +269,10 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
             "provider executable and endpoint must be non-empty",
         ));
     }
-    if spec.startup_timeout.is_zero() || spec.shutdown_timeout.is_zero() {
+    if spec.startup_timeout.is_zero() || spec.shutdown_timeout.is_zero() || spec.health_interval.is_zero() {
         return Err(CompilerHostError::new(
             "BCEP_SUPERVISOR_SPEC_INVALID",
-            "startup and shutdown deadlines must be greater than zero",
+            "startup, shutdown, and health-check intervals must be greater than zero",
         ));
     }
     if spec.restart_policy.max_backoff < spec.restart_policy.initial_backoff {
