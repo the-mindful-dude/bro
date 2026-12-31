@@ -231,6 +231,9 @@ impl CompilerProcessSupervisor {
         &mut self,
         mut shutdown: tokio::sync::watch::Receiver<bool>,
     ) -> Result<(), CompilerHostError> {
+        if *shutdown.borrow() {
+            return self.shutdown().await;
+        }
         loop {
             tokio::select! {
                 _ = sleep(self.spec.health_interval) => {
