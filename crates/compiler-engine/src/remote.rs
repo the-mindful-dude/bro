@@ -16,6 +16,7 @@ use crate::{
     ProtocolVersion, BCEP_MAJOR, BCEP_MINOR,
 };
 use std::{collections::{BTreeMap, BTreeSet}, time::Duration};
+use crate::RemoteTransportSecurity;
 use tonic::transport::{Channel, Endpoint};
 
 /// Resource limits applied while receiving a remote compilation response.
@@ -73,9 +74,21 @@ impl RemoteCompilerEngine {
         uri: impl Into<String>,
         limits: RemoteCompilerLimits,
     ) -> Result<Self, CompilerHostError> {
+        Self::connect_with_security(uri, limits, RemoteTransportSecurity::default()).await
+    }
+
+    /// Connects using an explicit transport trust policy. HTTPS certificate
+    /// verification is always enabled; there is no insecure-skip-verify mode.
+    pub async fn connect_with_security(
+        uri: impl Into<String>,
+        limits: RemoteCompilerLimits,
+        security: RemoteTransportSecurity,
+    ) -> Result<Self, CompilerHostError> {
         limits.validate()?;
-        let endpoint = Endpoint::from_shared(uri.into())
-            .map_err(|error| CompilerHostError::new("BCEP_REMOTE_ENDPOINT_INVALID", error.to_string()))?
+        let uri = uri.into();
+        let endpoint = Endpoint::from_shared(uri.clone())
+            .map_err(|error| CompilerHostError::new("BCEP_REMOTE_ENDPOINT_INVALID", error.to_string()))?;
+        let endpoint = security.configure_endpoint(&uri, endpoint)?
             .connect_timeout(limits.connect_timeout)
             .timeout(limits.request_timeout);
         let channel = tokio::time::timeout(limits.connect_timeout, endpoint.connect())
