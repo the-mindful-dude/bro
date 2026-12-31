@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod transport;
+pub mod remote;
 pub use transport::BcepGrpcService;
+pub use remote::{RemoteCompilerEngine, RemoteCompilerLimits};
 
 pub const BCEP_MAJOR: u32 = 1;
 pub const BCEP_MINOR: u32 = 0;
