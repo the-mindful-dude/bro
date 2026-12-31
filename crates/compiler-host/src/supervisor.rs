@@ -184,7 +184,7 @@ impl CompilerProcessSupervisor {
 
         let policy = self.spec.restart_policy.clone();
         let mut last_error = None;
-        for attempt in 0..=policy.max_restarts {
+        for attempt in 0..policy.max_restarts {
             if attempt > 0 {
                 let multiplier = 1u32.checked_shl(attempt.saturating_sub(1)).unwrap_or(u32::MAX);
                 let delay = policy.initial_backoff.saturating_mul(multiplier).min(policy.max_backoff);
@@ -318,9 +318,11 @@ async fn spawn_and_connect(
             deadline,
             RemoteCompilerEngine::connect(spec.endpoint.clone(), spec.remote_limits.clone()),
         ).await {
-            Ok(Ok(remote)) => {
+            Ok(Ok(remote)) => loop {
                 match timeout_at(deadline, remote.health()).await {
                     Ok(Ok(())) => return Ok((child, remote)),
+                    Ok(Err(error)) if is_retryable_health_error(&error)
+                        && Instant::now() < deadline => sleep(Duration::from_millis(100)).await,
                     Ok(Err(error)) => {
                         let _ = terminate(&mut child, spec.shutdown_timeout).await;
                         return Err(error);
@@ -333,8 +335,9 @@ async fn spawn_and_connect(
                         ));
                     }
                 }
-            }
-            Ok(Err(_)) if Instant::now() < deadline => sleep(Duration::from_millis(100)).await,
+            },
+            Ok(Err(error)) if is_retryable_connect_error(&error)
+                && Instant::now() < deadline => sleep(Duration::from_millis(100)).await,
             Ok(Err(error)) => {
                 let _ = terminate(&mut child, spec.shutdown_timeout).await;
                 return Err(error);
@@ -348,6 +351,25 @@ async fn spawn_and_connect(
             }
         }
     }
+}
+
+fn is_retryable_connect_error(error: &CompilerHostError) -> bool {
+    matches!(
+        error.code.as_str(),
+        "BCEP_REMOTE_CONNECT_FAILED"
+            | "BCEP_REMOTE_CONNECT_TIMEOUT"
+            | "BCEP_REMOTE_DESCRIBE_FAILED"
+            | "BCEP_REMOTE_DESCRIBE_TIMEOUT"
+    )
+}
+
+fn is_retryable_health_error(error: &CompilerHostError) -> bool {
+    matches!(
+        error.code.as_str(),
+        "BCEP_REMOTE_HEALTH_FAILED"
+            | "BCEP_REMOTE_HEALTH_TIMEOUT"
+            | "BCEP_REMOTE_NOT_READY"
+    )
 }
 
 async fn terminate(child: &mut Child, deadline: Duration) -> Result<(), CompilerHostError> {
