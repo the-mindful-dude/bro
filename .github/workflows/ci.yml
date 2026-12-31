@@ -25,11 +25,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check workspace
         run: cargo check --workspace --all-targets
-      - name: Emit resolved lockfile for dependency pinning
-        run: |
-          echo BEGIN_BRO_CARGO_LOCK
-          cat Cargo.lock
-          echo END_BRO_CARGO_LOCK
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Test workspace
