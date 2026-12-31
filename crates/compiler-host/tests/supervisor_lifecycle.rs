@@ -105,6 +105,8 @@ fn health_recovery_child_process() {
         + 1;
     std::fs::write(&counter, generation.to_string()).unwrap();
     #[cfg(target_os = "linux")]
+    assert!(std::env::var_os("HOME").is_none(), "provider must not inherit host environment by default");
+    #[cfg(target_os = "linux")]
     if std::env::var_os("BRO_TEST_RESOURCE_LIMITS").is_some() {
         for (resource, expected) in [
             (libc::RLIMIT_CPU, 60),
