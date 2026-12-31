@@ -125,6 +125,7 @@ impl RemoteCompilerEngine {
             capabilities: wire.capabilities.into_iter().collect::<BTreeSet<_>>(),
         };
         descriptor.validate()?;
+        security.validate_provider(&uri, &descriptor)?;
         if descriptor.protocol.major != BCEP_MAJOR {
             return Err(CompilerHostError::new(
                 "BCEP_PROTOCOL_MAJOR_UNSUPPORTED",
