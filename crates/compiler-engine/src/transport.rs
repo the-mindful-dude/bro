@@ -307,6 +307,7 @@ mod tests {
         assert_eq!(tracker.cancel("missing"), CancelStatus::UnknownRequest);
         let context = crate::CompileContext::new();
         assert!(tracker.begin("compile-1".into(), context.clone()));
+        assert!(!tracker.begin("compile-1".into(), crate::CompileContext::new()));
         assert_eq!(tracker.cancel("compile-1"), CancelStatus::CancelAccepted);
         assert!(context.is_cancelled());
         tracker.finish("compile-1".into());
