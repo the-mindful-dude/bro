@@ -488,7 +488,7 @@ fn configure_child_process(
 
 #[cfg(unix)]
 fn apply_unix_resource_limits(limits: &ProcessResourceLimits) -> std::io::Result<()> {
-    fn set(resource: libc::c_int, value: Option<u64>) -> std::io::Result<()> {
+    fn set(resource: libc::__rlimit_resource_t, value: Option<u64>) -> std::io::Result<()> {
         if let Some(value) = value {
             // The value was range-checked by validate_spec before process creation.
             let limit = value as libc::rlim_t;
