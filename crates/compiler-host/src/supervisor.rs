@@ -1,0 +1,359 @@
+//! Supervised lifecycle for out-of-process BCEP compiler providers.
+//!
+//! The supervisor owns the child process and a stable registry-facing provider
+//! handle. A provider restart swaps the remote channel behind that handle, so
+//! CompilerRegistry registration does not need to change.
+
+use compiler_engine::{
+    CompilerEngine, CompilerEngineDescriptor, CompilerHostError, CompileRequest,
+    CompileResponse, RemoteCompilerEngine, RemoteCompilerLimits,
+};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    path::PathBuf,
+    process::ExitStatus,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
+use tokio::{
+    process::{Child, Command},
+    time::{Instant, sleep, timeout_at},
+};
+
+#[derive(Debug, Clone)]
+pub struct RestartPolicy {
+    /// Number of additional process starts allowed after the initial start.
+    pub max_restarts: u32,
+    pub initial_backoff: Duration,
+    pub max_backoff: Duration,
+}
+
+impl Default for RestartPolicy {
+    fn default() -> Self {
+        Self {
+            max_restarts: 3,
+            initial_backoff: Duration::from_millis(200),
+            max_backoff: Duration::from_secs(5),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ProviderProcessSpec {
+    pub executable: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: BTreeMap<OsString, OsString>,
+    pub endpoint: String,
+    pub remote_limits: RemoteCompilerLimits,
+    pub startup_timeout: Duration,
+    pub shutdown_timeout: Duration,
+    pub restart_policy: RestartPolicy,
+}
+
+impl ProviderProcessSpec {
+    pub fn new(executable: impl Into<PathBuf>, endpoint: impl Into<String>) -> Self {
+        Self {
+            executable: executable.into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            endpoint: endpoint.into(),
+            remote_limits: RemoteCompilerLimits::default(),
+            startup_timeout: Duration::from_secs(20),
+            shutdown_timeout: Duration::from_secs(5),
+            restart_policy: RestartPolicy::default(),
+        }
+    }
+}
+
+/// Stable provider handle suitable for ordinary CompilerRegistry registration.
+/// The supervisor replaces the underlying channel after a successful restart.
+#[derive(Clone)]
+pub struct ManagedCompilerEngine {
+    descriptor: CompilerEngineDescriptor,
+    remote: Arc<RwLock<RemoteCompilerEngine>>,
+}
+
+impl ManagedCompilerEngine {
+    fn new(remote: RemoteCompilerEngine) -> Self {
+        Self {
+            descriptor: remote.negotiated_descriptor().clone(),
+            remote: Arc::new(RwLock::new(remote)),
+        }
+    }
+
+    fn replace(&self, remote: RemoteCompilerEngine) -> Result<(), CompilerHostError> {
+        let next = remote.negotiated_descriptor();
+        if next.provider_id != self.descriptor.provider_id
+            || next.provider_version != self.descriptor.provider_version
+        {
+            return Err(CompilerHostError::new(
+                "BCEP_SUPERVISOR_IDENTITY_CHANGED",
+                "restarted provider identity or version differs from the initially negotiated provider",
+            ));
+        }
+        *self.remote.write().map_err(|_| {
+            CompilerHostError::new("BCEP_SUPERVISOR_LOCK_POISONED", "managed provider lock was poisoned")
+        })? = remote;
+        Ok(())
+    }
+
+    pub async fn health(&self) -> Result<(), CompilerHostError> {
+        let remote = self.remote.read().map_err(|_| {
+            CompilerHostError::new("BCEP_SUPERVISOR_LOCK_POISONED", "managed provider lock was poisoned")
+        })?.clone();
+        remote.health().await
+    }
+}
+
+impl CompilerEngine for ManagedCompilerEngine {
+    fn descriptor(&self) -> CompilerEngineDescriptor {
+        self.descriptor.clone()
+    }
+
+    fn compile(&self, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
+        let remote = self.remote.read().map_err(|_| {
+            CompilerHostError::new("BCEP_SUPERVISOR_LOCK_POISONED", "managed provider lock was poisoned")
+        })?;
+        remote.compile(request)
+    }
+}
+
+/// Owns a compiler child, negotiates readiness, monitors exit state, and
+/// performs bounded restart/shutdown operations.
+pub struct CompilerProcessSupervisor {
+    spec: ProviderProcessSpec,
+    child: Option<Child>,
+    provider: ManagedCompilerEngine,
+    restart_count: u32,
+    last_exit: Option<ExitStatus>,
+}
+
+impl CompilerProcessSupervisor {
+    pub async fn start(spec: ProviderProcessSpec) -> Result<Self, CompilerHostError> {
+        validate_spec(&spec)?;
+        let (child, remote) = spawn_and_connect(&spec).await?;
+        Ok(Self {
+            spec,
+            child: Some(child),
+            provider: ManagedCompilerEngine::new(remote),
+            restart_count: 0,
+            last_exit: None,
+        })
+    }
+
+    pub fn provider(&self) -> ManagedCompilerEngine {
+        self.provider.clone()
+    }
+
+    pub fn restart_count(&self) -> u32 {
+        self.restart_count
+    }
+
+    pub fn last_exit(&self) -> Option<ExitStatus> {
+        self.last_exit
+    }
+
+    /// Checks both the child-process state and the provider Health RPC.
+    pub async fn health(&mut self) -> Result<(), CompilerHostError> {
+        let child = self.child.as_mut().ok_or_else(|| {
+            CompilerHostError::new("BCEP_SUPERVISOR_STOPPED", "provider process is stopped")
+        })?;
+        if let Some(status) = child.try_wait().map_err(|error| {
+            CompilerHostError::new("BCEP_SUPERVISOR_WAIT_FAILED", error.to_string())
+        })? {
+            self.last_exit = Some(status);
+            self.child = None;
+            return Err(CompilerHostError::new(
+                "BCEP_SUPERVISOR_PROCESS_EXITED",
+                format!("compiler provider exited unexpectedly with status {status}"),
+            ));
+        }
+        self.provider.health().await
+    }
+
+    /// Restarts the child with bounded exponential backoff. The stable provider
+    /// handle remains registered and is atomically rebound to the new channel.
+    pub async fn restart(&mut self) -> Result<(), CompilerHostError> {
+        if let Some(mut child) = self.child.take() {
+            terminate(&mut child, self.spec.shutdown_timeout).await?;
+        }
+
+        let policy = self.spec.restart_policy.clone();
+        let mut last_error = None;
+        for attempt in 0..=policy.max_restarts {
+            if attempt > 0 {
+                let multiplier = 1u32.checked_shl(attempt.saturating_sub(1)).unwrap_or(u32::MAX);
+                let delay = policy.initial_backoff.saturating_mul(multiplier).min(policy.max_backoff);
+                sleep(delay).await;
+            }
+
+            match spawn_and_connect(&self.spec).await {
+                Ok((child, remote)) => {
+                    if let Err(error) = self.provider.replace(remote) {
+                        let mut child = child;
+                        let _ = terminate(&mut child, self.spec.shutdown_timeout).await;
+                        return Err(error);
+                    }
+                    self.child = Some(child);
+                    self.restart_count = self.restart_count.saturating_add(1);
+                    self.last_exit = None;
+                    return Ok(());
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+
+        Err(last_error.unwrap_or_else(|| {
+            CompilerHostError::new("BCEP_SUPERVISOR_RESTART_FAILED", "provider restart policy exhausted")
+        }))
+    }
+
+    /// Restarts only when the child has exited; healthy providers are untouched.
+    pub async fn ensure_ready(&mut self) -> Result<(), CompilerHostError> {
+        match self.health().await {
+            Ok(()) => Ok(()),
+            Err(error) if error.code == "BCEP_SUPERVISOR_PROCESS_EXITED"
+                || error.code == "BCEP_SUPERVISOR_STOPPED" => self.restart().await,
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Terminates and reaps the child within the configured shutdown deadline.
+    pub async fn shutdown(&mut self) -> Result<(), CompilerHostError> {
+        if let Some(mut child) = self.child.take() {
+            terminate(&mut child, self.spec.shutdown_timeout).await?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for CompilerProcessSupervisor {
+    fn drop(&mut self) {
+        // Child is configured with kill_on_drop(true), so dropping the
+        // supervisor cannot orphan a provider process.
+        self.child.take();
+    }
+}
+
+fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
+    if spec.executable.as_os_str().is_empty() || spec.endpoint.trim().is_empty() {
+        return Err(CompilerHostError::new(
+            "BCEP_SUPERVISOR_SPEC_INVALID",
+            "provider executable and endpoint must be non-empty",
+        ));
+    }
+    if spec.startup_timeout.is_zero() || spec.shutdown_timeout.is_zero() {
+        return Err(CompilerHostError::new(
+            "BCEP_SUPERVISOR_SPEC_INVALID",
+            "startup and shutdown deadlines must be greater than zero",
+        ));
+    }
+    if spec.restart_policy.max_backoff < spec.restart_policy.initial_backoff {
+        return Err(CompilerHostError::new(
+            "BCEP_SUPERVISOR_SPEC_INVALID",
+            "maximum restart backoff cannot be less than initial backoff",
+        ));
+    }
+    Ok(())
+}
+
+async fn spawn_and_connect(
+    spec: &ProviderProcessSpec,
+) -> Result<(Child, RemoteCompilerEngine), CompilerHostError> {
+    let mut command = Command::new(&spec.executable);
+    command
+        .args(&spec.args)
+        .envs(spec.env.iter())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .kill_on_drop(true);
+    let mut child = command.spawn().map_err(|error| {
+        CompilerHostError::new(
+            "BCEP_SUPERVISOR_SPAWN_FAILED",
+            format!("cannot launch '{}': {error}", spec.executable.display()),
+        )
+    })?;
+
+    let deadline = Instant::now() + spec.startup_timeout;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|error| {
+            CompilerHostError::new("BCEP_SUPERVISOR_WAIT_FAILED", error.to_string())
+        })? {
+            return Err(CompilerHostError::new(
+                "BCEP_SUPERVISOR_STARTUP_EXITED",
+                format!("provider exited during startup with status {status}"),
+            ));
+        }
+
+        match timeout_at(
+            deadline,
+            RemoteCompilerEngine::connect(spec.endpoint.clone(), spec.remote_limits.clone()),
+        ).await {
+            Ok(Ok(remote)) => {
+                match timeout_at(deadline, remote.health()).await {
+                    Ok(Ok(())) => return Ok((child, remote)),
+                    Ok(Err(error)) => {
+                        let _ = terminate(&mut child, spec.shutdown_timeout).await;
+                        return Err(error);
+                    }
+                    Err(_) => {
+                        let _ = terminate(&mut child, spec.shutdown_timeout).await;
+                        return Err(CompilerHostError::new(
+                            "BCEP_SUPERVISOR_STARTUP_TIMEOUT",
+                            "provider Health RPC exceeded the startup deadline",
+                        ));
+                    }
+                }
+            }
+            Ok(Err(_)) if Instant::now() < deadline => sleep(Duration::from_millis(100)).await,
+            Ok(Err(error)) => {
+                let _ = terminate(&mut child, spec.shutdown_timeout).await;
+                return Err(error);
+            }
+            Err(_) => {
+                let _ = terminate(&mut child, spec.shutdown_timeout).await;
+                return Err(CompilerHostError::new(
+                    "BCEP_SUPERVISOR_STARTUP_TIMEOUT",
+                    "provider did not become ready before the startup deadline",
+                ));
+            }
+        }
+    }
+}
+
+async fn terminate(child: &mut Child, deadline: Duration) -> Result<(), CompilerHostError> {
+    if child.try_wait().map_err(|error| {
+        CompilerHostError::new("BCEP_SUPERVISOR_WAIT_FAILED", error.to_string())
+    })?.is_some() {
+        return Ok(());
+    }
+    child.start_kill().map_err(|error| {
+        CompilerHostError::new("BCEP_SUPERVISOR_KILL_FAILED", error.to_string())
+    })?;
+    timeout_at(Instant::now() + deadline, child.wait()).await
+        .map_err(|_| CompilerHostError::new(
+            "BCEP_SUPERVISOR_SHUTDOWN_TIMEOUT",
+            "provider process did not exit before the shutdown deadline",
+        ))?
+        .map_err(|error| CompilerHostError::new("BCEP_SUPERVISOR_REAP_FAILED", error.to_string()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_process_supervision_policy() {
+        let mut spec = ProviderProcessSpec::new("provider", "http://127.0.0.1:50051");
+        spec.startup_timeout = Duration::ZERO;
+        assert_eq!(validate_spec(&spec).unwrap_err().code, "BCEP_SUPERVISOR_SPEC_INVALID");
+
+        let mut spec = ProviderProcessSpec::new("provider", "http://127.0.0.1:50051");
+        spec.restart_policy.initial_backoff = Duration::from_secs(2);
+        spec.restart_policy.max_backoff = Duration::from_secs(1);
+        assert_eq!(validate_spec(&spec).unwrap_err().code, "BCEP_SUPERVISOR_SPEC_INVALID");
+    }
+}
