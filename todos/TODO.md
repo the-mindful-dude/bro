@@ -1,12 +1,12 @@
 # Bro v1 — Engineering Roadmap
 
-## Current verification status — 30 December 2026
+## Current verification status — 31 December 2026
 
-The most recent recorded CI attempt did not pass the Rust workspace check. Compilation stops in `crates/ir`: `PassPipelineOutput` derives `Eq`, but its `ProgramModule` field only implements `PartialEq` (the IR contains floating-point values). Remove the inappropriate `Eq` requirement or define a justified equality contract, add a regression check, and rerun the full workflow. The Xiron Go host bridge build/tests and shell syntax checks passed in that attempt. Clippy, Rust tests, and documentation tests were skipped because the initial Rust check failed. Do not treat the branch as release-green until the complete check sequence passes.
+The full CI workflow for BCEP transport commit `b02a119ed4917ff3392465e296e2c6400fb83dbd` passed (run [#52969481609](https://github.com/the-mindful-dude/bro/actions/runs/52969481609)): `cargo check --workspace --all-targets --locked`, Clippy with warnings denied, all workspace tests (including the real BCEP gRPC roundtrip), documentation tests, Xiron Go host build/race tests/vet, and shell syntax checks. The Cargo.lock now includes the generated tonic/prost/protoc dependency graph, and CI enforces locked resolution. This is a passing development baseline, not a release certification.
 
 Bro v1 establishes Bro as a real, independently implemented language and program infrastructure platform. It is not a wrapper around LLVM, MLIR, Xiron, or another runtime. External compiler toolchains may be integrated through explicit backends, but Bro owns its language contracts, frontend APIs, semantic IR, verification, transformation pipeline, registries, lowering contracts, and tooling.
 
-The governing product direction is [Bro Vision](../docs/VISION.md). The [architecture overview](../docs/architecture/README.md) defines subsystem ownership. The [Bro Compiler Engine Protocol](../docs/architecture/compiler-engine-protocol.md) defines the intended language-neutral compiler-provider contract. The [language specification](../docs/language-specification.md) is authoritative for source semantics; [language design](../docs/language-design.md) summarizes readability and source conventions. [Stable language portability](../docs/architecture/language-portability.md), [common IR](../docs/architecture/common-ir.md), [compiler backend architecture](../docs/architecture/compiler-backends.md), and [execution engines](../docs/architecture/execution-engines.md) define implementation boundaries. Package layout is defined in [workspace architecture](../docs/architecture/workspace.md). Contributor rules are in [AGENTS.md](../AGENTS.md).
+The governing product direction is [Bro Vision](../docs/VISION.md). The [architecture overview](../docs/architecture/README.md) defines subsystem ownership. The [Bro Compiler Engine Protocol](../docs/architecture/compiler-engine-protocol.md) defines the language-neutral compiler-provider contract; the initial host contract and shipped default provider now exist. The [language specification](../docs/language-specification.md) is authoritative for source semantics; [language design](../docs/language-design.md) summarizes readability and source conventions. [Stable language portability](../docs/architecture/language-portability.md), [common IR](../docs/architecture/common-ir.md), [compiler backend architecture](../docs/architecture/compiler-backends.md), and [execution engines](../docs/architecture/execution-engines.md) define implementation boundaries. Package layout is defined in [workspace architecture](../docs/architecture/workspace.md). Contributor rules are in [AGENTS.md](../AGENTS.md).
 
 ## Project direction and authoritative design documents
 
@@ -454,3 +454,27 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Align SQLite Create with the provider-neutral CLI contract: accept multiple opaque `targets` and optional provider-defined `kind`, while retaining the host-level descriptor form.
 - [x] Document the configuration commands and current SQLite operation boundary.
 - [ ] Add host-level journal and recovery configuration for non-filesystem providers; filesystem `recover`/`restore` must not be presented as generic provider recovery.
+
+
+## Phase 3A — BCEP host contracts and shipped default compiler
+
+Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compiler-engine-protocol.md). The default compiler is a first-party provider, not a special compiler path. It must pass through the same host contract and conformance requirements as external providers.
+
+- [x] Add `compiler-engine` with versioned protocol models, provider descriptors, explicit target/ABI/artifact contracts, compile request/response types, structured diagnostics, deterministic registration, and preflight for IR schema, target, and required capabilities.
+- [x] Validate ProgramIR before provider invocation; validate provider response identity, artifact target, and SHA-256 content digest at the host boundary.
+- [x] Add `compiler-default` as a separately owned first-party provider implementing the same `CompilerEngine` adapter contract as third-party native providers.
+- [x] Lower the supported verified ProgramIR core operations and control-flow terminators into the versioned `bro-bytecode-v1` portable artifact; reject unsupported dialect operations explicitly.
+- [x] Add the initial normative BCEP protobuf service schema for Describe, streaming Compile, Cancel, and Health.
+- [x] Expose both compiler crates through the platform facade and include them in workspace/default builds.
+- [x] Add provider contract, selection, capability rejection, invalid IR, artifact digest, and default-provider conformance tests.
+- [x] Generate Rust protobuf bindings from the normative schema at build time with vendored protoc and pinned tonic-build/prost dependencies; no generated source is committed.
+- [ ] Generate and check in Go and other cross-language bindings; pin generator/tool versions and add schema compatibility checks.
+- [x] Implement the BCEP v1 gRPC service adapter over the deterministic provider registry, including descriptor negotiation, verified ProgramIR decoding, capability preflight, diagnostic/artifact streaming, and terminal compile status.
+- [x] Add a standalone compiler-host process for the shipped default provider; restrict unauthenticated listeners to loopback and provide graceful signal shutdown with a bounded deadline.
+- [x] Add a real gRPC roundtrip integration test covering Describe, Health, Compile artifact streaming, terminal status, and explicit unsupported cancellation.
+- [ ] Implement the supervised external-provider client/process manager, provider handshake, startup/compile timeouts, streaming, cooperative cancellation, bounded shutdown, and process reaping.
+- [ ] Implement package-based provider installation, integrity pinning, explicit selection and lockfile integration.
+- [ ] Add a second compiler provider implemented in a different language and run the same cross-language conformance suite.
+- [ ] Implement a ProgramEngine for `bro-bytecode-v1`; keep execution separate from compiler-provider selection.
+- [ ] Connect a general-purpose Bro frontend to verified ProgramIR and prove source-to-artifact-to-execution behavior.
+- [ ] Add differential tests comparing the default provider with an independent provider/reference implementation across the supported IR subset.
