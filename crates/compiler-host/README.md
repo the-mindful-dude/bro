@@ -43,8 +43,8 @@ The `compiler-host` library now exposes `CompilerProcessSupervisor`,
   remain visible rather than causing restart loops.
 - Applies bounded exponential restart backoff and restart limits.
 - Preserves one registry-facing `ManagedCompilerEngine` handle while swapping
-  the underlying remote channel after a restart. Provider ID and version must
-  remain unchanged across restarts.
+  the underlying remote channel after a restart. The complete negotiated descriptor must remain unchanged across
+  restarts, including supported schemas, targets, dialects, and capabilities.
 
 A host can register the managed handle once:
 
