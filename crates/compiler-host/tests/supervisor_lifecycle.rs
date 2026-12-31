@@ -48,3 +48,25 @@ async fn supervises_provider_start_health_restart_and_shutdown() {
     supervisor.shutdown().await.unwrap();
     assert!(supervisor.health().await.is_err());
 }
+
+
+#[tokio::test]
+async fn standalone_host_reports_bind_failure_without_waiting_for_signal() {
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = occupied.local_addr().unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_compiler-host"))
+        .env("BRO_COMPILER_LISTEN", address.to_string())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+
+    let status = tokio::time::timeout(Duration::from_secs(3), child.wait())
+        .await
+        .expect("host must surface bind failure promptly")
+        .unwrap();
+    assert!(!status.success(), "host must fail when its listener cannot bind");
+    drop(occupied);
+}
