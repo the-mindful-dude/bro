@@ -7,8 +7,8 @@
 
 use crate::{
     transport::proto::{
-        compiler_engine_client::CompilerEngineClient, compile_event, CancelRequest,
-        CompileRequest as WireCompileRequest, DescribeRequest, HealthRequest,
+        compiler_engine_client::CompilerEngineClient, compile_event,
+        CompileRequest as WireCompileRequest, DescribeRequest,
         CompilerTarget as WireTarget, DiagnosticSeverity as WireSeverity,
     },
     CompilerArtifact, CompilerDiagnostic, CompilerEngine, CompilerEngineDescriptor,
