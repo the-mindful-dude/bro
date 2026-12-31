@@ -10,7 +10,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listen = std::env::var("BRO_COMPILER_LISTEN")
         .unwrap_or_else(|_| "127.0.0.1:50051".to_owned());
     let address: SocketAddr = listen.parse()?;
-    let tls = load_server_tls_config(address)?;
+    let tls = load_server_tls_config()?;
     if !address.ip().is_loopback() && tls.is_none() {
         return Err("non-loopback BCEP listeners require mutual TLS; set BRO_COMPILER_TLS_CERT, BRO_COMPILER_TLS_KEY, and BRO_COMPILER_TLS_CLIENT_CA".into());
     }
@@ -77,7 +77,7 @@ async fn wait_for_shutdown() {
 
 /// Loads server identity and mandatory client trust for non-loopback listeners.
 /// Remote exposure is mutual-TLS only; loopback remains usable without secrets.
-fn load_server_tls_config(address: SocketAddr) -> Result<Option<ServerTlsConfig>, Box<dyn std::error::Error>> {
+fn load_server_tls_config() -> Result<Option<ServerTlsConfig>, Box<dyn std::error::Error>> {
     let certificate = std::env::var("BRO_COMPILER_TLS_CERT").ok();
     let private_key = std::env::var("BRO_COMPILER_TLS_KEY").ok();
     let client_ca = std::env::var("BRO_COMPILER_TLS_CLIENT_CA").ok();
@@ -99,9 +99,5 @@ fn load_server_tls_config(address: SocketAddr) -> Result<Option<ServerTlsConfig>
     let trust = Certificate::from_pem(client_ca);
     let config = ServerTlsConfig::new().identity(identity).client_ca_root(trust);
 
-    if !address.ip().is_loopback() {
-        // A non-loopback listener is never started with server-auth-only TLS.
-        return Ok(Some(config));
-    }
     Ok(Some(config))
 }
