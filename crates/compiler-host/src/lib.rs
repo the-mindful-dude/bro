@@ -3,5 +3,5 @@
 pub mod supervisor;
 
 pub use supervisor::{
-    CompilerProcessSupervisor, ManagedCompilerEngine, ProviderProcessSpec, RestartPolicy,
+    CompilerProcessSupervisor, ManagedCompilerEngine, ProcessResourceLimits, ProviderProcessSpec, RestartPolicy,
 };
