@@ -341,6 +341,13 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
                 format!("{name} resource limit must be greater than zero"),
             ));
         }
+        #[cfg(unix)]
+        if value.is_some_and(|value| libc::rlim_t::try_from(value).is_err()) {
+            return Err(CompilerHostError::new(
+                "BCEP_SUPERVISOR_SPEC_INVALID",
+                format!("{name} resource limit exceeds the host platform range"),
+            ));
+        }
     }
     Ok(())
 }
@@ -483,9 +490,8 @@ fn configure_child_process(
 fn apply_unix_resource_limits(limits: &ProcessResourceLimits) -> std::io::Result<()> {
     fn set(resource: libc::c_int, value: Option<u64>) -> std::io::Result<()> {
         if let Some(value) = value {
-            let limit: libc::rlim_t = value.try_into().map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::InvalidInput, "resource limit exceeds platform range")
-            })?;
+            // The value was range-checked by validate_spec before process creation.
+            let limit = value as libc::rlim_t;
             let setting = libc::rlimit { rlim_cur: limit, rlim_max: limit };
             // SAFETY: setting is a valid initialized rlimit structure.
             if unsafe { libc::setrlimit(resource, &setting) } != 0 {
