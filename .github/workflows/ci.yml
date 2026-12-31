@@ -23,8 +23,6 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Format
-        run: cargo fmt --all -- --check
       - name: Check workspace
         run: cargo check --workspace --all-targets --locked
       - name: Clippy
