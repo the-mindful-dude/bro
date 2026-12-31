@@ -478,7 +478,7 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [x] Add a real child-process integration test covering launch, descriptor/Health readiness, ordinary registry registration, restart without re-registration, monitor-driven recovery of a stopped process, and bounded shutdown.
 - [x] Make the standalone host fail immediately when its gRPC server task exits unexpectedly instead of waiting indefinitely for an OS signal; strengthen the transport test to require Finished as the final event, and add a real child-process test proving the standalone host exits promptly when its listener cannot bind.
 - [ ] Implement authenticated remote transport, provider trust decisions, and sandbox policy before allowing non-loopback provider endpoints.
-- [ ] Add cooperative cancellation from registry request lifecycle through the remote client, gRPC service, and supervised provider process; retain the explicit unsupported response until the full path exists.
+- [x] Propagate cooperative cancellation through registry, remote client, gRPC service, and supervised provider handles.
 - [ ] Implement package-based provider installation, integrity pinning, explicit selection and lockfile integration.
 - [ ] Add a second compiler provider implemented in a different language and run the same cross-language conformance suite.
 - [ ] Implement a ProgramEngine for `bro-bytecode-v1`; keep execution separate from compiler-provider selection.
@@ -490,6 +490,6 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 
 - [x] Add a request-scoped, monotonic cancellation context to the compiler-engine contract.
 - [x] Add a backward-compatible provider hook for cooperative cancellation checkpoints.
-- [x] Track active BCEP compile requests and implement Cancel with accepted/unknown outcomes.
+- [x] Track active BCEP compile requests and bounded completion history; implement accepted/already-completed/unknown outcomes and reject recent request-ID reuse.
 - [x] Propagate caller cancellation through the remote client and exercise it against a live BCEP service.
-- [ ] Add independent-provider cancellation conformance tests and cancellation race/failure coverage.
+- [ ] Add independent-provider cancellation conformance tests and transport disconnect/deadline failure coverage.
