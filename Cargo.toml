@@ -4,6 +4,8 @@ members = [
     "crates/config",
     "crates/compiler-engine",
     "crates/compiler-default",
+    "crates/compiler-host",
+    "crates/compiler-host",
     "crates/platform",
     "crates/diagnostics",
     "crates/execution",
