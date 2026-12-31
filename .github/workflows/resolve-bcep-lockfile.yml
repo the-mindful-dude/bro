@@ -21,8 +21,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Resolve Cargo.lock
-        run: cargo generate-lockfile
+      - name: Resolve Cargo.lock without upgrading unrelated dependencies
+        run: cargo check --workspace --all-targets
       - name: Check workspace
         run: cargo check --workspace --all-targets --locked
       - name: Clippy
