@@ -5,7 +5,7 @@
 
 use compiler_engine::{
     CompileRequest, CompileResponse, CompilerArtifact, CompilerDiagnostic,
-    CompilerEngine, CompilerEngineDescriptor, CompilerHostError,
+    CompilerEngine, CompilerEngineDescriptor, CompilerHostError, CompileContext,
     ProtocolVersion,
 };
 use ir::{InstructionKind, ProgramModule, TerminatorKind, PROGRAM_IR_SCHEMA_VERSION};
@@ -95,17 +95,21 @@ impl DefaultCompiler {
         }
     }
 
-    fn lower(module: &ProgramModule) -> Result<PortableModule, CompilerHostError> {
+    fn lower(module: &ProgramModule, context: &CompileContext) -> Result<PortableModule, CompilerHostError> {
+        context.check_cancelled()?;
         let diagnostics = module.verify();
         if !diagnostics.is_empty() {
             return Err(CompilerHostError::new("BCEP_IR_INVALID", format!("ProgramIR verification failed with {} diagnostic(s)", diagnostics.len())));
         }
         let mut functions = Vec::with_capacity(module.functions.len());
         for function in &module.functions {
+            context.check_cancelled()?;
             let mut blocks = Vec::with_capacity(function.blocks.len());
             for block in &function.blocks {
+                context.check_cancelled()?;
                 let mut instructions = Vec::with_capacity(block.instructions.len());
                 for instruction in &block.instructions {
+                    context.check_cancelled()?;
                     let opcode = match &instruction.operation {
                         InstructionKind::Constant { literal } => PortableOpcode::Constant { literal: literal.clone() },
                         InstructionKind::Add => PortableOpcode::AddI64OrF64,
@@ -151,10 +155,22 @@ impl CompilerEngine for DefaultCompiler {
     }
 
     fn compile(&self, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
+        self.compile_with_context(request, &CompileContext::new())
+    }
+
+    fn compile_with_context(
+        &self,
+        request: &CompileRequest,
+        context: &CompileContext,
+    ) -> Result<CompileResponse, CompilerHostError> {
+        context.check_cancelled()?;
         // Report missing provider capability before generic IR verification.
         for function in &request.module.functions {
+            context.check_cancelled()?;
             for block in &function.blocks {
+                context.check_cancelled()?;
                 for instruction in &block.instructions {
+                    context.check_cancelled()?;
                     if let InstructionKind::Dialect { dialect, operation, .. } = &instruction.operation {
                         return Err(CompilerHostError::new("BCEP_UNSUPPORTED_DIALECT", format!("default portable compiler does not implement dialect operation {}.{}", dialect, operation)));
                     }
@@ -165,9 +181,12 @@ impl CompilerEngine for DefaultCompiler {
         if request.target != Self::target() {
             return Err(CompilerHostError::new("BCEP_TARGET_UNSUPPORTED", "default compiler only emits the bro-portable target"));
         }
-        let portable = Self::lower(&request.module)?;
+        context.check_cancelled()?;
+        let portable = Self::lower(&request.module, context)?;
+        context.check_cancelled()?;
         let bytes = serde_json::to_vec(&portable)
             .map_err(|error| CompilerHostError::new("BCEP_ARTIFACT_SERIALIZATION", error.to_string()))?;
+        context.check_cancelled()?;
         use sha2::{Digest, Sha256};
         let digest = format!("{:x}", Sha256::digest(&bytes));
         let artifact = CompilerArtifact {
@@ -177,6 +196,7 @@ impl CompilerEngine for DefaultCompiler {
             content_sha256: digest,
             bytes,
         };
+        context.check_cancelled()?;
         Ok(CompileResponse {
             request_id: request.request_id.clone(),
             provider_id: DEFAULT_PROVIDER_ID.into(),
@@ -214,6 +234,15 @@ mod tests {
     fn request() -> CompileRequest {
         CompileRequest { request_id: "compile-1".into(), ir_schema: PROGRAM_IR_SCHEMA_VERSION,
             module: sample(), target: DefaultCompiler::target(), dialects: vec![], required_capabilities: BTreeSet::new(), options: Default::default() }
+    }
+
+    #[test]
+    fn default_provider_honors_pre_cancelled_compile_context() {
+        let provider = DefaultCompiler::new();
+        let context = CompileContext::new();
+        context.cancel();
+        let error = provider.compile_with_context(&request(), &context).unwrap_err();
+        assert_eq!(error.code, "BCEP_COMPILE_CANCELLED");
     }
 
     #[test]
