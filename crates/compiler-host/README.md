@@ -28,7 +28,7 @@ The host handles Ctrl-C and SIGTERM and allows up to 30 seconds for the gRPC ser
 
 ## External provider supervision API
 
-The `compiler-host` library now exposes `CompilerProcessSupervisor`,
+The `compiler-host` library exposes `CompilerProcessSupervisor`,
 `ProviderProcessSpec`, `ProcessResourceLimits`, and `ManagedCompilerEngine`. The supervisor:
 
 - Launches a configured executable with explicit arguments and environment.
@@ -64,7 +64,7 @@ spec.resource_limits = ProcessResourceLimits {
     address_space_bytes: Some(4 * 1024 * 1024 * 1024),
     file_size_bytes: Some(1024 * 1024 * 1024),
     open_files: Some(256),
-    process_count: Some(64), // Linux; omit on other Unix platforms.
+    process_count: if cfg!(target_os = "linux") { Some(64) } else { None },
 };
 let mut supervisor = CompilerProcessSupervisor::start(spec).await?;
 let mut registry = CompilerRegistry::new();
