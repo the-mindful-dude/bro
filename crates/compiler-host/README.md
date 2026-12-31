@@ -32,7 +32,7 @@ The `compiler-host` library exposes `CompilerProcessSupervisor`,
 `ProviderProcessSpec`, `ProcessResourceLimits`, and `ManagedCompilerEngine`. The supervisor:
 
 - Launches a configured executable with explicit arguments and environment.
-- Keeps stdin/stdout isolated and inherits stderr for provider diagnostics.
+- Keeps stdin/stdout isolated and inherits stderr for provider diagnostics. Clears the host environment by default and passes only explicitly configured variables; hosts may opt into full inheritance when required.
 - Enforces startup deadlines and requires both Describe negotiation and a
   successful Health RPC before declaring the provider ready.
 - Owns the child handle with kill-on-drop semantics and reaps it on shutdown.
