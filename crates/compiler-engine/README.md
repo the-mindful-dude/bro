@@ -21,3 +21,10 @@ The standalone compiler-host application runs the shipped portable provider on l
 
 The synchronous `RemoteCompilerEngine` adapter monitors the same `CompileContext` while reading the remote stream. Cancellation triggers the provider's BCEP Cancel RPC under the original request deadline. `CANCEL_ACCEPTED` maps to `BCEP_REMOTE_COMPILE_CANCELLED`; `ALREADY_COMPLETED` and `UNKNOWN_REQUEST` are treated as completion races and the stream is drained for its authoritative result. `CANCELLATION_UNSUPPORTED` maps to a distinct error. The integration suite exercises this full caller-to-provider path over TCP.
 Cancellation is monitored during both the initial Compile RPC and stream consumption. The client keeps the original compile RPC alive while retrying transient `UNKNOWN_REQUEST` responses, avoiding a race where Cancel arrives before the server registers the request. The supervised provider handle forwards the same caller context to its current remote adapter, preserving cancellation through process supervision and restart rebinding.
+
+
+## Remote transport trust
+
+Remote BCEP connections use an explicit `RemoteTransportSecurity` policy. HTTPS verifies the provider certificate using platform roots by default; deployments may add PEM trust anchors, set an expected DNS name, and configure a client certificate/key pair for mutual TLS. There is no certificate-verification bypass. Plain HTTP is accepted only for loopback development endpoints and can be disabled. The legacy `RemoteCompilerEngine::connect` API retains loopback development behavior; use `connect_with_security` to provide deployment trust material. `ProviderProcessSpec::remote_security` carries the same policy through supervised restarts.
+
+The standalone `compiler-host` permits non-loopback listeners only with mutual TLS. Configure `BRO_COMPILER_TLS_CERT`, `BRO_COMPILER_TLS_KEY`, and `BRO_COMPILER_TLS_CLIENT_CA` with PEM files. Clients must present an identity signed by that client CA. Keep private keys in a secret manager or protected files; do not commit them to the project.
