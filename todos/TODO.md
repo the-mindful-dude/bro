@@ -467,8 +467,12 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [x] Add the initial normative BCEP protobuf service schema for Describe, streaming Compile, Cancel, and Health.
 - [x] Expose both compiler crates through the platform facade and include them in workspace/default builds.
 - [x] Add provider contract, selection, capability rejection, invalid IR, artifact digest, and default-provider conformance tests.
-- [ ] Generate and check in language bindings from the protobuf schema; pin generator/tool versions and add schema compatibility checks.
-- [ ] Implement the supervised out-of-process gRPC host, provider handshake, timeouts, streaming, cancellation, bounded shutdown, and process reaping.
+- [x] Generate Rust protobuf bindings from the normative schema at build time with vendored protoc and pinned tonic-build/prost dependencies; no generated source is committed.
+- [ ] Generate and check in Go and other cross-language bindings; pin generator/tool versions and add schema compatibility checks.
+- [x] Implement the BCEP v1 gRPC service adapter over the deterministic provider registry, including descriptor negotiation, verified ProgramIR decoding, capability preflight, diagnostic/artifact streaming, and terminal compile status.
+- [x] Add a standalone compiler-host process for the shipped default provider; restrict unauthenticated listeners to loopback and provide graceful signal shutdown with a bounded deadline.
+- [x] Add a real gRPC roundtrip integration test covering Describe, Health, Compile artifact streaming, terminal status, and explicit unsupported cancellation.
+- [ ] Implement the supervised external-provider client/process manager, provider handshake, startup/compile timeouts, streaming, cooperative cancellation, bounded shutdown, and process reaping.
 - [ ] Implement package-based provider installation, integrity pinning, explicit selection and lockfile integration.
 - [ ] Add a second compiler provider implemented in a different language and run the same cross-language conformance suite.
 - [ ] Implement a ProgramEngine for `bro-bytecode-v1`; keep execution separate from compiler-provider selection.
