@@ -128,6 +128,25 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
     let cancelled = client.cancel(CancelRequest { request_id: "unknown".into() })
         .await.unwrap().into_inner();
     assert_eq!(cancelled.status, CancelStatus::UnknownRequest as i32);
+    let completed = client.cancel(CancelRequest {
+        request_id: "integration-1".into(),
+    }).await.unwrap().into_inner();
+    assert_eq!(completed.status, CancelStatus::AlreadyCompleted as i32);
+    let duplicate = client.compile(CompileRequest {
+        request_id: "integration-1".into(),
+        verified_program_ir_json: serde_json::to_vec(&module()).unwrap(),
+        ir_schema: PROGRAM_IR_SCHEMA_VERSION,
+        target: Some(CompilerTarget {
+            triple: compiler_default::PORTABLE_TARGET.into(),
+            abi: compiler_default::PORTABLE_ABI.into(),
+            artifact_format: compiler_default::PORTABLE_FORMAT.into(),
+        }),
+        required_capabilities: vec!["portable-bytecode".into()],
+        canonical_options_json: b"{}".to_vec(),
+        source_provenance_json: "{}".into(),
+        dialect_contracts_json: vec![],
+    }).await;
+    assert!(duplicate.is_err(), "completed request IDs must not be reusable");
 
     // Exercise the production synchronous adapter against the same real TCP
     // service, not only the generated protobuf client.
