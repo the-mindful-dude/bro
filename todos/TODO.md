@@ -516,3 +516,14 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [x] Track active BCEP compile requests and bounded completion history; implement accepted/already-completed/unknown outcomes and reject recent request-ID reuse.
 - [x] Propagate caller cancellation through the remote client and exercise it against a live BCEP service.
 - [ ] Add independent-provider cancellation conformance tests and transport disconnect/deadline failure coverage.
+
+
+## Supervised compiler health-failure recovery — 31 December 2026
+
+- [x] Treat provider Health RPC transport failures, Health timeouts, and explicit not-ready responses as recoverable failures handled by the existing bounded restart/backoff policy.
+- [x] Keep host-internal, trust, and configuration failures non-recoverable so invalid policy does not create futile process restart loops.
+- [x] Add classification tests for recoverable provider/process failures and representative non-recoverable errors.
+- [x] Add a real child-process integration test where the provider's gRPC listener becomes unavailable while the child remains alive; verify the supervisor replaces it, restores Health readiness, and increments the restart count.
+- [x] Align compiler-host and BCEP architecture documentation with the implemented mTLS, cancellation, full-descriptor restart invariants, and health-recovery behavior.
+
+Full CI passed on implementation head `11ce358e327de2ea9b06922bb0e3e8b7a7a5b0fb`: [run #53025462188](https://github.com/the-mindful-dude/bro/actions/runs/53025462188). Workspace check, Clippy with warnings denied, all workspace tests (including live unhealthy-process recovery), documentation tests, Xiron Go host build/race tests/vet, and shell syntax checks passed.
