@@ -14,7 +14,7 @@ The service listens on `127.0.0.1:50051` by default. Override the loopback addre
 BRO_COMPILER_LISTEN=127.0.0.1:55051 cargo run -p compiler-host
 ```
 
-Non-loopback addresses are rejected. The service currently uses unauthenticated gRPC; exposing it beyond loopback is prohibited until authenticated TLS, provider trust policy, and sandboxing are implemented.
+Loopback is available without TLS for local development. A non-loopback listener requires mutual TLS: set `BRO_COMPILER_TLS_CERT`, `BRO_COMPILER_TLS_KEY`, and `BRO_COMPILER_TLS_CLIENT_CA` to PEM file paths. The server verifies client certificates against the configured CA. Remote provider clients must also apply an explicit provider identity trust policy. OS/container sandboxing remains a separate deployment requirement.
 
 ## Current contract
 
@@ -37,7 +37,10 @@ The `compiler-host` library now exposes `CompilerProcessSupervisor`,
   successful Health RPC before declaring the provider ready.
 - Owns the child handle with kill-on-drop semantics and reaps it on shutdown.
 - Checks process state and provider health, and supports a monitor loop driven
-  by a Tokio watch shutdown signal.
+  by a Tokio watch shutdown signal. Process exits, stopped children, provider
+  Health RPC failures, timeouts, and explicit not-ready responses trigger
+  bounded process replacement; host-internal and trust/configuration failures
+  remain visible rather than causing restart loops.
 - Applies bounded exponential restart backoff and restart limits.
 - Preserves one registry-facing `ManagedCompilerEngine` handle while swapping
   the underlying remote channel after a restart. Provider ID and version must
@@ -63,7 +66,7 @@ registry.register(Box::new(supervisor.provider()))?;
 ```
 
 The supervisor is currently a library API; package-based provider discovery and
-CLI configuration are not wired up. It does not yet provide authenticated
-non-loopback transport, OS-level sandboxing, or cooperative request
-cancellation. Shutdown currently uses bounded forced termination rather than a
+CLI configuration are not wired up. Authenticated non-loopback mTLS transport and cooperative request
+cancellation are implemented. OS-level sandboxing and certificate lifecycle
+management remain outstanding. Shutdown currently uses bounded forced termination rather than a
 provider-defined graceful-shutdown RPC.
