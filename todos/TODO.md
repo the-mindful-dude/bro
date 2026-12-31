@@ -2,7 +2,7 @@
 
 ## Current verification status — 31 December 2026
 
-A previously recorded workspace compile blocker was fixed in this work: `PassPipelineOutput` no longer derives `Eq` because `ProgramModule` contains floating-point literals and only supports `PartialEq`. The full CI workflow for compiler-provider commit `39e26012f0db6c8a608ff8d978eff550fe1ed2ab` passed: workspace check, Clippy with warnings denied, all workspace tests, documentation tests, Xiron Go host build/race tests/vet, and shell syntax checks. This is a passing development baseline, not a release certification.
+A previously recorded workspace compile blocker was fixed in this work: `PassPipelineOutput` no longer derives `Eq` because `ProgramModule` contains floating-point literals and only supports `PartialEq`. The full CI workflow for compiler-provider commit `6f9eb18791aa3d64773396580238e98693d03a7d` passed: `cargo check --workspace --all-targets`, Clippy with warnings denied, all workspace tests (including the new BCEP dialect-preflight and portable-artifact provenance tests), documentation tests, Xiron Go host build/race tests/vet, and shell syntax checks. See [CI run 52966241085](https://github.com/the-mindful-dude/bro/actions/runs/52966241085). This is a passing development baseline, not a release certification.
 
 Bro v1 establishes Bro as a real, independently implemented language and program infrastructure platform. It is not a wrapper around LLVM, MLIR, Xiron, or another runtime. External compiler toolchains may be integrated through explicit backends, but Bro owns its language contracts, frontend APIs, semantic IR, verification, transformation pipeline, registries, lowering contracts, and tooling.
 
