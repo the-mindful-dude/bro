@@ -539,4 +539,4 @@ Full CI passed on implementation head `11ce358e327de2ea9b06922bb0e3e8b7a7a5b0fb`
 - [ ] Add filesystem namespace/workspace isolation, network namespace policy, privilege dropping, and syscall filtering before treating third-party providers as safely sandboxed.
 - [ ] Add certificate rotation/revocation and workload identity integration.
 
-The resource policy is opt-in and is not a complete sandbox. Full filesystem/network/privilege isolation remains required for untrusted provider execution.
+The resource policy is opt-in and is not a complete sandbox. Full filesystem/network/privilege isolation remains required for untrusted provider execution; see [issue #16](https://github.com/the-mindful-dude/bro/issues/16).
