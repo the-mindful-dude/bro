@@ -19,16 +19,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let provider = service.descriptor().provider_id.clone();
     eprintln!("BCEP provider {provider} listening on {address}");
 
-    let server = Server::builder()
-        .add_service(CompilerEngineServer::new(service))
-        .serve_with_shutdown(address, async {
-            if let Err(error) = tokio::signal::ctrl_c().await {
-                eprintln!("failed to listen for shutdown signal: {error}");
-            }
-        });
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        Server::builder()
+            .add_service(CompilerEngineServer::new(service))
+            .serve_with_shutdown(address, async {
+                let _ = shutdown_rx.await;
+            })
+            .await
+    });
 
+    tokio::signal::ctrl_c().await?;
+    let _ = shutdown_tx.send(());
     match tokio::time::timeout(Duration::from_secs(30), server).await {
-        Ok(result) => result?,
+        Ok(joined) => joined??,
         Err(_) => return Err("BCEP server exceeded its 30-second shutdown deadline".into()),
     }
     Ok(())
