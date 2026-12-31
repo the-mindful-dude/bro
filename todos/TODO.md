@@ -1,8 +1,8 @@
 # Bro v1 — Engineering Roadmap
 
-## Current verification status — 30 December 2026
+## Current verification status — 31 December 2026
 
-The most recent recorded CI attempt did not pass the Rust workspace check. Compilation stops in `crates/ir`: `PassPipelineOutput` derives `Eq`, but its `ProgramModule` field only implements `PartialEq` (the IR contains floating-point values). Remove the inappropriate `Eq` requirement or define a justified equality contract, add a regression check, and rerun the full workflow. The Xiron Go host bridge build/tests and shell syntax checks passed in that attempt. Clippy, Rust tests, and documentation tests were skipped because the initial Rust check failed. Do not treat the branch as release-green until the complete check sequence passes.
+A previously recorded workspace compile blocker was fixed in this work: `PassPipelineOutput` no longer derives `Eq` because `ProgramModule` contains floating-point literals and only supports `PartialEq`. The full CI workflow for the current compiler-provider changes is still running; do not treat the branch as release-green until workspace check, Clippy, Rust tests, documentation tests, and the Xiron host checks all pass.
 
 Bro v1 establishes Bro as a real, independently implemented language and program infrastructure platform. It is not a wrapper around LLVM, MLIR, Xiron, or another runtime. External compiler toolchains may be integrated through explicit backends, but Bro owns its language contracts, frontend APIs, semantic IR, verification, transformation pipeline, registries, lowering contracts, and tooling.
 

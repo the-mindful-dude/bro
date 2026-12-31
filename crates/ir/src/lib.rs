@@ -715,7 +715,7 @@ pub trait IrPass: Send + Sync {
     fn run(&self, module: ProgramModule) -> Result<ProgramModule, Vec<IrDiagnostic>>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PassPipelineOutput {
     pub module: ProgramModule,
     pub applied_passes: Vec<String>,
