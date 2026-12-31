@@ -94,9 +94,10 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
 
     let mut stream = response.into_inner();
     let mut artifact_seen = false;
-    let mut success_seen = false;
+    let mut finished_seen = false;
     while let Some(event) = stream.message().await.unwrap() {
-        match event.event.unwrap() {
+        assert!(!finished_seen, "Finished must be the final stream event");
+        match event.event.expect("provider must not emit an empty event") {
             compile_event::Event::Artifact(artifact) => {
                 artifact_seen = true;
                 assert!(!artifact.content.is_empty());
@@ -104,15 +105,25 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
                 assert_eq!(artifact.target.unwrap().abi, compiler_default::PORTABLE_ABI);
             }
             compile_event::Event::Finished(finished) => {
-                success_seen = finished.success;
+                assert!(finished.success, "successful compile must report success");
                 assert_eq!(finished.request_id, "integration-1");
                 assert_eq!(finished.provider_id, compiler_default::DEFAULT_PROVIDER_ID);
+                finished_seen = true;
             }
-            compile_event::Event::Diagnostic(_) | compile_event::Event::Progress(_) => {}
+            compile_event::Event::Diagnostic(diagnostic) => {
+                assert_ne!(
+                    diagnostic.severity,
+                    compiler_engine::transport::proto::DiagnosticSeverity::DiagnosticError as i32,
+                    "successful compile must not emit error diagnostics",
+                );
+            }
+            compile_event::Event::Progress(progress) => {
+                assert!(progress.percent <= 100);
+            }
         }
     }
     assert!(artifact_seen, "the default provider must stream its artifact");
-    assert!(success_seen, "the stream must end with a successful terminal event");
+    assert!(finished_seen, "the stream must end with a successful terminal event");
 
     let cancelled = client.cancel(CancelRequest { request_id: "unknown".into() })
         .await.unwrap().into_inner();
