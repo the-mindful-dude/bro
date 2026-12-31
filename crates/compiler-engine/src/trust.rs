@@ -120,18 +120,25 @@ mod tests {
         Endpoint::from_shared(uri.to_owned()).unwrap()
     }
 
+    fn error_code(result: Result<Endpoint, CompilerHostError>) -> String {
+        match result {
+            Err(error) => error.code,
+            Ok(_) => panic!("expected endpoint trust policy to reject the URI"),
+        }
+    }
+
     #[test]
     fn plaintext_transport_is_limited_to_loopback() {
         let policy = RemoteTransportSecurity::default();
         assert!(policy.configure_endpoint("http://127.0.0.1:50051", endpoint("http://127.0.0.1:50051")).is_ok());
         assert!(policy.configure_endpoint("http://[::1]:50051", endpoint("http://[::1]:50051")).is_ok());
-        assert_eq!(policy.configure_endpoint("http://203.0.113.8:50051", endpoint("http://203.0.113.8:50051")).unwrap_err().code, "BCEP_REMOTE_TRANSPORT_INSECURE");
+        assert_eq!(error_code(policy.configure_endpoint("http://203.0.113.8:50051", endpoint("http://203.0.113.8:50051"))), "BCEP_REMOTE_TRANSPORT_INSECURE");
     }
 
     #[test]
     fn loopback_plaintext_can_be_disabled() {
         let policy = RemoteTransportSecurity { allow_insecure_loopback: false, ..RemoteTransportSecurity::default() };
-        assert_eq!(policy.configure_endpoint("http://localhost:50051", endpoint("http://localhost:50051")).unwrap_err().code, "BCEP_REMOTE_TRANSPORT_INSECURE");
+        assert_eq!(error_code(policy.configure_endpoint("http://localhost:50051", endpoint("http://localhost:50051"))), "BCEP_REMOTE_TRANSPORT_INSECURE");
     }
 
     #[test]
@@ -169,7 +176,7 @@ mod tests {
             tls: RemoteTlsConfig { ca_certificate_pem: Some(Vec::new()), ..RemoteTlsConfig::default() },
             ..RemoteTransportSecurity::default()
         };
-        assert_eq!(policy.configure_endpoint("https://compiler.example:50051", endpoint("https://compiler.example:50051")).unwrap_err().code, "BCEP_REMOTE_TLS_CONFIG_INVALID");
-        assert_eq!(policy.configure_endpoint("ftp://compiler.example:50051", endpoint("http://compiler.example:50051")).unwrap_err().code, "BCEP_REMOTE_TRANSPORT_SCHEME");
+        assert_eq!(error_code(policy.configure_endpoint("https://compiler.example:50051", endpoint("https://compiler.example:50051"))), "BCEP_REMOTE_TLS_CONFIG_INVALID");
+        assert_eq!(error_code(policy.configure_endpoint("ftp://compiler.example:50051", endpoint("http://compiler.example:50051"))), "BCEP_REMOTE_TRANSPORT_SCHEME");
     }
 }
