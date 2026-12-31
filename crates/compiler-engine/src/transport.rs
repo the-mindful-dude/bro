@@ -8,7 +8,7 @@ use crate::{
     ProtocolVersion, BCEP_MAJOR, BCEP_MINOR,
 };
 use futures_core::Stream;
-use std::{collections::{BTreeMap, HashMap}, pin::Pin, sync::{Arc, Mutex}};
+use std::{collections::{BTreeMap, HashMap, HashSet, VecDeque}, pin::Pin, sync::{Arc, Mutex}};
 use tonic::{Request, Response, Status};
 
 #[allow(clippy::result_large_err)]
@@ -25,12 +25,56 @@ use proto::{
 
 type CompileStream = Pin<Box<dyn Stream<Item = Result<CompileEvent, Status>> + Send + 'static>>;
 
+/// Retains a bounded history so Cancel can distinguish a completed request from
+/// an ID that has never been observed, without allowing unbounded memory growth.
+const COMPLETED_REQUEST_HISTORY: usize = 4096;
+
+#[derive(Default)]
+struct RequestTracker {
+    active: HashMap<String, crate::CompileContext>,
+    completed: HashSet<String>,
+    completion_order: VecDeque<String>,
+}
+
+impl RequestTracker {
+    fn begin(&mut self, request_id: String, context: crate::CompileContext) -> Result<(), Status> {
+        if self.active.contains_key(&request_id) || self.completed.contains(&request_id) {
+            return Err(Status::already_exists("request_id has already been used"));
+        }
+        self.active.insert(request_id, context);
+        Ok(())
+    }
+
+    fn finish(&mut self, request_id: String) {
+        self.active.remove(&request_id);
+        if self.completed.insert(request_id.clone()) {
+            self.completion_order.push_back(request_id);
+        }
+        while self.completion_order.len() > COMPLETED_REQUEST_HISTORY {
+            if let Some(expired) = self.completion_order.pop_front() {
+                self.completed.remove(&expired);
+            }
+        }
+    }
+
+    fn cancel(&self, request_id: &str) -> CancelStatus {
+        if let Some(context) = self.active.get(request_id) {
+            context.cancel();
+            CancelStatus::CancelAccepted
+        } else if self.completed.contains(request_id) {
+            CancelStatus::AlreadyCompleted
+        } else {
+            CancelStatus::UnknownRequest
+        }
+    }
+}
+
 /// A BCEP service bound to one explicitly selected provider in the host registry.
 pub struct BcepGrpcService {
     registry: Arc<CompilerRegistry>,
     provider_id: String,
     descriptor: CompilerEngineDescriptor,
-    active_requests: Arc<Mutex<HashMap<String, crate::CompileContext>>>,
+    requests: Arc<Mutex<RequestTracker>>,
 }
 
 impl BcepGrpcService {
@@ -47,7 +91,7 @@ impl BcepGrpcService {
                 "BCEP_PROVIDER_NOT_FOUND",
                 format!("compiler provider '{}' is not registered", provider_id),
             ))?;
-        Ok(Self { registry, provider_id, descriptor, active_requests: Arc::new(Mutex::new(HashMap::new())) })
+        Ok(Self { registry, provider_id, descriptor, requests: Arc::new(Mutex::new(RequestTracker::default())) })
     }
 
     pub fn descriptor(&self) -> &CompilerEngineDescriptor {
@@ -149,15 +193,15 @@ impl CompilerEngineRpc for BcepGrpcService {
         let descriptor = self.descriptor.clone();
         let request_id = wire.request_id;
         let context = crate::CompileContext::new();
-        {
-            let mut active = self.active_requests.lock().map_err(|_| Status::internal("active request registry is poisoned"))?;
-            if active.contains_key(&request_id) { return Err(Status::already_exists("request_id is already compiling")); }
-            active.insert(request_id.clone(), context.clone());
-        }
+        self.requests.lock()
+            .map_err(|_| Status::internal("request tracker is poisoned"))?
+            .begin(request_id.clone(), context.clone())?;
         let result = tokio::task::spawn_blocking(move || registry.compile_with_context(&provider_id, &compile_request, &context))
             .await
             .map_err(|error| Status::internal(format!("compiler task failed: {error}")));
-        self.active_requests.lock().map_err(|_| Status::internal("active request registry is poisoned"))?.remove(&request_id);
+        self.requests.lock()
+            .map_err(|_| Status::internal("request tracker is poisoned"))?
+            .finish(request_id.clone());
         let result = result?;
 
         let (diagnostics, artifacts, success) = match result {
@@ -210,13 +254,9 @@ impl CompilerEngineRpc for BcepGrpcService {
     async fn cancel(&self, request: Request<proto::CancelRequest>) -> Result<Response<proto::CancelResponse>, Status> {
         let request_id = request.into_inner().request_id;
         if request_id.trim().is_empty() { return Err(Status::invalid_argument("request_id cannot be empty")); }
-        let context = self.active_requests.lock()
-            .map_err(|_| Status::internal("active request registry is poisoned"))?
-            .get(&request_id).cloned();
-        let status = match context {
-            Some(context) => { context.cancel(); CancelStatus::CancelAccepted }
-            None => CancelStatus::UnknownRequest,
-        };
+        let status = self.requests.lock()
+            .map_err(|_| Status::internal("request tracker is poisoned"))?
+            .cancel(&request_id);
         Ok(Response::new(proto::CancelResponse { status: status as i32 }))
     }
 
@@ -256,6 +296,35 @@ mod tests {
             supported_dialects: BTreeMap::new(),
             capabilities: BTreeSet::new(),
         }
+    }
+
+    #[test]
+    fn request_tracker_distinguishes_active_completed_and_unknown_ids() {
+        let mut tracker = RequestTracker::default();
+        assert_eq!(tracker.cancel("missing"), CancelStatus::UnknownRequest);
+        let context = crate::CompileContext::new();
+        tracker.begin("compile-1".into(), context.clone()).unwrap();
+        assert_eq!(tracker.cancel("compile-1"), CancelStatus::CancelAccepted);
+        assert!(context.is_cancelled());
+        tracker.finish("compile-1".into());
+        assert_eq!(tracker.cancel("compile-1"), CancelStatus::AlreadyCompleted);
+        assert!(tracker.begin("compile-1".into(), crate::CompileContext::new()).is_err());
+    }
+
+    #[test]
+    fn request_tracker_bounds_completed_request_history() {
+        let mut tracker = RequestTracker::default();
+        for index in 0..=COMPLETED_REQUEST_HISTORY {
+            let request_id = format!("request-{index}");
+            tracker.begin(request_id.clone(), crate::CompileContext::new()).unwrap();
+            tracker.finish(request_id);
+        }
+        assert_eq!(tracker.completion_order.len(), COMPLETED_REQUEST_HISTORY);
+        assert_eq!(tracker.cancel("request-0"), CancelStatus::UnknownRequest);
+        assert_eq!(
+            tracker.cancel(&format!("request-{COMPLETED_REQUEST_HISTORY}")),
+            CancelStatus::AlreadyCompleted
+        );
     }
 
     #[test]
