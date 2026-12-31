@@ -86,12 +86,10 @@ impl ManagedCompilerEngine {
 
     fn replace(&self, remote: RemoteCompilerEngine) -> Result<(), CompilerHostError> {
         let next = remote.negotiated_descriptor();
-        if next.provider_id != self.descriptor.provider_id
-            || next.provider_version != self.descriptor.provider_version
-        {
+        if next != &self.descriptor {
             return Err(CompilerHostError::new(
-                "BCEP_SUPERVISOR_IDENTITY_CHANGED",
-                "restarted provider identity or version differs from the initially negotiated provider",
+                "BCEP_SUPERVISOR_DESCRIPTOR_CHANGED",
+                "restarted provider descriptor differs from the initially negotiated contract",
             ));
         }
         *self.remote.write().map_err(|_| {
