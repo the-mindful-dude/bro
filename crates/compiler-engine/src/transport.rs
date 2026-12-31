@@ -8,7 +8,7 @@ use crate::{
     ProtocolVersion, BCEP_MAJOR, BCEP_MINOR,
 };
 use futures_core::Stream;
-use std::{collections::BTreeMap, pin::Pin, sync::Arc};
+use std::{collections::{BTreeMap, HashMap}, pin::Pin, sync::{Arc, Mutex}};
 use tonic::{Request, Response, Status};
 
 #[allow(clippy::result_large_err)]
@@ -30,6 +30,7 @@ pub struct BcepGrpcService {
     registry: Arc<CompilerRegistry>,
     provider_id: String,
     descriptor: CompilerEngineDescriptor,
+    active_requests: Arc<Mutex<HashMap<String, crate::CompileContext>>>,
 }
 
 impl BcepGrpcService {
@@ -46,7 +47,7 @@ impl BcepGrpcService {
                 "BCEP_PROVIDER_NOT_FOUND",
                 format!("compiler provider '{}' is not registered", provider_id),
             ))?;
-        Ok(Self { registry, provider_id, descriptor })
+        Ok(Self { registry, provider_id, descriptor, active_requests: Arc::new(Mutex::new(HashMap::new())) })
     }
 
     pub fn descriptor(&self) -> &CompilerEngineDescriptor {
@@ -147,9 +148,17 @@ impl CompilerEngineRpc for BcepGrpcService {
         let provider_id = self.provider_id.clone();
         let descriptor = self.descriptor.clone();
         let request_id = wire.request_id;
-        let result = tokio::task::spawn_blocking(move || registry.compile(&provider_id, &compile_request))
+        let context = crate::CompileContext::new();
+        {
+            let mut active = self.active_requests.lock().map_err(|_| Status::internal("active request registry is poisoned"))?;
+            if active.contains_key(&request_id) { return Err(Status::already_exists("request_id is already compiling")); }
+            active.insert(request_id.clone(), context.clone());
+        }
+        let result = tokio::task::spawn_blocking(move || registry.compile_with_context(&provider_id, &compile_request, &context))
             .await
-            .map_err(|error| Status::internal(format!("compiler task failed: {error}")))?;
+            .map_err(|error| Status::internal(format!("compiler task failed: {error}")));
+        self.active_requests.lock().map_err(|_| Status::internal("active request registry is poisoned"))?.remove(&request_id);
+        let result = result?;
 
         let (diagnostics, artifacts, success) = match result {
             Ok(response) => {
@@ -198,13 +207,17 @@ impl CompilerEngineRpc for BcepGrpcService {
         Ok(Response::new(Box::pin(tokio_stream::iter(events))))
     }
 
-    async fn cancel(
-        &self,
-        _request: Request<proto::CancelRequest>,
-    ) -> Result<Response<proto::CancelResponse>, Status> {
-        Ok(Response::new(proto::CancelResponse {
-            status: CancelStatus::CancellationUnsupported as i32,
-        }))
+    async fn cancel(&self, request: Request<proto::CancelRequest>) -> Result<Response<proto::CancelResponse>, Status> {
+        let request_id = request.into_inner().request_id;
+        if request_id.trim().is_empty() { return Err(Status::invalid_argument("request_id cannot be empty")); }
+        let context = self.active_requests.lock()
+            .map_err(|_| Status::internal("active request registry is poisoned"))?
+            .get(&request_id).cloned();
+        let status = match context {
+            Some(context) => { context.cancel(); CancelStatus::CancelAccepted }
+            None => CancelStatus::UnknownRequest,
+        };
+        Ok(Response::new(proto::CancelResponse { status: status as i32 }))
     }
 
     async fn health(
