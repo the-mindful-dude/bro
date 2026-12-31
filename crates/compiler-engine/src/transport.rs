@@ -37,12 +37,12 @@ struct RequestTracker {
 }
 
 impl RequestTracker {
-    fn begin(&mut self, request_id: String, context: crate::CompileContext) -> Result<(), Status> {
+    fn begin(&mut self, request_id: String, context: crate::CompileContext) -> bool {
         if self.active.contains_key(&request_id) || self.completed.contains(&request_id) {
-            return Err(Status::already_exists("request_id has already been used"));
+            return false;
         }
         self.active.insert(request_id, context);
-        Ok(())
+        true
     }
 
     fn finish(&mut self, request_id: String) {
@@ -195,7 +195,12 @@ impl CompilerEngineRpc for BcepGrpcService {
         let context = crate::CompileContext::new();
         self.requests.lock()
             .map_err(|_| Status::internal("request tracker is poisoned"))?
-            .begin(request_id.clone(), context.clone())?;
+            .begin(request_id.clone(), context.clone());
+        if !self.requests.lock()
+            .map_err(|_| Status::internal("request tracker is poisoned"))?
+            .active.contains_key(&request_id) {
+            return Err(Status::already_exists("request_id has already been used"));
+        }
         let result = tokio::task::spawn_blocking(move || registry.compile_with_context(&provider_id, &compile_request, &context))
             .await
             .map_err(|error| Status::internal(format!("compiler task failed: {error}")));
@@ -303,12 +308,12 @@ mod tests {
         let mut tracker = RequestTracker::default();
         assert_eq!(tracker.cancel("missing"), CancelStatus::UnknownRequest);
         let context = crate::CompileContext::new();
-        tracker.begin("compile-1".into(), context.clone()).unwrap();
+        assert!(tracker.begin("compile-1".into(), context.clone()));
         assert_eq!(tracker.cancel("compile-1"), CancelStatus::CancelAccepted);
         assert!(context.is_cancelled());
         tracker.finish("compile-1".into());
         assert_eq!(tracker.cancel("compile-1"), CancelStatus::AlreadyCompleted);
-        assert!(tracker.begin("compile-1".into(), crate::CompileContext::new()).is_err());
+        assert!(!tracker.begin("compile-1".into(), crate::CompileContext::new()));
     }
 
     #[test]
@@ -316,7 +321,7 @@ mod tests {
         let mut tracker = RequestTracker::default();
         for index in 0..=COMPLETED_REQUEST_HISTORY {
             let request_id = format!("request-{index}");
-            tracker.begin(request_id.clone(), crate::CompileContext::new()).unwrap();
+            assert!(tracker.begin(request_id.clone(), crate::CompileContext::new()));
             tracker.finish(request_id);
         }
         assert_eq!(tracker.completion_order.len(), COMPLETED_REQUEST_HISTORY);
