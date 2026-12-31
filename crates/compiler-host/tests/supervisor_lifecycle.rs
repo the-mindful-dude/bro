@@ -1,6 +1,6 @@
 use compiler_host::{CompilerProcessSupervisor, ProviderProcessSpec};
 use compiler_engine::{CompilerEngine, CompilerRegistry};
-use std::{collections::BTreeMap, net::TcpListener, time::Duration};
+use std::{collections::BTreeMap, net::TcpListener, path::PathBuf, time::Duration};
 
 fn free_loopback_address() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -83,4 +83,105 @@ async fn standalone_host_reports_bind_failure_without_waiting_for_signal() {
         .unwrap();
     assert!(!status.success(), "host must fail when its listener cannot bind");
     drop(occupied);
+}
+
+
+/// Child-process fixture: generation one deliberately stops serving Health
+/// while remaining alive; generation two remains healthy until the supervisor
+/// terminates it. The parent test uses this to exercise recovery from a live,
+/// unresponsive provider process rather than only recovery after process exit.
+#[test]
+fn health_recovery_child_process() {
+    let Ok(address) = std::env::var("BRO_TEST_HEALTH_CHILD_ADDRESS") else {
+        return;
+    };
+    let counter = PathBuf::from(
+        std::env::var_os("BRO_TEST_HEALTH_CHILD_COUNTER").expect("child counter path"),
+    );
+    let generation = std::fs::read_to_string(&counter)
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0)
+        + 1;
+    std::fs::write(&counter, generation.to_string()).unwrap();
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async move {
+        use compiler_engine::{
+            transport::proto::compiler_engine_server::CompilerEngineServer,
+            BcepGrpcService,
+        };
+        use tonic::transport::Server;
+
+        let registry = std::sync::Arc::new(compiler_default::registry_with_default().unwrap());
+        let service = BcepGrpcService::new(
+            registry,
+            compiler_default::DEFAULT_PROVIDER_ID,
+        )
+        .unwrap();
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            Server::builder()
+                .add_service(CompilerEngineServer::new(service))
+                .serve_with_shutdown(address.parse().unwrap(), async {
+                    let _ = shutdown_rx.await;
+                })
+                .await
+                .unwrap();
+        });
+
+        if generation == 1 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let _ = shutdown_tx.send(());
+            server.await.unwrap();
+            // Keep the child process alive after its gRPC listener disappears.
+            std::future::pending::<()>().await;
+        } else {
+            server.await.unwrap();
+        }
+    });
+}
+
+#[tokio::test]
+async fn restarts_live_process_when_provider_health_rpc_becomes_unavailable() {
+    let address = free_loopback_address();
+    let counter = std::env::temp_dir().join(format!(
+        "bro-supervisor-health-{}-{}.count",
+        std::process::id(),
+        address.rsplit(':').next().unwrap_or("port"),
+    ));
+    let _ = std::fs::remove_file(&counter);
+
+    let mut spec = ProviderProcessSpec::new(
+        std::env::current_exe().unwrap(),
+        format!("http://{address}"),
+    );
+    spec.args = vec![
+        "--exact".into(),
+        "health_recovery_child_process".into(),
+        "--nocapture".into(),
+    ];
+    spec.env = BTreeMap::from([
+        ("BRO_TEST_HEALTH_CHILD_ADDRESS".into(), address.clone().into()),
+        ("BRO_TEST_HEALTH_CHILD_COUNTER".into(), counter.as_os_str().to_owned()),
+    ]);
+    spec.startup_timeout = Duration::from_secs(8);
+    spec.shutdown_timeout = Duration::from_secs(3);
+    spec.health_interval = Duration::from_millis(100);
+    spec.restart_policy.max_restarts = 1;
+
+    let mut supervisor = CompilerProcessSupervisor::start(spec).await.unwrap();
+    // Generation one remains alive but deliberately removes its gRPC listener.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    supervisor.ensure_ready().await.unwrap();
+
+    assert_eq!(supervisor.restart_count(), 1);
+    supervisor.provider().health().await.unwrap();
+    assert_eq!(std::fs::read_to_string(&counter).unwrap(), "2");
+
+    supervisor.shutdown().await.unwrap();
+    std::fs::remove_file(counter).unwrap();
 }
