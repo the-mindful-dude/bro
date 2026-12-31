@@ -477,7 +477,8 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [x] Implement the supervised external-provider process manager library: executable launch with explicit args/environment, Describe+Health startup handshake, startup deadlines, child ownership/reaping, kill-on-drop safety, health monitoring, bounded exponential restart policy, and a stable registry-facing provider handle that is rebound after restart.
 - [x] Add a real child-process integration test covering launch, descriptor/Health readiness, ordinary registry registration, restart without re-registration, monitor-driven recovery of a stopped process, and bounded shutdown.
 - [x] Make the standalone host fail immediately when its gRPC server task exits unexpectedly instead of waiting indefinitely for an OS signal; strengthen the transport test to require Finished as the final event, and add a real child-process test proving the standalone host exits promptly when its listener cannot bind.
-- [ ] Implement authenticated remote transport, provider trust decisions, and sandbox policy before allowing non-loopback provider endpoints.
+- [x] Implement authenticated remote transport and provider identity trust policy for non-loopback BCEP endpoints.
+- [ ] Enforce OS/container sandboxing and resource isolation for untrusted compiler providers.
 - [x] Propagate cooperative cancellation through registry, remote client, gRPC service, and supervised provider handles.
 - [ ] Implement package-based provider installation, integrity pinning, explicit selection and lockfile integration.
 - [ ] Add a second compiler provider implemented in a different language and run the same cross-language conformance suite.
@@ -488,6 +489,7 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 
 - [x] Enforce HTTPS certificate verification for remote BCEP clients; support custom trust anchors, server-name verification, optional mutual-TLS client identity, and loopback-only plaintext policy.
 - [x] Require mutual TLS before the standalone compiler host binds a non-loopback address; carry remote trust configuration through supervised provider restarts.
+- [x] Require an explicit provider-ID allowlist for remote endpoints; support exact provider-version and negotiated-descriptor SHA-256 pins.
 - [ ] Add end-to-end TLS interoperability tests with generated CA/server/client certificates, including wrong-CA, hostname mismatch, and missing-client-identity rejection.
 - [ ] Add certificate rotation/revocation policy and workload-identity integration for production provider fleets.
 
