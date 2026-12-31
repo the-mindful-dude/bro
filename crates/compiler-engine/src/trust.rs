@@ -235,6 +235,7 @@ oJwcwYHnOfNDY8t3RU6a816FS2rLoXgy+fwm
             tls: RemoteTlsConfig {
                 ca_certificate_pem: Some(TEST_CA_CERTIFICATE.as_bytes().to_vec()),
                 server_name: Some("compiler.example".into()),
+                client_identity: None,
             },
             ..RemoteTransportSecurity::default()
         };
