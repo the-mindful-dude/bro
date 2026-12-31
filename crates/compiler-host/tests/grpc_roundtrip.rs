@@ -125,7 +125,12 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
         compiler_engine::RemoteCompilerLimits::default(),
     ).await.unwrap();
     assert_eq!(remote.negotiated_descriptor().provider_id, compiler_default::DEFAULT_PROVIDER_ID);
-    let response = compiler_engine::CompilerEngine::compile(&remote, &compiler_engine::CompileRequest {
+
+    // Register the remote implementation through the exact same host registry
+    // used for native providers, then compile through its public selection API.
+    let mut remote_registry = compiler_engine::CompilerRegistry::new();
+    remote_registry.register(Box::new(remote.clone())).unwrap();
+    let response = remote_registry.compile(compiler_default::DEFAULT_PROVIDER_ID, &compiler_engine::CompileRequest {
         request_id: "remote-adapter-1".into(),
         module: module(),
         ir_schema: PROGRAM_IR_SCHEMA_VERSION,
