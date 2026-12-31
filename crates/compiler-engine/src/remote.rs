@@ -1,0 +1,284 @@
+//! Synchronous CompilerEngine adapter for remote BCEP v1 providers.
+//!
+//! The adapter negotiates the provider descriptor once, then translates the
+//! transport-neutral request/response contract to the generated gRPC binding.
+//! Network work runs on a dedicated Tokio runtime thread so callers may use
+//! this trait from synchronous hosts without nesting Tokio runtimes.
+
+use crate::{
+    transport::proto::{
+        compiler_engine_client::CompilerEngineClient, compile_event,
+        CompileRequest as WireCompileRequest, DescribeRequest,
+        CompilerTarget as WireTarget, DiagnosticSeverity as WireSeverity,
+    },
+    CompilerArtifact, CompilerDiagnostic, CompilerEngine, CompilerEngineDescriptor,
+    CompilerHostError, CompilerTarget, CompileRequest, CompileResponse, DiagnosticSeverity,
+    ProtocolVersion, BCEP_MAJOR, BCEP_MINOR,
+};
+use std::{collections::{BTreeMap, BTreeSet}, time::Duration};
+use tonic::transport::{Channel, Endpoint};
+
+/// Resource limits applied while receiving a remote compilation response.
+#[derive(Debug, Clone)]
+pub struct RemoteCompilerLimits {
+    pub connect_timeout: Duration,
+    pub request_timeout: Duration,
+    pub max_artifact_bytes: usize,
+    pub max_response_bytes: usize,
+}
+
+impl Default for RemoteCompilerLimits {
+    fn default() -> Self {
+        Self {
+            connect_timeout: Duration::from_secs(5),
+            request_timeout: Duration::from_secs(300),
+            max_artifact_bytes: 256 * 1024 * 1024,
+            max_response_bytes: 512 * 1024 * 1024,
+        }
+    }
+}
+
+/// A remote provider that conforms to the BCEP gRPC service.
+pub struct RemoteCompilerEngine {
+    channel: Channel,
+    descriptor: CompilerEngineDescriptor,
+    limits: RemoteCompilerLimits,
+}
+
+impl RemoteCompilerEngine {
+    /// Connects to a provider, obtains its descriptor, and rejects incompatible
+    /// protocol versions before the provider can be registered with a host.
+    pub async fn connect(
+        uri: impl Into<String>,
+        limits: RemoteCompilerLimits,
+    ) -> Result<Self, CompilerHostError> {
+        let endpoint = Endpoint::from_shared(uri.into())
+            .map_err(|error| CompilerHostError::new("BCEP_REMOTE_ENDPOINT_INVALID", error.to_string()))?
+            .connect_timeout(limits.connect_timeout)
+            .timeout(limits.request_timeout);
+        let channel = tokio::time::timeout(limits.connect_timeout, endpoint.connect())
+            .await
+            .map_err(|_| CompilerHostError::new("BCEP_REMOTE_CONNECT_TIMEOUT", "provider connection timed out"))?
+            .map_err(|error| CompilerHostError::new("BCEP_REMOTE_CONNECT_FAILED", error.to_string()))?;
+
+        let mut client = CompilerEngineClient::new(channel.clone());
+        let wire = tokio::time::timeout(
+            limits.request_timeout,
+            client.describe(DescribeRequest {}),
+        )
+        .await
+        .map_err(|_| CompilerHostError::new("BCEP_REMOTE_DESCRIBE_TIMEOUT", "provider descriptor request timed out"))?
+        .map_err(|error| CompilerHostError::new("BCEP_REMOTE_DESCRIBE_FAILED", error.to_string()))?
+        .into_inner();
+
+        let protocol = wire.protocol.ok_or_else(|| {
+            CompilerHostError::new("BCEP_REMOTE_DESCRIPTOR_INVALID", "provider omitted its protocol version")
+        })?;
+        let descriptor = CompilerEngineDescriptor {
+            provider_id: wire.provider_id,
+            provider_version: wire.provider_version,
+            protocol: ProtocolVersion { major: protocol.major, minor: protocol.minor },
+            supported_ir_schemas: wire.supported_ir_schemas.into_iter().collect(),
+            targets: wire.targets.into_iter().map(|target| CompilerTarget {
+                triple: target.triple,
+                abi: target.abi,
+                artifact_format: target.artifact_format,
+            }).collect(),
+            supported_dialects: wire.supported_dialects.into_iter()
+                .map(|dialect| (dialect.dialect_id, dialect.contract_version))
+                .collect::<BTreeMap<_, _>>(),
+            capabilities: wire.capabilities.into_iter().collect::<BTreeSet<_>>(),
+        };
+        descriptor.validate()?;
+        if descriptor.protocol.major != BCEP_MAJOR {
+            return Err(CompilerHostError::new(
+                "BCEP_PROTOCOL_MAJOR_UNSUPPORTED",
+                format!("remote provider implements BCEP major {}, host supports {}", descriptor.protocol.major, BCEP_MAJOR),
+            ));
+        }
+        if descriptor.protocol.minor > BCEP_MINOR {
+            return Err(CompilerHostError::new(
+                "BCEP_PROTOCOL_MINOR_UNSUPPORTED",
+                format!("remote provider requires BCEP minor {}, host supports {}", descriptor.protocol.minor, BCEP_MINOR),
+            ));
+        }
+
+        Ok(Self { channel, descriptor, limits })
+    }
+
+    /// Returns the negotiated immutable descriptor.
+    pub fn negotiated_descriptor(&self) -> &CompilerEngineDescriptor {
+        &self.descriptor
+    }
+
+    async fn compile_remote(
+        channel: Channel,
+        descriptor: CompilerEngineDescriptor,
+        limits: RemoteCompilerLimits,
+        request: CompileRequest,
+    ) -> Result<CompileResponse, CompilerHostError> {
+        let module = serde_json::to_vec(&request.module)
+            .map_err(|error| CompilerHostError::new("BCEP_REMOTE_REQUEST_ENCODE", error.to_string()))?;
+        let dialect_contracts_json = request.dialects.iter()
+            .map(serde_json::to_vec)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| CompilerHostError::new("BCEP_REMOTE_REQUEST_ENCODE", error.to_string()))?;
+        let canonical_options_json = serde_json::to_vec(&request.options)
+            .map_err(|error| CompilerHostError::new("BCEP_REMOTE_REQUEST_ENCODE", error.to_string()))?;
+        let wire_request = WireCompileRequest {
+            request_id: request.request_id.clone(),
+            verified_program_ir_json: module,
+            ir_schema: request.ir_schema,
+            target: Some(WireTarget {
+                triple: request.target.triple.clone(),
+                abi: request.target.abi.clone(),
+                artifact_format: request.target.artifact_format.clone(),
+            }),
+            required_capabilities: request.required_capabilities.iter().cloned().collect(),
+            canonical_options_json,
+            source_provenance_json: "{}".into(),
+            dialect_contracts_json,
+        };
+
+        let mut client = CompilerEngineClient::new(channel);
+        let response = tokio::time::timeout(limits.request_timeout, client.compile(wire_request))
+            .await
+            .map_err(|_| CompilerHostError::new("BCEP_REMOTE_COMPILE_TIMEOUT", "remote compilation exceeded its deadline"))?
+            .map_err(|error| CompilerHostError::new("BCEP_REMOTE_COMPILE_FAILED", error.to_string()))?;
+        let mut stream = response.into_inner();
+        let mut diagnostics = Vec::new();
+        let mut artifacts = Vec::new();
+        let mut response_bytes = 0usize;
+        let mut terminal = None;
+
+        loop {
+            let event = tokio::time::timeout(limits.request_timeout, stream.message())
+                .await
+                .map_err(|_| CompilerHostError::new("BCEP_REMOTE_STREAM_TIMEOUT", "remote compile stream stalled beyond its deadline"))?
+                .map_err(|error| CompilerHostError::new("BCEP_REMOTE_STREAM_FAILED", error.to_string()))?;
+            let Some(event) = event else { break };
+            if terminal.is_some() {
+                return Err(CompilerHostError::new("BCEP_REMOTE_EVENT_AFTER_FINISH", "provider emitted an event after its terminal result"));
+            }
+            match event.event {
+                Some(compile_event::Event::Progress(progress)) => {
+                    if progress.percent > 100 {
+                        return Err(CompilerHostError::new("BCEP_REMOTE_PROGRESS_INVALID", "provider progress exceeded 100 percent"));
+                    }
+                }
+                Some(compile_event::Event::Diagnostic(diagnostic)) => {
+                    let severity = match WireSeverity::try_from(diagnostic.severity).ok() {
+                        Some(WireSeverity::DiagnosticInfo) => DiagnosticSeverity::Info,
+                        Some(WireSeverity::DiagnosticWarning) => DiagnosticSeverity::Warning,
+                        Some(WireSeverity::DiagnosticError) => DiagnosticSeverity::Error,
+                        _ => return Err(CompilerHostError::new("BCEP_REMOTE_DIAGNOSTIC_INVALID", "provider emitted an unspecified diagnostic severity")),
+                    };
+                    diagnostics.push(CompilerDiagnostic {
+                        severity,
+                        code: diagnostic.code,
+                        message: diagnostic.message,
+                        function: (!diagnostic.function.is_empty()).then_some(diagnostic.function),
+                        block: (!diagnostic.block.is_empty()).then_some(diagnostic.block),
+                    });
+                }
+                Some(compile_event::Event::Artifact(artifact)) => {
+                    let artifact_size = artifact.content.len();
+                    if artifact_size > limits.max_artifact_bytes {
+                        return Err(CompilerHostError::new("BCEP_REMOTE_ARTIFACT_LIMIT", format!("artifact exceeds the {} byte limit", limits.max_artifact_bytes)));
+                    }
+                    response_bytes = response_bytes.checked_add(artifact_size)
+                        .ok_or_else(|| CompilerHostError::new("BCEP_REMOTE_RESPONSE_LIMIT", "response byte count overflowed"))?;
+                    if response_bytes > limits.max_response_bytes {
+                        return Err(CompilerHostError::new("BCEP_REMOTE_RESPONSE_LIMIT", format!("response exceeds the {} byte limit", limits.max_response_bytes)));
+                    }
+                    let target = artifact.target.ok_or_else(|| {
+                        CompilerHostError::new("BCEP_REMOTE_ARTIFACT_INVALID", "provider artifact omitted its target")
+                    })?;
+                    artifacts.push(CompilerArtifact {
+                        artifact_id: artifact.artifact_id,
+                        media_type: artifact.media_type,
+                        target: CompilerTarget {
+                            triple: target.triple,
+                            abi: target.abi,
+                            artifact_format: target.artifact_format,
+                        },
+                        content_sha256: artifact.content_sha256,
+                        bytes: artifact.content,
+                    });
+                }
+                Some(compile_event::Event::Finished(finished)) => {
+                    if finished.request_id != request.request_id
+                        || finished.provider_id != descriptor.provider_id
+                        || finished.provider_version != descriptor.provider_version
+                    {
+                        return Err(CompilerHostError::new("BCEP_REMOTE_FINISH_IDENTITY", "terminal result identity does not match the negotiated provider and request"));
+                    }
+                    terminal = Some(finished.success);
+                }
+                None => return Err(CompilerHostError::new("BCEP_REMOTE_EVENT_EMPTY", "provider emitted an empty compile event")),
+            }
+        }
+
+        let success = terminal.ok_or_else(|| {
+            CompilerHostError::new("BCEP_REMOTE_TERMINAL_MISSING", "provider closed the compile stream without a terminal result")
+        })?;
+        let has_error = diagnostics.iter().any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error);
+        if success && (artifacts.is_empty() || has_error) {
+            return Err(CompilerHostError::new("BCEP_REMOTE_SUCCESS_INVALID", "provider marked compilation successful without artifacts or with error diagnostics"));
+        }
+        if !success && (!artifacts.is_empty() || !has_error) {
+            return Err(CompilerHostError::new("BCEP_REMOTE_FAILURE_INVALID", "failed compilation must include an error diagnostic and no artifacts"));
+        }
+        // Preserve structured compiler diagnostics. The outer host registry
+        // applies the same failed-result invariant to remote and native providers.
+        let _ = success;
+
+        Ok(CompileResponse {
+            request_id: request.request_id,
+            provider_id: descriptor.provider_id,
+            provider_version: descriptor.provider_version,
+            artifacts,
+            diagnostics,
+        })
+    }
+}
+
+impl CompilerEngine for RemoteCompilerEngine {
+    fn descriptor(&self) -> CompilerEngineDescriptor {
+        self.descriptor.clone()
+    }
+
+    fn compile(&self, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
+        let channel = self.channel.clone();
+        let descriptor = self.descriptor.clone();
+        let limits = self.limits.clone();
+        let request = request.clone();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| CompilerHostError::new("BCEP_REMOTE_RUNTIME", error.to_string()))?;
+            runtime.block_on(Self::compile_remote(channel, descriptor, limits, request))
+        })
+        .join()
+        .map_err(|_| CompilerHostError::new("BCEP_REMOTE_THREAD_PANIC", "remote compiler worker thread panicked"))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_limits_bound_individual_and_aggregate_artifacts() {
+        let limits = RemoteCompilerLimits::default();
+        assert!(limits.max_artifact_bytes <= limits.max_response_bytes);
+        assert!(limits.connect_timeout < limits.request_timeout);
+    }
+
+    #[test]
+    fn wire_diagnostic_severity_is_not_silently_defaulted() {
+        assert_eq!(WireSeverity::try_from(0).ok(), Some(WireSeverity::DiagnosticSeverityUnspecified));
+        assert_eq!(WireSeverity::try_from(99).ok(), None);
+    }
+}
