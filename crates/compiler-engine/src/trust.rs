@@ -284,6 +284,10 @@ mod tests {
             policy.validate_provider("https://compiler.example:50051", &descriptor).unwrap_err().code,
             "BCEP_PROVIDER_DESCRIPTOR_UNTRUSTED"
         );
+        let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&descriptor).unwrap()));
+        policy.provider_trust.pinned_descriptor_sha256.insert("trusted.compiler".into(), digest);
+        assert!(policy.validate_provider("https://compiler.example:50051", &descriptor).is_ok());
+
         policy.provider_trust.pinned_descriptor_sha256.insert("trusted.compiler".into(), "not-a-digest".into());
         assert_eq!(
             policy.validate_provider("https://compiler.example:50051", &descriptor).unwrap_err().code,
