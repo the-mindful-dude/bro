@@ -193,7 +193,7 @@ impl CompilerProcessSupervisor {
 
     /// Checks both the child-process state and the provider Health RPC.
     pub async fn health(&mut self) -> Result<(), CompilerHostError> {
-        let (pid, status) = {
+        let (_pid, status) = {
             let child = self.child.as_mut().ok_or_else(|| {
                 CompilerHostError::new("BCEP_SUPERVISOR_STOPPED", "provider process is stopped")
             })?;
@@ -205,7 +205,7 @@ impl CompilerProcessSupervisor {
         };
         if let Some(status) = status {
             #[cfg(unix)]
-            if let Some(pid) = pid {
+            if let Some(pid) = _pid {
                 kill_process_group(pid)?;
             }
             self.last_exit = Some(status);
