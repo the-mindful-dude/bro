@@ -1,6 +1,6 @@
 # BCEP Compiler Host
 
-This executable exposes a selected compiler provider through the normative BCEP v1 gRPC service. The current build registers the shipped portable provider through the same CompilerRegistry contract used by native in-process providers.
+This executable exposes the shipped portable compiler provider through the normative BCEP v1 gRPC service. It registers that provider through the same CompilerRegistry contract used by native in-process providers; configurable third-party provider selection is not implemented yet.
 
 ## Run
 
