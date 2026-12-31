@@ -491,4 +491,5 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [x] Add a request-scoped, monotonic cancellation context to the compiler-engine contract.
 - [x] Add a backward-compatible provider hook for cooperative cancellation checkpoints.
 - [x] Track active BCEP compile requests and implement Cancel with accepted/unknown outcomes.
-- [ ] Add end-to-end remote-client cancellation propagation and independent-provider conformance tests.
+- [x] Propagate caller cancellation through the remote client and exercise it against a live BCEP service.
+- [ ] Add independent-provider cancellation conformance tests and cancellation race/failure coverage.
