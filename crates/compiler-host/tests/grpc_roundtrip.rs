@@ -127,7 +127,7 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
 
     let cancelled = client.cancel(CancelRequest { request_id: "unknown".into() })
         .await.unwrap().into_inner();
-    assert_eq!(cancelled.status, CancelStatus::CancellationUnsupported as i32);
+    assert_eq!(cancelled.status, CancelStatus::UnknownRequest as i32);
 
     // Exercise the production synchronous adapter against the same real TCP
     // service, not only the generated protobuf client.
