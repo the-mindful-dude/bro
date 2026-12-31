@@ -190,3 +190,124 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
     let _ = shutdown_tx.send(());
     server.await.unwrap();
 }
+
+
+struct CancellationProvider;
+
+impl compiler_engine::CompilerEngine for CancellationProvider {
+    fn descriptor(&self) -> compiler_engine::CompilerEngineDescriptor {
+        use std::collections::{BTreeMap, BTreeSet};
+        compiler_engine::CompilerEngineDescriptor {
+            provider_id: "test.cancellable".into(),
+            provider_version: "1.0.0".into(),
+            protocol: compiler_engine::ProtocolVersion::default(),
+            supported_ir_schemas: [PROGRAM_IR_SCHEMA_VERSION].into_iter().collect(),
+            targets: vec![compiler_engine::CompilerTarget {
+                triple: "bro-portable".into(),
+                abi: "bro-vm-v1".into(),
+                artifact_format: "bro-bytecode-v1".into(),
+            }],
+            supported_dialects: BTreeMap::new(),
+            capabilities: BTreeSet::new(),
+        }
+    }
+
+    fn compile(
+        &self,
+        _request: &compiler_engine::CompileRequest,
+    ) -> Result<compiler_engine::CompileResponse, compiler_engine::CompilerHostError> {
+        Err(compiler_engine::CompilerHostError::new(
+            "TEST_CONTEXT_REQUIRED",
+            "the cancellation test provider requires a compile context",
+        ))
+    }
+
+    fn compile_with_context(
+        &self,
+        _request: &compiler_engine::CompileRequest,
+        context: &compiler_engine::CompileContext,
+    ) -> Result<compiler_engine::CompileResponse, compiler_engine::CompilerHostError> {
+        while !context.is_cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        context.check_cancelled()?;
+        unreachable!("a cancelled context must return an error")
+    }
+}
+
+#[tokio::test]
+async fn cancel_rpc_signals_the_matching_active_compile_request() {
+    let mut registry = compiler_engine::CompilerRegistry::new();
+    registry.register(Box::new(CancellationProvider)).unwrap();
+    let service = compiler_engine::BcepGrpcService::new(
+        Arc::new(registry),
+        "test.cancellable",
+    ).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        Server::builder()
+            .add_service(CompilerEngineServer::new(service))
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
+                let _ = shutdown_rx.await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let channel = Endpoint::from_shared(format!("http://{address}"))
+        .unwrap().connect().await.unwrap();
+    let mut compile_client = CompilerEngineClient::new(channel.clone());
+    let mut cancel_client = CompilerEngineClient::new(channel);
+
+    let compile_task = tokio::spawn(async move {
+        compile_client.compile(CompileRequest {
+            request_id: "cancel-me".into(),
+            verified_program_ir_json: serde_json::to_vec(&module()).unwrap(),
+            ir_schema: PROGRAM_IR_SCHEMA_VERSION,
+            target: Some(CompilerTarget {
+                triple: "bro-portable".into(),
+                abi: "bro-vm-v1".into(),
+                artifact_format: "bro-bytecode-v1".into(),
+            }),
+            required_capabilities: vec![],
+            canonical_options_json: b"{}".to_vec(),
+            source_provenance_json: "{}".into(),
+            dialect_contracts_json: vec![],
+        }).await.unwrap().into_inner()
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let cancelled = cancel_client.cancel(CancelRequest {
+        request_id: "cancel-me".into(),
+    }).await.unwrap().into_inner();
+    assert_eq!(cancelled.status, CancelStatus::CancelAccepted as i32);
+
+    let mut stream = compile_task.await.unwrap();
+    let mut cancellation_diagnostic = false;
+    let mut terminal_failure = false;
+    while let Some(event) = stream.message().await.unwrap() {
+        match event.event.expect("compile events must not be empty") {
+            compile_event::Event::Diagnostic(diagnostic) => {
+                cancellation_diagnostic |= diagnostic.code == "BCEP_COMPILE_CANCELLED";
+            }
+            compile_event::Event::Finished(finished) => {
+                assert!(!finished.success);
+                terminal_failure = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(cancellation_diagnostic, "cancelled compilation must retain its structured cancellation diagnostic");
+    assert!(terminal_failure, "cancelled compilation must produce a terminal failure event");
+
+    let unknown = cancel_client.cancel(CancelRequest {
+        request_id: "not-active".into(),
+    }).await.unwrap().into_inner();
+    assert_eq!(unknown.status, CancelStatus::UnknownRequest as i32);
+
+    let _ = shutdown_tx.send(());
+    server.await.unwrap();
+}
