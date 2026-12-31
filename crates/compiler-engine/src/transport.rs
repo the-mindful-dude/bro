@@ -193,12 +193,10 @@ impl CompilerEngineRpc for BcepGrpcService {
         let descriptor = self.descriptor.clone();
         let request_id = wire.request_id;
         let context = crate::CompileContext::new();
-        self.requests.lock()
+        let registered = self.requests.lock()
             .map_err(|_| Status::internal("request tracker is poisoned"))?
             .begin(request_id.clone(), context.clone());
-        if !self.requests.lock()
-            .map_err(|_| Status::internal("request tracker is poisoned"))?
-            .active.contains_key(&request_id) {
+        if !registered {
             return Err(Status::already_exists("request_id has already been used"));
         }
         let result = tokio::task::spawn_blocking(move || registry.compile_with_context(&provider_id, &compile_request, &context))
