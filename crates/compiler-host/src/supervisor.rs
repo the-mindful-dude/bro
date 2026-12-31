@@ -463,7 +463,7 @@ fn configure_child_process(
 
 #[cfg(unix)]
 fn apply_unix_resource_limits(limits: &ProcessResourceLimits) -> std::io::Result<()> {
-    fn set(resource: libc::__rlimit_resource_t, value: Option<u64>) -> std::io::Result<()> {
+    fn set(resource: libc::c_int, value: Option<u64>) -> std::io::Result<()> {
         if let Some(value) = value {
             let limit: libc::rlim_t = value.try_into().map_err(|_| {
                 std::io::Error::new(std::io::ErrorKind::InvalidInput, "resource limit exceeds platform range")
@@ -521,6 +521,36 @@ async fn terminate(child: &mut Child, deadline: Duration) -> Result<(), Compiler
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn termination_reaps_the_entire_provider_process_group() {
+        let marker = std::env::temp_dir().join(format!("bro-provider-descendant-{}.pid", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let mut command = Command::new("sh");
+        command.args(["-c", &format!("sleep 30 & echo $! > '{}' ; wait", marker.display())]);
+        command.kill_on_drop(true);
+        configure_child_process(&mut command, &ProcessResourceLimits::default()).unwrap();
+        let mut child = command.spawn().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !marker.exists() { sleep(Duration::from_millis(10)).await; }
+        }).await.unwrap();
+        let descendant: libc::pid_t = std::fs::read_to_string(&marker).unwrap().trim().parse().unwrap();
+        terminate(&mut child, Duration::from_secs(2)).await.unwrap();
+        // A killed descendant may briefly remain as a zombie until its init
+        // process reaps it; kill(pid, 0) therefore accepts ESRCH only.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                // SAFETY: signal zero only probes whether the process still exists.
+                if unsafe { libc::kill(descendant, 0) } == -1
+                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                    break;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        }).await.expect("provider descendant must not survive supervisor termination");
+        let _ = std::fs::remove_file(marker);
+    }
 
     #[test]
     fn provider_health_failures_are_recoverable_but_host_failures_are_not() {
