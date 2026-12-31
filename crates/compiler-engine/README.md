@@ -32,3 +32,39 @@ The standalone `compiler-host` permits non-loopback listeners only with mutual T
 ### Provider identity authorization
 
 Remote HTTPS connections additionally require an explicit provider-ID allowlist entry before accepting the negotiated descriptor. Deployments may pin the exact provider version and SHA-256 digest of the serialized descriptor; mismatches are rejected before the provider is registered or receives compile requests. Loopback development endpoints retain the existing unpinned behavior unless the host supplies pins. These controls are host configuration, not source-language metadata.
+Example deployment configuration:
+
+```rust
+use compiler_engine::{
+    ProviderTrustPolicy, RemoteCompilerEngine, RemoteCompilerLimits,
+    RemoteTlsConfig, RemoteTransportSecurity,
+};
+
+let security = RemoteTransportSecurity {
+    allow_insecure_loopback: false,
+    provider_trust: ProviderTrustPolicy {
+        allowed_provider_ids: ["org.example.compiler".to_owned()].into_iter().collect(),
+        pinned_provider_versions: [(
+            "org.example.compiler".to_owned(),
+            "2.4.1".to_owned(),
+        )].into_iter().collect(),
+        ..ProviderTrustPolicy::default()
+    },
+    tls: RemoteTlsConfig {
+        ca_certificate_pem: Some(std::fs::read("provider-ca.pem")?),
+        server_name: Some("compiler.example".to_owned()),
+        client_identity: Some((
+            std::fs::read("client-cert.pem")?,
+            std::fs::read("client-key.pem")?,
+        )),
+    },
+};
+
+let provider = RemoteCompilerEngine::connect_with_security(
+    "https://compiler.example:50051",
+    RemoteCompilerLimits::default(),
+    security,
+).await?;
+```
+
+The descriptor SHA-256 pin can be supplied in `pinned_descriptor_sha256` when the deployment manages a reviewed, exact descriptor fingerprint. The digest is computed from the descriptor after BCEP deserialization and before provider registration.
