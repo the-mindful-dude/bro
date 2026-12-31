@@ -229,8 +229,7 @@ impl CompilerProcessSupervisor {
     pub async fn ensure_ready(&mut self) -> Result<(), CompilerHostError> {
         match self.health().await {
             Ok(()) => Ok(()),
-            Err(error) if error.code == "BCEP_SUPERVISOR_PROCESS_EXITED"
-                || error.code == "BCEP_SUPERVISOR_STOPPED" => self.restart().await,
+            Err(error) if is_recoverable_provider_error(&error) => self.restart().await,
             Err(error) => Err(error),
         }
     }
@@ -366,6 +365,20 @@ async fn spawn_and_connect(
     }
 }
 
+/// Classifies failures for which replacing the supervised provider process
+/// is a valid recovery action. Configuration, descriptor, and host-internal
+/// failures remain visible to the caller rather than triggering restart loops.
+fn is_recoverable_provider_error(error: &CompilerHostError) -> bool {
+    matches!(
+        error.code.as_str(),
+        "BCEP_SUPERVISOR_PROCESS_EXITED"
+            | "BCEP_SUPERVISOR_STOPPED"
+            | "BCEP_REMOTE_HEALTH_FAILED"
+            | "BCEP_REMOTE_HEALTH_TIMEOUT"
+            | "BCEP_REMOTE_NOT_READY"
+    )
+}
+
 fn is_retryable_connect_error(error: &CompilerHostError) -> bool {
     matches!(
         error.code.as_str(),
@@ -406,6 +419,26 @@ async fn terminate(child: &mut Child, deadline: Duration) -> Result<(), Compiler
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_health_failures_are_recoverable_but_host_failures_are_not() {
+        for code in [
+            "BCEP_SUPERVISOR_PROCESS_EXITED",
+            "BCEP_SUPERVISOR_STOPPED",
+            "BCEP_REMOTE_HEALTH_FAILED",
+            "BCEP_REMOTE_HEALTH_TIMEOUT",
+            "BCEP_REMOTE_NOT_READY",
+        ] {
+            assert!(is_recoverable_provider_error(&CompilerHostError::new(code, "failed")));
+        }
+        for code in [
+            "BCEP_SUPERVISOR_LOCK_POISONED",
+            "BCEP_REMOTE_PROVIDER_UNTRUSTED",
+            "BCEP_REMOTE_DESCRIPTOR_INVALID",
+        ] {
+            assert!(!is_recoverable_provider_error(&CompilerHostError::new(code, "failed")));
+        }
+    }
 
     #[test]
     fn rejects_invalid_process_supervision_policy() {
