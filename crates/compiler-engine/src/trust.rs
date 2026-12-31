@@ -150,6 +150,20 @@ mod tests {
     }
 
     #[test]
+    fn debug_output_never_exposes_client_private_key_material() {
+        let policy = RemoteTransportSecurity {
+            tls: RemoteTlsConfig {
+                client_identity: Some((b"client-certificate".to_vec(), b"private-key-secret".to_vec())),
+                ..RemoteTlsConfig::default()
+            },
+            ..RemoteTransportSecurity::default()
+        };
+        let rendered = format!("{policy:?}");
+        assert!(!rendered.contains("private-key-secret"));
+        assert!(rendered.contains("client_identity_configured: true"));
+    }
+
+    #[test]
     fn invalid_tls_material_is_rejected_before_connection() {
         let policy = RemoteTransportSecurity {
             tls: RemoteTlsConfig { ca_certificate_pem: Some(Vec::new()), ..RemoteTlsConfig::default() },
