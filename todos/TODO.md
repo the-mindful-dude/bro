@@ -472,6 +472,10 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [x] Implement the BCEP v1 gRPC service adapter over the deterministic provider registry, including descriptor negotiation, verified ProgramIR decoding, capability preflight, diagnostic/artifact streaming, and terminal compile status.
 - [x] Add a standalone compiler-host process for the shipped default provider; restrict unauthenticated listeners to loopback and provide graceful signal shutdown with a bounded deadline.
 - [x] Add a real gRPC roundtrip integration test covering Describe, Health, Compile artifact streaming, terminal status, and explicit unsupported cancellation.
+- [x] Add `RemoteCompilerEngine`, a registry-compatible gRPC client adapter with descriptor handshake, protocol compatibility checks, request deadlines, bounded artifact transfer, terminal-event and identity validation, and structured diagnostic preservation.
+- [x] Exercise the remote adapter against a live TCP service for both successful artifact compilation and structured target-preflight failure.
+- [ ] Implement the supervised external-provider process manager: launch and reap child processes, enforce startup/health deadlines, restart policy, bounded shutdown, and cancellation coordination.
+- [ ] Implement authenticated remote transport, provider trust decisions, and sandbox policy before allowing non-loopback provider endpoints.
 - [ ] Implement the supervised external-provider client/process manager, provider handshake, startup/compile timeouts, streaming, cooperative cancellation, bounded shutdown, and process reaping.
 - [ ] Implement package-based provider installation, integrity pinning, explicit selection and lockfile integration.
 - [ ] Add a second compiler provider implemented in a different language and run the same cross-language conformance suite.
