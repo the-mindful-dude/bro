@@ -533,7 +533,8 @@ Full CI passed on implementation head `11ce358e327de2ea9b06922bb0e3e8b7a7a5b0fb`
 
 - [x] Add an explicit, reusable `ProcessResourceLimits` policy to `ProviderProcessSpec` for CPU time, virtual address space, per-file size, open descriptors, and Linux process count.
 - [x] Apply hard and soft kernel rlimits in the child pre-exec phase; reject zero limits and fail startup if the host cannot apply a requested limit.
-- [x] Place Unix providers in a dedicated session/process group and terminate the complete group on restart/shutdown so provider-spawned descendants are not orphaned.
+- [x] Place Unix providers in a dedicated session/process group and terminate the complete group on restart/shutdown or unexpected parent exit so provider-spawned descendants are not orphaned.
+- [x] Clear inherited host environment by default; pass only explicitly configured variables unless a host deliberately opts into inheritance.
 - [x] Add regression coverage for resource ceilings observed inside the launched provider and for descendant termination.
 - [ ] Add filesystem namespace/workspace isolation, network namespace policy, privilege dropping, and syscall filtering before treating third-party providers as safely sandboxed.
 - [ ] Add certificate rotation/revocation and workload identity integration.
