@@ -131,7 +131,7 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
     // used for native providers, then compile through its public selection API.
     let mut remote_registry = compiler_engine::CompilerRegistry::new();
     remote_registry.register(Box::new(remote.clone())).unwrap();
-    let response = remote_registry.compile(compiler_default::DEFAULT_PROVIDER_ID, &compiler_engine::CompileRequest {
+    let compile_request = compiler_engine::CompileRequest {
         request_id: "remote-adapter-1".into(),
         module: module(),
         ir_schema: PROGRAM_IR_SCHEMA_VERSION,
@@ -143,7 +143,10 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
         dialects: vec![],
         required_capabilities: ["portable-bytecode".into()].into_iter().collect(),
         options: Default::default(),
-    }).unwrap();
+    };
+    let response = tokio::task::spawn_blocking(move || {
+        remote_registry.compile(compiler_default::DEFAULT_PROVIDER_ID, &compile_request)
+    }).await.unwrap().unwrap();
     assert_eq!(response.request_id, "remote-adapter-1");
     assert_eq!(response.provider_id, compiler_default::DEFAULT_PROVIDER_ID);
     assert_eq!(response.artifacts.len(), 1);
@@ -151,7 +154,8 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
 
     // Provider-side preflight failures remain structured diagnostics across
     // the remote adapter rather than becoming opaque transport errors.
-    let rejected = compiler_engine::CompilerEngine::compile(&remote, &compiler_engine::CompileRequest {
+    let remote_for_rejection = remote.clone();
+    let rejected_request = compiler_engine::CompileRequest {
         request_id: "remote-rejected-1".into(),
         module: module(),
         ir_schema: PROGRAM_IR_SCHEMA_VERSION,
@@ -163,7 +167,10 @@ async fn default_provider_is_reachable_through_real_bcep_grpc_transport() {
         dialects: vec![],
         required_capabilities: Default::default(),
         options: Default::default(),
-    }).unwrap();
+    };
+    let rejected = tokio::task::spawn_blocking(move || {
+        compiler_engine::CompilerEngine::compile(&remote_for_rejection, &rejected_request)
+    }).await.unwrap().unwrap();
     assert!(rejected.artifacts.is_empty());
     assert!(rejected.diagnostics.iter().any(|diagnostic|
         diagnostic.severity == compiler_engine::DiagnosticSeverity::Error
