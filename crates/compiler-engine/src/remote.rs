@@ -41,6 +41,7 @@ impl Default for RemoteCompilerLimits {
 }
 
 /// A remote provider that conforms to the BCEP gRPC service.
+#[derive(Clone)]
 pub struct RemoteCompilerEngine {
     channel: Channel,
     descriptor: CompilerEngineDescriptor,
