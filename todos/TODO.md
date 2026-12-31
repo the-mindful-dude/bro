@@ -484,3 +484,11 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [ ] Implement a ProgramEngine for `bro-bytecode-v1`; keep execution separate from compiler-provider selection.
 - [ ] Connect a general-purpose Bro frontend to verified ProgramIR and prove source-to-artifact-to-execution behavior.
 - [ ] Add differential tests comparing the default provider with an independent provider/reference implementation across the supported IR subset.
+
+
+## BCEP cooperative cancellation
+
+- [x] Add a request-scoped, monotonic cancellation context to the compiler-engine contract.
+- [x] Add a backward-compatible provider hook for cooperative cancellation checkpoints.
+- [x] Track active BCEP compile requests and implement Cancel with accepted/unknown outcomes.
+- [ ] Add end-to-end remote-client cancellation propagation and independent-provider conformance tests.
