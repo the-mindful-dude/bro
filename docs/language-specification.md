@@ -2,7 +2,7 @@
 
 See [Bro Vision](VISION.md) for the intended purpose, reliability principles, non-goals, prior art, and unresolved design questions.
 
-**Status:** Proposed language contract for review; not implemented by the current general-purpose frontend. This document is the canonical design baseline for the first general-purpose Bro edition. The CLI command language remains a separate, currently supported product surface.
+**Status:** Proposed language contract for review; not implemented by the current general-purpose frontend. This document is the canonical design baseline for the first general-purpose Bro edition. The resource-oriented CLI command language remains a separate, currently supported application surface; its command catalog, invocation schemas, and pipeline syntax are not part of this specification.
 
 **Design objective:** a compact, statically typed general-purpose language with explicit semantics, predictable performance, and reliability features that developers can adopt where needed. Bro should not imitate another language indiscriminately. It should integrate useful ideas for correctness, resource lifecycle, concurrency, failure handling, security, testing, and operability without requiring every application to use the strictest assurance mode.
 
@@ -22,7 +22,7 @@ The first general-purpose edition is designed around these decisions:
 10. Extensions are ordinary packages that provide namespaced declaration attributes. Core semantics cannot be silently redefined; attributes opt individual declarations into verified extension behavior.
 11. Reliability is a language-level concern, but stronger contracts, runtime assertions, deterministic test controls, instrumentation, and durable execution are opt-in. Core safe-language rules remain mandatory; optional assurance must not be presented as proof unless it has actually been established.
 
-These are design decisions, not claims about features already implemented in the repository.
+These are design decisions, not claims about features already implemented in the repository. The CLI command parser and its resource-operation schemas are documented separately in [the command execution flow](architecture/command-flow.md); they must not be reused as the general-purpose language grammar or semantic AST.
 
 ## 2. Source conventions
 

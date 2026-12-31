@@ -30,7 +30,7 @@ These are real foundations, not a claim that the full pipeline is complete. The 
 
 ## The language should stay simple
 
-The present CLI offers a small, task-oriented command language for resources. The general-purpose language is a separate Rust-inspired, statically typed design with explicit ownership, typed errors, structured concurrency, and versioned extension contracts. It is intended for general application and systems programming; resources are only one application domain.
+The current `bro` executable exposes a resource-oriented command language for the CLI. That interface is an application surface, not Bro's general-purpose source language or the grammar future `.bro` programs will use. Resource providers and execution contracts remain reusable platform capabilities; command parsing and dispatch do not define the language. The general-purpose language is a separate Rust-inspired, statically typed design with explicit ownership, typed errors, structured concurrency, and versioned extension contracts. It is intended for general application and systems programming; resources are only one application domain.
 
 For the language direction, see [Bro Vision](docs/VISION.md), [Bro language design](docs/language-design.md) and the [canonical language specification](docs/language-specification.md). Both distinguish supported CLI commands from proposed general-purpose syntax and explain the attribute-only use of `@` and the simpler package workflow.
 

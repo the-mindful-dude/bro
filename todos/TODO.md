@@ -2,7 +2,7 @@
 
 ## Current verification status — 31 December 2026
 
-The full CI workflow for the remote BCEP client adapter at commit `96b932a957ac2141bafc230989d539e199645118` passed (run [#52974058979](https://github.com/the-mindful-dude/bro/actions/runs/52974058979)): `cargo check --workspace --all-targets --locked`, Clippy with warnings denied, all workspace tests (including the live gRPC remote-provider registry roundtrip and structured rejection case), documentation tests, Xiron Go host build/race tests/vet, and shell syntax checks. The Cargo.lock includes the generated tonic/prost/protoc dependency graph, and CI enforces locked resolution. This is a passing development baseline, not a release certification.
+The full CI workflow for the remote BCEP client adapter at commit `96b932a957ac2141bafc230989d539e199645118` passed (run [#52974058979](https://github.com/the-mindful-dude/bro/actions/runs/52974058979)): `cargo check --workspace --all-targets --locked`, Clippy with warnings denied, all workspace tests (including the live gRPC remote-provider registry roundtrip and structured rejection case), documentation tests, Xiron Go host build/race tests/vet, and shell syntax checks. The Cargo.lock includes the generated tonic/prost/protoc dependency graph, and CI enforces locked resolution. This is a passing development baseline, not a release certification. The latest full workflow also passed on the current `dev` head `8519eac523d69fa8412afff92dd2d1ef5852c252` (run [#53020676096](https://github.com/the-mindful-dude/bro/actions/runs/53020676096)), including workspace check, Clippy, workspace tests, documentation tests, Xiron Go build/race tests/vet, and shell syntax checks; this remains development CI evidence, not release certification.
 
 Bro v1 establishes Bro as a real, independently implemented language and program infrastructure platform. It is not a wrapper around LLVM, MLIR, Xiron, or another runtime. External compiler toolchains may be integrated through explicit backends, but Bro owns its language contracts, frontend APIs, semantic IR, verification, transformation pipeline, registries, lowering contracts, and tooling.
 
@@ -34,6 +34,8 @@ Start with [Bro Vision](../docs/VISION.md). Use [BCEP](../docs/architecture/comp
 - [ ] Keep the current workspace honest about transitional ownership; do not create empty placeholder crates.
 
 ## Phase 1 — One authoritative language pipeline
+
+The command parser/schema items in this phase maintain the existing CLI command surface. They are not the grammar for the general-purpose language; see [Command-language separation and CLI boundary](#command-language-separation-and-cli-boundary) and [issue #15](https://github.com/the-mindful-dude/bro/issues/15).
 
 Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](https://github.com/the-mindful-dude/bro/issues/4), [#6](https://github.com/the-mindful-dude/bro/issues/6)
 
@@ -67,6 +69,20 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 - [x] Replace CLI-only resource-kind prefix interpretation with language-owned normalization: leading `file` and `dir`/`directory` selectors become the canonical `kind` option, preserve provider-defined `--kind KIND`, reject ambiguous combined syntax, and leave command adapters with only semantic positional roles.
 - [ ] Prove CLI and editor analysis agree for the same source programs; nested action schemas now have source-analysis/token-parser parity coverage.
 - [ ] Keep parsing and analysis side-effect-free.
+
+## Command-language separation and CLI boundary
+
+Bro's general-purpose language is the product direction. The existing resource-oriented command language is a CLI application surface, not the core language grammar. Its implementation currently shares the `language` crate with general language-service and frontend contracts; this placement is transitional and must be assessed from actual dependency usage before extraction. Keep the existing CLI working during migration. Do not delete resource providers, provider-neutral operation plans, resource execution, persistence, or optional Xiron adapters merely because command syntax is being separated.
+
+The migration is tracked in [issue #15](https://github.com/the-mindful-dude/bro/issues/15). The command-parser and CLI parity tasks in Phase 1 below remain scoped to maintaining the current CLI surface; they do not define the future general-purpose grammar.
+
+- [x] Record the distinction between the CLI command language and the general-purpose language in the architecture and language design documents.
+- [ ] Inventory command-specific AST, schema, catalog, invocation, completion, and validation dependencies across the language crate, CLI, profiles, and tests.
+- [ ] Define a package/API boundary for command-language compatibility without moving generic frontend and source-service contracts unnecessarily.
+- [ ] Extract command-specific parsing and semantic dispatch from the general-purpose language-facing API when the dependency inventory supports a safe migration.
+- [ ] Preserve current CLI behavior, including native OS path handling, with regression and differential tests throughout extraction.
+- [ ] Implement the general-purpose frontend independently from the command AST/catalog and lower its supported subset into verified ProgramIR.
+- [ ] Decide the long-term packaging of the resource CLI only after the general-purpose build/run workflow is usable; do not assume destructive removal or permanent inclusion in core.
 
 ## User-facing language direction
 

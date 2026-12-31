@@ -50,6 +50,12 @@ A language frontend owns how authored text becomes structured, validated meaning
 
 The common IR must preserve effects, types, interfaces, source origin, and semantics required by a selected lowering. When a target cannot represent a required feature, lowering must fail explicitly.
 
+## Command-language and CLI boundary
+
+The current command schemas, command catalog, command invocation model, and resource-command parser are part of the existing CLI-facing surface. They describe operations offered by the resource-oriented CLI; they are not the grammar or semantic model for general-purpose `.bro` programs. The current placement of these APIs in the `language` crate is transitional and must not be treated as a reason to couple the future general-purpose frontend to command-specific types.
+
+Keep resource descriptors, provider capabilities, operation plans, resource execution engines, persistence adapters, and optional Xiron integrations reusable independently of command syntax. During migration, preserve the existing CLI behavior and its OS-native path boundary. Extract command-specific parsing and dispatch only after the dependency graph and public consumers are understood; do not delete the current CLI surface as part of this boundary decision. See [command execution flow](command-flow.md) and [issue #15](https://github.com/the-mindful-dude/bro/issues/15).
+
 ## Reliability and assurance boundary
 
 The language owns the semantics that safe code depends on: types, ownership, borrowing, declared effects, resource lifetime rules, and structured task behavior. These rules are enforced consistently by compatible compilers and engines.

@@ -1,5 +1,7 @@
 # Command language and execution flow
 
+**Scope:** This document describes the existing resource-oriented CLI command surface and its execution adapters. It is not the specification for the general-purpose Bro language and does not define the grammar for future `.bro` programs. The command parser and schemas are a CLI-specific compatibility surface pending the separation tracked in [issue #15](https://github.com/the-mindful-dude/bro/issues/15). Preserve existing CLI behavior during that work; resource/provider/execution contracts remain independently reusable.
+
 This document describes the current implementation, not a future language proposal.
 
 ## The command path

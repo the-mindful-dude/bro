@@ -1,6 +1,6 @@
 # Bro language design
 
-**Status:** The canonical design baseline is [Bro Language Specification](language-specification.md). The general-purpose language is proposed and is not yet implemented by the current CLI parser.
+**Status:** The canonical design baseline is [Bro Language Specification](language-specification.md). The general-purpose language is proposed and is not yet implemented by the current frontend. The existing resource-oriented command parser is a separate CLI application surface; it is not the general-purpose Bro grammar and is not the starting AST or semantic model for that frontend. Its separation is tracked in [issue #15](https://github.com/the-mindful-dude/bro/issues/15).
 
 Bro should provide Rust-class static guarantees with less source ceremony. Names should read like names: variables, methods, functions, fields, and sequences are referenced directly. The @ character is reserved for declaration attributes, not ordinary references.
 
@@ -200,7 +200,7 @@ These are design goals, not implemented features. The [Bro Vision](VISION.md) ex
 
 ## 7. What is implemented today
 
-The current product surface is Bro's resource-oriented CLI command language. These are supported command examples, not general-purpose application source:
+The current CLI product surface includes a resource-oriented command language. These are supported CLI examples, not general-purpose Bro application source. The command syntax remains a separate application concern and is not the canonical source grammar:
 
 ~~~sh
 bro create file notes/today.txt
@@ -213,7 +213,7 @@ bro delete archive/old/today.txt
 bro recover list
 ~~~
 
-The general-purpose syntax and package behavior above remain design targets. The current command frontend does not compile these general-purpose programs to ProgramIR.
+The general-purpose syntax and package behavior above remain design targets. The existing command frontend does not compile these general-purpose programs to ProgramIR; a separate general-purpose lexer, parser, AST, semantic analysis, and lowering path is required.
 
 ## Related architecture
 
