@@ -1,8 +1,6 @@
 # Bro v1 — Engineering Roadmap
 
-The full CI workflow for BCEP transport commit `b02a119ed4917ff3392465e296e2c6400fb83dbd` passed (run [#52969481609](https://github.com/the-mindful-dude/bro/actions/runs/52969481609)): `cargo check --workspace --all-targets --locked`, Clippy with warnings denied, all workspace tests (including the real BCEP gRPC roundtrip), documentation tests, Xiron Go host build/race tests/vet, and shell syntax checks. The Cargo.lock now includes the generated tonic/prost/protoc dependency graph, and CI enforces locked resolution. This is a passing development baseline, not a release certification.
-
-A previously recorded workspace compile blocker was fixed in this work: `PassPipelineOutput` no longer derives `Eq` because `ProgramModule` contains floating-point literals and only supports `PartialEq`. The full CI workflow for compiler-provider commit `6f9eb18791aa3d64773396580238e98693d03a7d` passed: `cargo check --workspace --all-targets`, Clippy with warnings denied, all workspace tests (including the new BCEP dialect-preflight and portable-artifact provenance tests), documentation tests, Xiron Go host build/race tests/vet, and shell syntax checks. See [CI run 52966241085](https://github.com/the-mindful-dude/bro/actions/runs/52966241085). This is a passing development baseline, not a release certification.
+## Current verification status — 31 December 2026
 
 Bro v1 establishes Bro as a real, independently implemented language and program infrastructure platform. It is not a wrapper around LLVM, MLIR, Xiron, or another runtime. External compiler toolchains may be integrated through explicit backends, but Bro owns its language contracts, frontend APIs, semantic IR, verification, transformation pipeline, registries, lowering contracts, and tooling.
 
