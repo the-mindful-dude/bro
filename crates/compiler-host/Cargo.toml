@@ -11,6 +11,7 @@ compiler-engine = { path = "../../crates/compiler-engine" }
 compiler-default = { path = "../../crates/compiler-default" }
 tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "signal", "time", "sync", "process"] }
 tonic = { version = "0.12.3", features = ["transport", "tls"] }
+libc = "0.2"
 
 [dev-dependencies]
 ir = { path = "../ir" }
