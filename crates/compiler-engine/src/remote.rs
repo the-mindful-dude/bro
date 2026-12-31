@@ -354,12 +354,17 @@ mod tests {
 
     #[test]
     fn rejects_inconsistent_remote_resource_limits() {
-        let mut limits = RemoteCompilerLimits::default();
-        limits.max_artifact_bytes = limits.max_response_bytes + 1;
+        let defaults = RemoteCompilerLimits::default();
+        let limits = RemoteCompilerLimits {
+            max_artifact_bytes: defaults.max_response_bytes + 1,
+            ..defaults
+        };
         assert_eq!(limits.validate().unwrap_err().code, "BCEP_REMOTE_LIMITS_INVALID");
 
-        let mut limits = RemoteCompilerLimits::default();
-        limits.request_timeout = Duration::ZERO;
+        let limits = RemoteCompilerLimits {
+            request_timeout: Duration::ZERO,
+            ..RemoteCompilerLimits::default()
+        };
         assert_eq!(limits.validate().unwrap_err().code, "BCEP_REMOTE_LIMITS_INVALID");
     }
 }
