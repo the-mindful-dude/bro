@@ -74,8 +74,9 @@ impl RemoteTransportSecurity {
                 })
             }
             Some("http") => {
+                let ip_host = host.strip_prefix('[').and_then(|value| value.strip_suffix(']')).unwrap_or(host);
                 let is_loopback = host.eq_ignore_ascii_case("localhost")
-                    || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback());
+                    || ip_host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback());
                 if !is_loopback || !self.allow_insecure_loopback {
                     return Err(CompilerHostError::new(
                         "BCEP_REMOTE_TRANSPORT_INSECURE",
