@@ -78,7 +78,7 @@ impl RemoteTransportSecurity {
                 if self.tls.client_identity.as_ref().is_some_and(|(cert, key)| cert.is_empty() || key.is_empty()) {
                     return Err(CompilerHostError::new("BCEP_REMOTE_TLS_CONFIG_INVALID", "mutual-TLS certificate and private key must both be non-empty"));
                 }
-                let mut tls = ClientTlsConfig::new();
+                let mut tls = ClientTlsConfig::new().with_native_roots();
                 if let Some(ca) = &self.tls.ca_certificate_pem {
                     tls = tls.ca_certificate(Certificate::from_pem(ca.clone()));
                 }
