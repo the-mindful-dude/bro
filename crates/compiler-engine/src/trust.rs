@@ -207,15 +207,34 @@ mod tests {
         assert_eq!(error_code(policy.configure_endpoint("http://localhost:50051", endpoint("http://localhost:50051"))), "BCEP_REMOTE_TRANSPORT_INSECURE");
     }
 
+    const TEST_CA_CERTIFICATE: &str = r#"-----BEGIN CERTIFICATE-----
+MIIDFzCCAf+gAwIBAgIUWGt6f8qjfRqAKdMKpDA/0PK0BKUwDQYJKoZIhvcNAQEL
+BQAwGzEZMBcGA1UEAwwQY29tcGlsZXIuZXhhbXBsZTAeFw0yNjEyMzExNzIzNTVa
+Fw0yNzAxMDIxNzIzNTVaMBsxGTAXBgNVBAMMEGNvbXBpbGVyLmV4YW1wbGUwggEi
+MA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDNvLOo79ENk3hRKnTMQNd6+ap0
+nkdNL9/CSpAn/jjOdlL0Ib1grmUMXpccK2b3qvJjxABvmjj3//uMmDXvPLdLvTxe
+pj6ON9r68vvIL1N7D2Xmed2mD+PWqQi18LHAtss0Dz7ukoyF0U1saRoufvosnnf7
+x0xjcvF6fkp/PT1mT1KqpS/4sDPETXvwtwImetxOiUIkZVVXSgOJlwsQsKRbpLqu
+xkFUSVeFKkBmRN0KwAjz/EKpYHKRgaHieqwKSA3aO3431ig3W4ISHcAQJS5mEujP
+EazEr8Zgcb8DRrF9Nu6CntSmASU6VgeyJIZE4MqE1hT53/6VSlID/mqvyaqFAgMB
+AAGjUzBRMB0GA1UdDgQWBBQ2hg/GSpozNM8r4AE6/Ix7n3pSdTAfBgNVHSMEGDAW
+gBQ2hg/GSpozNM8r4AE6/Ix7n3pSdTAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3
+DQEBCwUAA4IBAQABfuGwFnhAWffoc7kvroBK6rofCEk3h1IfsWK3tQSaq92xli2U
+DcFEDZ75WZN/Kv15frVjB231937mkjWY04O7crzr8aSlXLjItu9D1eKB4od4wZCt
+S0CECueVxOHLmEbuBWscOPu9KOWHYOzPzgMg1pva6Y9brDM8SVdQtajf0F7JgbQs
+oG7Af8NAoXYzjAZjzjRPVuQqin9HjXG2M9DOAE2EPZ/72LuVGo4wy96zQRKZPcOA
+fyStAGP9f7+VbdX44SFcYn+TMjSUeDfy07i30XoXsNpG/+moSWF337sT9AeIh9gV
+oJwcwYHnOfNDY8t3RU6a816FS2rLoXgy+fwm
+-----END CERTIFICATE-----"#;
+
     #[test]
     fn https_requires_tls_configuration_and_accepts_custom_trust_material() {
         let policy = RemoteTransportSecurity::default();
         assert!(policy.configure_endpoint("https://compiler.example:50051", endpoint("https://compiler.example:50051")).is_ok());
         let policy = RemoteTransportSecurity {
             tls: RemoteTlsConfig {
-                ca_certificate_pem: Some(b"not-empty-test-fixture".to_vec()),
+                ca_certificate_pem: Some(TEST_CA_CERTIFICATE.as_bytes().to_vec()),
                 server_name: Some("compiler.example".into()),
-                client_identity: Some((b"client-cert".to_vec(), b"client-key".to_vec())),
             },
             ..RemoteTransportSecurity::default()
         };
