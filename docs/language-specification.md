@@ -232,7 +232,7 @@ public async fn find_user(
 
 A block's final expression is its result. A semicolon turns an expression into a statement. return is allowed for early exits, but the final expression is the normal return form.
 
-Parameters are immutable by default. An explicit mutable borrow is required to mutate caller-owned data. A function's name is declared without @ and called by referencing it with @. A value such as `dyn UserRepository` is still statically typed as that trait object; dynamic dispatch is an explicit dispatch strategy, not dynamic typing.
+Parameters are immutable by default. An explicit mutable borrow is required to mutate caller-owned data. A function's name is declared and called using its ordinary identifier. A value such as `dyn UserRepository` is still statically typed as that trait object; dynamic dispatch is an explicit dispatch strategy, not dynamic typing.
 
 ### 3.3 Structs, classes, enums, and traits
 
@@ -426,7 +426,7 @@ public async fn load_profile(
 }
 ~~~
 
-Await uses one spelling only: postfix `.await` on a future, for example `@task.await`. Prefix `await @task` is not part of the grammar. It is legal only in an async function or an explicitly async task scope. Async does not imply a new operating-system thread. The host-selected scheduler decides how tasks are polled and mapped onto execution resources.
+Await uses one spelling only: postfix `.await` on a future, for example `task.await`. Prefix `await task` is not part of the grammar. It is legal only in an async function or an explicitly async task scope. Async does not imply a new operating-system thread. The host-selected scheduler decides how tasks are polled and mapped onto execution resources.
 
 The future contract must define cancellation safety, drop behavior, wakeups, deadlines, and how panics or host failures are translated. Async cancellation is cooperative and must be observed at defined suspension points; dropping a future must not silently claim that external side effects were rolled back. A cancelled future is not automatically a rolled-back transaction; external operations need their own idempotency or compensation contract.
 
