@@ -11,3 +11,9 @@ compiler-engine = { path = "../../crates/compiler-engine" }
 compiler-default = { path = "../../crates/compiler-default" }
 tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "signal", "time"] }
 tonic = { version = "0.12.3", features = ["transport"] }
+
+[dev-dependencies]
+ir = { path = "../ir" }
+serde_json = "1.0"
+tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "net", "sync"] }
+tokio-stream = { version = "0.1", features = ["net"] }
