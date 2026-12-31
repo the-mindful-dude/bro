@@ -454,3 +454,23 @@ Bro v1 is not ready to call complete until the workspace has no circular/private
 - [x] Align SQLite Create with the provider-neutral CLI contract: accept multiple opaque `targets` and optional provider-defined `kind`, while retaining the host-level descriptor form.
 - [x] Document the configuration commands and current SQLite operation boundary.
 - [ ] Add host-level journal and recovery configuration for non-filesystem providers; filesystem `recover`/`restore` must not be presented as generic provider recovery.
+
+
+## Phase 3A — BCEP host contracts and shipped default compiler
+
+Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compiler-engine-protocol.md). The default compiler is a first-party provider, not a special compiler path. It must pass through the same host contract and conformance requirements as external providers.
+
+- [x] Add `compiler-engine` with versioned protocol models, provider descriptors, explicit target/ABI/artifact contracts, compile request/response types, structured diagnostics, deterministic registration, and preflight for IR schema, target, and required capabilities.
+- [x] Validate ProgramIR before provider invocation; validate provider response identity, artifact target, and SHA-256 content digest at the host boundary.
+- [x] Add `compiler-default` as a separately owned first-party provider implementing the same `CompilerEngine` adapter contract as third-party native providers.
+- [x] Lower the supported verified ProgramIR core operations and control-flow terminators into the versioned `bro-bytecode-v1` portable artifact; reject unsupported dialect operations explicitly.
+- [x] Add the initial normative BCEP protobuf service schema for Describe, streaming Compile, Cancel, and Health.
+- [x] Expose both compiler crates through the platform facade and include them in workspace/default builds.
+- [x] Add provider contract, selection, capability rejection, invalid IR, artifact digest, and default-provider conformance tests.
+- [ ] Generate and check in language bindings from the protobuf schema; pin generator/tool versions and add schema compatibility checks.
+- [ ] Implement the supervised out-of-process gRPC host, provider handshake, timeouts, streaming, cancellation, bounded shutdown, and process reaping.
+- [ ] Implement package-based provider installation, integrity pinning, explicit selection and lockfile integration.
+- [ ] Add a second compiler provider implemented in a different language and run the same cross-language conformance suite.
+- [ ] Implement a ProgramEngine for `bro-bytecode-v1`; keep execution separate from compiler-provider selection.
+- [ ] Connect a general-purpose Bro frontend to verified ProgramIR and prove source-to-artifact-to-execution behavior.
+- [ ] Add differential tests comparing the default provider with an independent provider/reference implementation across the supported IR subset.

@@ -1,6 +1,6 @@
 # Bro Compiler Engine Protocol
 
-**Status:** Architectural contract proposal. The complete Protocol Buffers schema, generated bindings, provider host, conformance suite, package installation workflow, and production compiler providers are not yet implemented.
+**Status:** Partially implemented. The host-side Rust contract models, deterministic in-process provider registry, artifact SHA-256 validation, first-party portable-bytecode provider, initial protobuf service schema, and provider conformance tests are present. Generated cross-language bindings, the gRPC process host, package installation/selection, a general-purpose frontend-to-ProgramIR path, and a production ProgramEngine remain unimplemented.
 
 ## Purpose
 
@@ -68,13 +68,13 @@ This is illustrative metadata, not a frozen package-manager schema. The importan
 
 ## Protocol identity and wire contract
 
-The project-level protocol is named the **Bro Compiler Engine Protocol (BCEP)**.
+The project-level protocol is named the **Bro Compiler Engine Protocol (BCEP)**. The initial normative service schema is checked in at [`proto/bcep/v1/compiler.proto`](../../proto/bcep/v1/compiler.proto).
 
 BCEP defines a versioned, language-neutral service contract. Its first normative wire binding should use Protocol Buffers as the schema language and gRPC over HTTP/2 as the transport. This provides generated client/server interfaces, typed messages, streaming for artifacts and progress, and implementations across multiple programming languages.
 
 The protocol contract is owned by Bro. gRPC and Protocol Buffers are the initial wire technologies, not the definition of Bro language semantics. The protocol document, schema, generated bindings, and conformance fixtures must be versioned together. A later transport binding may be added only if it implements the same BCEP semantics and passes the same conformance suite.
 
-The preferred provider boundary is an out-of-process service. This avoids requiring a stable Rust dynamic-library ABI or shared native object layout. An embedded provider may be supported through an adapter, but it must satisfy the same semantic contract and must not become the only extension mechanism.
+The preferred third-party provider boundary is an out-of-process service. This avoids requiring a stable Rust dynamic-library ABI or shared native object layout. The current Rust `CompilerEngine` trait is an in-process adapter for native providers, not the cross-language protocol. It must preserve the same logical descriptor, request, response, capability, artifact, and diagnostic semantics as the protobuf service. The shipped default compiler uses this same adapter and registry; it has no privileged compilation path. Generated gRPC bindings and the supervised process host are still required before cross-language providers can be installed and invoked end to end.
 
 ## Provider discovery and capability negotiation
 
@@ -197,7 +197,7 @@ Conformance provides evidence, not mathematical proof that compilers behave iden
 
 CompilerBackend is the Bro-side compilation abstraction. BCEP is the standard external-provider protocol used to implement that abstraction across process and implementation-language boundaries. The internal adapter translates protocol messages into Bro-owned compiler requests and validates returned artifacts.
 
-The composition-level compiler interface currently described elsewhere is not yet the complete verified-ProgramIR path. BCEP does not make that gap disappear. Bro still needs the ProgramIR input contract, provider registry/selection, protocol schema, at least one real provider, and end-to-end tests from source through verified IR to artifact.
+The composition-level compiler interface currently described elsewhere is not yet the complete verified-ProgramIR path. BCEP does not make that gap disappear. Bro now has the initial ProgramIR compile request contract, an in-process provider registry, a first-party portable-bytecode provider, an initial protobuf service schema, and provider-level tests. It still needs generated cross-language bindings, a supervised gRPC host, package-based provider installation and selection, a general-purpose frontend that lowers source into verified ProgramIR, a portable-bytecode ProgramEngine, and end-to-end tests from source through execution.
 
 The general ProgramEngine remains a separate contract for executing verified IR or compatible artifacts. A future ProgramEngine provider may have its own standard protocol, but it must not be conflated with BCEP.
 
@@ -214,4 +214,4 @@ These are precedents for shared representations, service protocols, typed interf
 
 ## Implementation status
 
-This is a proposed protocol contract. The repository does not yet contain the complete BCEP schema, generated cross-language bindings, production provider host, package installation/selection workflow, or a production general-purpose compiler provider. These remain explicit roadmap work.
+The initial protobuf schema and the host-side provider contract are implemented, but the schema is not yet generated into cross-language bindings and no gRPC server/client transport is wired. The default provider emits a Bro portable-bytecode artifact from verified ProgramIR through the shared registry. It is an initial real compiler backend, not a native code generator or executable general-purpose language toolchain. Provider process supervision, package installation/selection, cross-language provider conformance, source-to-ProgramIR integration, and the matching ProgramEngine remain roadmap work.

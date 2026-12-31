@@ -35,9 +35,11 @@ These rules apply to every change in this repository.
 12. Keep Xiron definitions, schemas, manifests, and runtime concepts outside Bro core. Integrate through a versioned adapter and public artifact contract.
 13. Treat compiler engines as independently installable providers behind BCEP. Providers may be implemented in any language that conforms to the published binding; do not require a shared native Rust ABI.
 14. Compiler providers consume verified Bro ProgramIR and return artifacts/diagnostics. They must not redefine language semantics, execute artifacts, or silently drop unsupported IR features.
-15. Select providers outside .bro source through explicit project/build/CLI/host configuration. Use the ordinary package graph and bro.lock; do not add a second plugin manifest or provider lockfile.
-16. Validate provider identity/version, BCEP version, Bro semantic edition, IR/dialect versions, required attributes, target, ABI, and artifact/runtime contracts before compilation.
-17. Keep compiler-provider replacement separate from ProgramEngine/runtime replacement. A compatible artifact/runtime pairing must be checked explicitly.
+15. The shipped default compiler is an ordinary BCEP provider. It must use the same descriptor, capability preflight, compile request/response, artifact validation, and conformance contract as third-party providers; never create a privileged built-in path.
+16. Cross-language providers implement the normative protocol binding, not a Rust trait or unstable native ABI. In-process Rust traits are adapters only and must preserve BCEP logical semantics.
+17. Select providers outside .bro source through explicit project/build/CLI/host configuration. Use the ordinary package graph and bro.lock; do not add a second plugin manifest or provider lockfile.
+18. Validate provider identity/version, BCEP version, Bro semantic edition, IR/dialect versions, required attributes, target, ABI, and artifact/runtime contracts before compilation.
+19. Keep compiler-provider replacement separate from ProgramEngine/runtime replacement. A compatible artifact/runtime pairing must be checked explicitly.
 
 ## Contracts and compatibility
 

@@ -260,7 +260,7 @@ Task groups use fail-fast sibling cancellation when an uncaught child failure is
 
 ### Compiler-engine replacement
 
-Compiler engines are independently installable providers behind the Bro Compiler Engine Protocol. A provider is selected outside .bro source through bro.toml preference, explicit build/CLI override, or trusted host/deployment configuration. Ordinary package dependencies and the single bro.lock pin provider versions and integrity. A compatible provider can be implemented in another programming language and replaced without rewriting application source. Compiler-provider selection and ProgramEngine selection are separate decisions.
+Compiler engines are independently installable providers behind the Bro Compiler Engine Protocol. A provider is selected outside .bro source through bro.toml preference, explicit build/CLI override, or trusted host/deployment configuration. Ordinary package dependencies and the single bro.lock pin provider versions and integrity. A compatible provider can be implemented in another programming language and replaced without rewriting application source. Bro ships a first-party default compiler, but it is not privileged: it must implement the same BCEP contract, descriptor, capability negotiation, request/response semantics, artifact validation, and conformance suite as every third-party provider. The initial default target is portable bytecode; this is not a claim that native machine-code compilation or a general ProgramEngine already exists. Compiler-provider selection and ProgramEngine selection are separate decisions.
 
 ### Remaining implementation questions
 

@@ -5,7 +5,7 @@
 
 use compiler_engine::{
     CompileRequest, CompileResponse, CompilerArtifact, CompilerDiagnostic,
-    CompilerEngine, CompilerEngineDescriptor, CompilerHostError, DiagnosticSeverity,
+    CompilerEngine, CompilerEngineDescriptor, CompilerHostError,
     ProtocolVersion,
 };
 use ir::{InstructionKind, ProgramModule, TerminatorKind, PROGRAM_IR_SCHEMA_VERSION};
@@ -141,6 +141,16 @@ impl CompilerEngine for DefaultCompiler {
     }
 
     fn compile(&self, request: &CompileRequest) -> Result<CompileResponse, CompilerHostError> {
+        // Report missing provider capability before generic IR verification.
+        for function in &request.module.functions {
+            for block in &function.blocks {
+                for instruction in &block.instructions {
+                    if let InstructionKind::Dialect { dialect, operation, .. } = &instruction.operation {
+                        return Err(CompilerHostError::new("BCEP_UNSUPPORTED_DIALECT", format!("default portable compiler does not implement dialect operation {}.{}", dialect, operation)));
+                    }
+                }
+            }
+        }
         request.validate()?;
         if request.target != Self::target() {
             return Err(CompilerHostError::new("BCEP_TARGET_UNSUPPORTED", "default compiler only emits the bro-portable target"));
@@ -177,7 +187,7 @@ pub fn registry_with_default() -> Result<compiler_engine::CompilerRegistry, Comp
 #[cfg(test)]
 mod tests {
     use super::*;
-    use compiler_engine::{CompileRequest, CompilerEngine, CompilerRegistry};
+    use compiler_engine::{CompileRequest, CompilerEngine};
     use ir::{Block, BlockId, BlockTerminator, Function, IrType, ProgramModule, TerminatorKind, Visibility};
 
     fn sample() -> ProgramModule {
