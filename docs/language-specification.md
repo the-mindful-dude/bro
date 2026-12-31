@@ -457,14 +457,6 @@ Every task spawned into a task_group must be Send so a compatible scheduler may 
 
 The exact aggregate error rules and failure precedence must be defined so that different schedulers return the same observable result.
 
-### 6.4 Cancellation, deadlines, and time
-
-Cancellation is cooperative. The language and ProgramEngine contract must define cancellation observation points, propagation to child tasks, scope-exit behavior, and the treatment of unfinished children. A cancellation request does not prove that arbitrary blocking foreign code has stopped, and it does not prove that an external side effect was rolled back.
-
-An optional deadline constrains how long an operation may continue. Deadline measurement must use a monotonic clock, not wall-clock time. Child operations inherit the parent's remaining deadline unless an explicit rule narrows or otherwise transforms it; they must not silently extend the caller's deadline. Timeout and cancellation are distinct outcomes. If an external mutation may have committed before cancellation or timeout, the operation outcome remains indeterminate until reconciled.
-
-The language must not introduce a hidden global timeout or require every operation to have one. Deadline and cancellation policies are explicit inputs or scope settings, and hosts must declare the degree to which their scheduler and providers cooperate with them.
-
 ### 6.3 Channels and coordination
 
 Channels are typed, multi-producer/multi-consumer communication primitives. A channel has a finite capacity; capacity zero means rendezvous. There is no implicit unbounded queue. Channel::new(capacity) creates the channel; sender() and receiver() return typed endpoints. Capacity zero creates a rendezvous channel. Cloned endpoints participate in the same bounded channel. Receiving returns Option<T> and becomes None only after all senders close or are dropped.
@@ -508,6 +500,14 @@ select {
 Each arm owns one future. The select scope cancels losing futures when one arm completes. If multiple arms are ready at the same observation point, source order is the specified tie-break. It must not permit two simultaneous mutable borrows of the same endpoint.
 
 The concurrency model should include cancellation tokens, deadlines, bounded task groups, and synchronization primitives. It should not promise that scheduling order is deterministic; it must guarantee memory safety and documented synchronization behavior.
+
+### 6.4 Cancellation, deadlines, and time
+
+Cancellation is cooperative. The language and ProgramEngine contract must define cancellation observation points, propagation to child tasks, scope-exit behavior, and the treatment of unfinished children. A cancellation request does not prove that arbitrary blocking foreign code has stopped, and it does not prove that an external side effect was rolled back.
+
+An optional deadline constrains how long an operation may continue. Deadline measurement must use a monotonic clock, not wall-clock time. Child operations inherit the parent's remaining deadline unless an explicit rule narrows or otherwise transforms it; they must not silently extend the caller's deadline. Timeout and cancellation are distinct outcomes. If an external mutation may have committed before cancellation or timeout, the operation outcome remains indeterminate until reconciled.
+
+The language must not introduce a hidden global timeout or require every operation to have one. Deadline and cancellation policies are explicit inputs or scope settings, and hosts must declare the degree to which their scheduler and providers cooperate with them.
 
 ## 7. Files, modules, packages, and imports
 
