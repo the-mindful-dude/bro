@@ -490,7 +490,7 @@ Related architecture: [Bro Compiler Engine Protocol](../docs/architecture/compil
 - [x] Enforce HTTPS certificate verification for remote BCEP clients; support custom trust anchors, server-name verification, optional mutual-TLS client identity, and loopback-only plaintext policy.
 - [x] Require mutual TLS before the standalone compiler host binds a non-loopback address; carry remote trust configuration through supervised provider restarts.
 - [x] Require an explicit provider-ID allowlist for remote endpoints; support exact provider-version and negotiated-descriptor SHA-256 pins.
-- [ ] Add end-to-end TLS interoperability tests with generated CA/server/client certificates, including wrong-CA, hostname mismatch, and missing-client-identity rejection.
+- [x] Add end-to-end TLS interoperability tests with runtime-generated CA/server/client certificates; verify real mTLS BCEP negotiation and compilation, and reject wrong CA, hostname mismatch, and missing client identity.
 - [ ] Add certificate rotation/revocation policy and workload-identity integration for production provider fleets.
 
 ## BCEP cooperative cancellation
