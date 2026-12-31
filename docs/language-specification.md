@@ -1,8 +1,10 @@
 # Bro Language Specification — Design Baseline
 
+See [Bro Vision](VISION.md) for the intended purpose, reliability principles, non-goals, prior art, and unresolved design questions.
+
 **Status:** Proposed language contract for review; not implemented by the current general-purpose frontend. This document is the canonical design baseline for the first general-purpose Bro edition. The CLI command language remains a separate, currently supported product surface.
 
-**Design objective:** Rust-class static guarantees and predictable performance, with a smaller and more consistent source surface. Bro should not imitate Rust syntax indiscriminately. It should adopt concepts that materially improve correctness, memory safety, concurrency, and maintainability.
+**Design objective:** a compact, statically typed general-purpose language with explicit semantics, predictable performance, and reliability features that developers can adopt where needed. Bro should not imitate another language indiscriminately. It should integrate useful ideas for correctness, resource lifecycle, concurrency, failure handling, security, testing, and operability without requiring every application to use the strictest assurance mode.
 
 ## 1. Decisions at a glance
 
@@ -18,6 +20,7 @@ The first general-purpose edition is designed around these decisions:
 8. Channels are typed and bounded. Backpressure is explicit. Shared mutable state requires synchronization.
 9. Compiler, program engine, scheduler, allocator, and host capabilities are replaceable behind versioned contracts. They are not selected by source keywords.
 10. Extensions are ordinary packages that provide namespaced declaration attributes. Core semantics cannot be silently redefined; attributes opt individual declarations into verified extension behavior.
+11. Reliability is a language-level concern, but stronger contracts, runtime assertions, deterministic test controls, instrumentation, and durable execution are opt-in. Core safe-language rules remain mandatory; optional assurance must not be presented as proof unless it has actually been established.
 
 These are design decisions, not claims about features already implemented in the repository.
 
@@ -394,6 +397,12 @@ Bro should adopt an ownership model with compile-time move, borrow, and lifetime
 
 The core model does not require a tracing garbage collector. Owned values are dropped deterministically when their ownership scope ends, subject to explicit moves and borrows. Allocation placement and allocator choice are implementation details unless a type explicitly declares a stable layout/ABI contract. The language must not promise that a value lives on the stack merely because it is a struct. Struct and class field layout is not a stable cross-engine ABI by default; foreign interfaces require an explicit, versioned layout contract.
 
+### Resource and protocol lifecycle
+
+Ownership and drop semantics should cover owned resources, not only memory. An owned file, socket, lock guard, connection, or other local resource must have a documented scope-exit cleanup rule. The language must define cleanup behavior for early returns, typed failures, partial initialization, and cancellation. The exact destruction order must be part of the semantics where it is observable.
+
+External resource protocols require more than lexical drop. A database transaction's commit, rollback, or status check can fail and must return an explicit outcome. A destructor must not be required to await network I/O, confirm remote cleanup, or guarantee rollback. Asynchronous or fallible cleanup must use an explicit operation; scope cleanup is a fallback, not a claim that an external service accepted the request. Libraries should be able to represent protocol states through ordinary types and ownership-consuming transitions, such as exposing commit only on an open transaction. Bro should reject invalid transitions when the selected type model makes them statically visible. Stronger state-machine contracts may be opt-in; the language should not require every user-defined type to implement a formal protocol.
+
 Allocators and memory pools are replaceable host services. Changing an allocator may change performance and allocation behavior, but it must not invalidate ownership, drop, aliasing, or observable-value semantics. Fallible allocation APIs must return typed failures where recovery is meaningful; unrecoverable process-wide memory exhaustion remains a host limitation.
 
 ## 6. Async and structured concurrency
@@ -447,6 +456,14 @@ A task_group owns every child spawned inside it. The group joins children before
 Every task spawned into a task_group must be Send so a compatible scheduler may run it on another worker thread. Values shared by reference across threads must be Sync. Arc<T> is shareable across threads only when T satisfies Sync. A scheduler cannot bypass these compile-time requirements. Child tasks are joined by the owning group and cannot outlive borrowed values from that group.
 
 The exact aggregate error rules and failure precedence must be defined so that different schedulers return the same observable result.
+
+### 6.4 Cancellation, deadlines, and time
+
+Cancellation is cooperative. The language and ProgramEngine contract must define cancellation observation points, propagation to child tasks, scope-exit behavior, and the treatment of unfinished children. A cancellation request does not prove that arbitrary blocking foreign code has stopped, and it does not prove that an external side effect was rolled back.
+
+An optional deadline constrains how long an operation may continue. Deadline measurement must use a monotonic clock, not wall-clock time. Child operations inherit the parent's remaining deadline unless an explicit rule narrows or otherwise transforms it; they must not silently extend the caller's deadline. Timeout and cancellation are distinct outcomes. If an external mutation may have committed before cancellation or timeout, the operation outcome remains indeterminate until reconciled.
+
+The language must not introduce a hidden global timeout or require every operation to have one. Deadline and cancellation policies are explicit inputs or scope settings, and hosts must declare the degree to which their scheduler and providers cooperate with them.
 
 ### 6.3 Channels and coordination
 
@@ -607,6 +624,28 @@ Type correctness does not imply authority to access a network, filesystem, proce
 
 A source declaration may state that network access is required; only the host can grant access to named destinations. The `network` effect does not grant arbitrary network access: the injected client and host capability policy constrain destinations and operations. A company extension cannot bypass the host's policy by adding a keyword.
 
+### 8.1 Optional contracts and assurance
+
+Bro should support declaration-level preconditions, postconditions, and invariants for APIs and types whose authors choose to state stronger guarantees. These contracts are optional; the language must not require every function or type to carry them. A contract is an obligation to callers, implementers, or maintainers, not evidence that the property has been verified.
+
+The compiler and tools should distinguish a contract accepted as well-formed; a contract dynamically checked in a selected build or runtime mode; a contract statically established by an analysis that supports the claim; and a contract that remains unproven or unverifiable. Runtime checking and static proof are different assurances. Failure to prove a contract must not silently become success, and the tool must not claim a proof when it only inserted an assertion.
+
+A syntax sketch such as requires and ensures is illustrative only. The grammar, expression subset, inheritance/composition rules, runtime-check policy, and proof status model remain open until tested in a frontend prototype. The normal type, ownership, effect, and capability rules remain mandatory for safe code regardless of whether additional contracts are declared.
+
+### 8.2 Explicit operation outcomes and retry safety
+
+Result<T, E> represents ordinary success or a typed failure. It is not sufficient by itself to describe every distributed operation: a request may have reached a remote system and committed even though the caller lost the response. The standard library and provider contracts should support a distinct indeterminate-outcome state, together with an operation identity or other evidence needed for reconciliation. The exact public type is not frozen.
+
+Retry permission must be represented separately from failure classification. An operation may be retried only when its idempotency contract, idempotency key, conditional request, or provider reconciliation behavior makes the retry safe under the selected policy. Retry policies must make attempt limits, overall deadlines, backoff, jitter, and terminal outcomes explicit. Bro must not retry arbitrary mutations automatically or promise exactly-once external side effects.
+
+Recovery is a policy decision and may involve read-only status reconciliation, compensation, or application intervention. Cancellation and timeout must not be interpreted as proof that a side effect did not commit. Durable workflow scheduling, checkpointing, and restart recovery may be supplied by an optional host integration such as Xiron; they are not mandatory Bro core services.
+
+### 8.3 Optional operability and deterministic testing
+
+The typed IR and runtime contracts should preserve source provenance and task/operation relationships needed for diagnostics and optional instrumentation. Instrumentation should be vendor-neutral at the semantic boundary and able to interoperate with established trace-context conventions. Telemetry collection and export are opt-in; secrets and sensitive payloads must not be captured by default.
+
+Test interfaces should allow a host to substitute clocks, random sources, schedulers, and external service adapters. A test engine may provide deterministic scheduling, fault injection, and replay. These are testing capabilities, not a claim that production execution or all external systems are deterministic. The exact test interfaces may be standard-library or host services and remain open.
+
 ## 9. Replaceable language rules, compilers, and engines
 
 This is a defining Bro feature. Source meaning, language frontend, compiler, and execution engine are separate contracts.
@@ -742,6 +781,8 @@ The language and toolchain should prevent or make statically visible:
 
 The language cannot guarantee that a remote server is available, a disk does not fail, a process is never terminated, a dependency is free of defects, or hardware never corrupts data. These are modeled as typed errors, timeouts, cancellation, resource limits, isolation, observability, and recovery policies. The engineering goal is to remove entire classes of defects and make remaining failures explicit, bounded, and diagnosable—not to claim zero runtime failures.
 
+Bro should also distinguish facts from assurances. A successful type check is not a proof of a postcondition; a runtime assertion is not a static proof; a cancellation request is not a confirmed rollback; and an unknown remote outcome is not a definite failure. Tooling must state which guarantee was checked and which assumptions remain.
+
 Performance should come from static types, explicit ownership, predictable layout contracts, static dispatch by default, optimized generic code, bounded concurrency, and replaceable host services. Dynamic dispatch, shared ownership, synchronization, allocation, and foreign calls should be explicit enough to review.
 
 ## 12. First-edition scope and implementation order
@@ -760,6 +801,9 @@ The first edition should not attempt every possible feature at once. A productio
 8. At least one production compiler backend and one separate ProgramEngine path.
 9. A replaceable compiler and engine demonstration with semantic conformance tests.
 10. Package resolution, lockfile integrity, package-provided attribute validation, extension trust, and host capability checks.
+11. Explicit resource cleanup and failure semantics, including the distinction between a definite operation failure and an indeterminate external outcome.
+12. Defined structured cancellation, child-task joining, and optional monotonic deadlines across scheduler and host boundaries.
+13. An opt-in contract mechanism with precise diagnostics that distinguish runtime checking from static establishment.
 
 ### Deliberately excluded from the first edition
 
@@ -774,6 +818,9 @@ The first edition should not attempt every possible feature at once. A productio
 - Runtime reflection that bypasses static visibility or type rules.
 - Silent redefinition of core keywords or semantics.
 - An unstable native plugin ABI.
+- Mandatory preconditions, postconditions, or formal proofs on every declaration.
+- Automatic retries of arbitrary failed mutations or an exactly-once guarantee for external side effects.
+- Destructors that are required to perform fallible asynchronous I/O or guarantee remote rollback.
 
 ### Acceptance criteria
 
@@ -785,7 +832,10 @@ The design is ready to implement only when:
 - core examples compile through the real frontend and verified ProgramIR path;
 - the same conformance suite passes against at least two compatible compiler/engine implementations;
 - incompatible or missing extensions fail before program execution;
-- changing a compatible host engine does not change specified program results or typed failure behavior.
+- changing a compatible host engine does not change specified program results or typed failure behavior;
+- contracts, when declared, report whether they were checked dynamically, established statically, or left unproven;
+- a cancelled or timed-out remote mutation is not misreported as definitely uncommitted; and
+- no backend silently changes resource-lifecycle, cancellation, or failure semantics.
 
 ## 13. Worked examples across different application types
 

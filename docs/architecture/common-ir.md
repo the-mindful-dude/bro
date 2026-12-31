@@ -67,8 +67,17 @@ The core should evolve through explicit, versioned concepts:
 10. Typed Option/Result control flow and checked arithmetic.
 11. Async futures, cancellation, structured task groups, channels, and synchronization.
 12. Typed declaration-attribute metadata, provider identity/version, validated arguments, accepted targets, and the verified IR transformations contributed by installed packages.
+13. Resource ownership and protocol-state transitions, including the distinction between local destruction and fallible external cleanup.
+14. Typed cancellation, deadline propagation, and structured task lifecycle semantics.
+15. Operation outcomes that distinguish known completion, known failure, and indeterminate external outcome, plus the explicit evidence needed for retry or reconciliation.
+16. Optional contract metadata and assurance evidence, including whether a contract is only declared, dynamically checked, statically established, or unproven.
+17. Source and execution provenance sufficient for portable diagnostics and optional instrumentation without embedding a telemetry vendor's runtime in core IR.
 
 The proposed source-level rules and first-edition scope are defined in [the language specification](../language-specification.md). The current schema-1 ProgramIR does not yet model these richer constructs or declaration-attribute expansion metadata. Do not encode them as untyped opaque operations and claim the language is implemented: each needs typed verifier rules, effect/capability semantics, transformation invariants, provider provenance, and a versioned serialization contract before the frontend lowers it.
+
+Optional contracts must not be confused with mandatory language invariants. The verifier must validate the shape and type of declared contract expressions and preserve them through transformations. If a proof-capable analysis is later added, its result must be represented with the assumptions and evidence required by that analysis. A verifier pass that only checks IR well-formedness must not label a behavioral postcondition as proven. Runtime assertions must remain distinguishable from statically established properties.
+
+For external operations, the IR must preserve whether the result is known, failed before the side effect, or indeterminate. A backend must not collapse an indeterminate result into an ordinary failure. Retry safety is a separate contract; a generic error or cancellation edge is not evidence of idempotency. The representation should carry operation identity and provider reconciliation requirements when the source/host contract supplies them.
 
 Every operation must have defined semantics, verifier invariants, and transformation behavior. Unknown or unsupported operations must fail explicitly. Do not silently erase constructs to make a backend appear compatible.
 

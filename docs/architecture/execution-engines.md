@@ -24,6 +24,16 @@ A host may replace the scheduler, allocator, interpreter, or artifact engine wit
 
 Detached tasks, ambient I/O, and host permissions are not granted by a source-level async declaration. The host controls capabilities and any explicitly permitted detached-work service. The provider-operation ExecutionEngine remains separate from this future general-purpose ProgramEngine.
 
+## Reliability semantics for a future ProgramEngine
+
+A ProgramEngine descriptor must state the semantics it supports for resource cleanup, structured task scopes, cancellation, deadlines, and typed failures. Scheduler replacement is valid only when conformance tests establish the same observable language behavior. Cancellation is cooperative: descriptors must identify the points at which cancellation is observed and how blocking providers or foreign calls respond. A host must not advertise stronger interruption guarantees than its integrations provide.
+
+Deadline measurement uses a monotonic time source. Child operations inherit the parent's remaining budget according to the language contract; a scheduler must not silently extend it. Timeouts, cancellation, known failure, and indeterminate external outcomes remain distinct. If a remote mutation may have committed before a timeout or disconnect, the engine preserves the unknown outcome for provider/application reconciliation.
+
+The engine must not automatically retry an arbitrary failed mutation. Retry requires an explicit operation-level idempotency or reconciliation contract and a host policy that defines attempt limits, deadline, backoff, and jitter. A durable host such as Xiron may own workflow-level delivery and retry, but the Bro adapter must preserve provider identity and operation outcomes rather than claim exactly-once external effects.
+
+Bro's runtime boundary should also allow opt-in instrumentation and controllable test services. A test engine may inject a virtual clock, deterministic scheduler, random source, or faulting provider. Production hosts are not required to use these facilities, and telemetry export remains host-selected.
+
 ## Host capability boundary
 
 An engine may request host capabilities through explicit contracts. Potential capabilities include filesystem access, network access, process creation, secrets, environment variables, and clock/randomness. Permissions must be declared and enforced by the host; a language package cannot grant itself authority by writing a declaration.

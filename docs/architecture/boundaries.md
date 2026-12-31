@@ -50,6 +50,16 @@ A language frontend owns how authored text becomes structured, validated meaning
 
 The common IR must preserve effects, types, interfaces, source origin, and semantics required by a selected lowering. When a target cannot represent a required feature, lowering must fail explicitly.
 
+## Reliability and assurance boundary
+
+The language owns the semantics that safe code depends on: types, ownership, borrowing, declared effects, resource lifetime rules, and structured task behavior. These rules are enforced consistently by compatible compilers and engines.
+
+Additional contracts, proof-oriented analysis, runtime assertions, tracing, deterministic test services, and durable execution are opt-in. Their implementation may belong to the frontend, compiler, verifier, standard library, test engine, or host integration, but the boundary must be explicit. A host or backend must not silently enable expensive behavior, weaken a declared contract, or report a runtime assertion as a static proof.
+
+Resource types and providers must document lifecycle and failure semantics. Local scope cleanup does not imply that a remote operation committed or rolled back. An operation whose external result is uncertain must preserve that uncertainty for reconciliation. Retry orchestration belongs to an explicit operation policy or the owning runtime; it must not be inferred from a generic error alone.
+
+Cancellation and deadlines cross runtime boundaries only to the extent that the scheduler and provider cooperate. Their descriptors and conformance tests must state the supported observation points and blocking-call limitations. A cancellation request is not evidence that arbitrary foreign code stopped or that a remote side effect was undone.
+
 ## Integration contract
 
 Xiron-specific schemas and runtime concepts remain outside Bro core. An Xiron adapter may consume Bro's language and IR APIs, then emit a versioned Xiron manifest. Xiron validates and compiles that manifest using its own implementation.

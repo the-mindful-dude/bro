@@ -7,9 +7,11 @@
 
 A programming language should not be permanently tied to the compiler, runtime, or implementation that happens to execute it today. When a better implementation becomes available, teams should be able to change that implementation without rewriting a program whose language and meaning have not changed.
 
-Bro exists to make that separation practical. It owns language-facing contracts and a common semantic representation; compiler implementations and execution hosts sit behind replaceable interfaces.
+Bro exists to make that separation practical. It should own the language-facing contracts and semantic representation that preserve program meaning, while compiler implementations and execution hosts remain replaceable.
 
-The user-facing general-purpose language is being designed as a compact Rust-inspired, statically typed language. Variables, functions, methods, and collection elements use ordinary identifiers; `@` is reserved for declaration attributes supplied by Bro or installed packages. The language adopts ownership and borrowing, Option and Result instead of null, explicit visibility, structured async/concurrency, and host-selected replaceable implementations. The grammar is deterministic; this is not arbitrary natural-language interpretation. The full proposed syntax and semantic contract are documented in [the language specification](docs/language-specification.md).
+Bro's intended language-level concern is reliability without compulsory ceremony. Safe code should have strong type, ownership, lifecycle, and concurrency rules. Developers should be able to opt into stronger contracts, resource-protocol checks, deterministic test controls, instrumentation, and recovery integrations where the risk justifies them. Failure and cancellation should have explicit semantics; remote operations with unknown outcomes must not be treated as definite failures or retried blindly.
+
+Read [the Bro Vision](docs/VISION.md) for the intended product, language, and platform direction. The general-purpose language is a compact Rust-inspired, statically typed design: variables, functions, methods, and collection elements use ordinary identifiers; `@` is reserved for declaration attributes supplied by Bro or installed packages. The grammar is deterministic, not arbitrary natural-language interpretation. The proposed syntax and semantic contract are in [the language specification](docs/language-specification.md).
 
 ## The platform
 
@@ -28,7 +30,7 @@ These are real foundations, not a claim that the full pipeline is complete. The 
 
 The present CLI offers a small, task-oriented command language for resources. The general-purpose language is a separate Rust-inspired, statically typed design with explicit ownership, typed errors, structured concurrency, and versioned extension contracts. It is intended for general application and systems programming; resources are only one application domain.
 
-For the current language direction, see [Bro language design](docs/language-design.md) and the [canonical language specification](docs/language-specification.md). Both distinguish supported CLI commands from proposed general-purpose syntax and explain the attribute-only use of `@` and the simpler package workflow.
+For the language direction, see [Bro Vision](docs/VISION.md), [Bro language design](docs/language-design.md) and the [canonical language specification](docs/language-specification.md). Both distinguish supported CLI commands from proposed general-purpose syntax and explain the attribute-only use of `@` and the simpler package workflow.
 
 ## A practical application today
 

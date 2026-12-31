@@ -16,6 +16,10 @@ Bro is not a wrapper around LLVM, MLIR, Xiron, or a runtime. Those systems can b
 8. Resource providers implement resource capabilities. They do not own execution policy.
 9. Runtime lifecycle, scheduling, deployment, and worker supervision are not implicit responsibilities of the language core.
 10. Xiron is an integration target, not a dependency or privileged runtime.
+11. Reliability is a language-level design concern, but stronger contracts, proofs, runtime assertions, instrumentation, and deterministic test services are opt-in.
+12. The safe-language baseline is mandatory and backend-independent; optional assurance must report exactly what was checked and must not overstate proof.
+13. Resource lifecycle, cancellation, and failure semantics are part of program meaning; host/runtime implementations must preserve them or reject unsupported programs.
+14. Unknown external outcomes must remain distinct from definite failures; retries require an explicit idempotency or reconciliation contract.
 
 ## The language to artifact path
 
@@ -30,6 +34,8 @@ Bro currently has an execution interface for serializable resource operation pla
 The built in filesystem CLI is a host application that consumes reusable packages and registers a filesystem resource provider. The application is not imported by the language or IR packages.
 
 ## Design documents
+
+[Bro Vision](../VISION.md)
 
 [Workspace and package map](workspace.md)
 

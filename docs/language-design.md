@@ -156,7 +156,47 @@ Extensions should normally opt declarations into behavior with attributes or imp
 
 Bro is intended for general-purpose software: command-line applications, servers, desktop applications, distributed systems, data processing, and systems programming. The resource-oriented CLI is one current application, not the language's scope.
 
-## 6. What is implemented today
+## 6. Reliability without compulsory ceremony
+
+Bro should treat reliability as a language-level concern without forcing every user to adopt formal methods or extra runtime machinery. The normal safe-code rules remain mandatory: static type correctness, definite initialization, ownership and borrowing, safe resource lifetimes, explicit effects, and structured task semantics. Stronger contracts and assurance are opt-in and should be applied at the boundaries where they provide value.
+
+### Optional contracts and assurance
+
+Developers should be able to state preconditions, postconditions, invariants, and selected state-transition requirements on important declarations. Tooling should distinguish a statically established property from a runtime assertion and from a property it could not establish. No annotation must not be interpreted as proof, and Bro should not require contracts on every function.
+
+An illustrative contract sketch—not frozen grammar—is:
+
+~~~text
+public fn withdraw(account: &mut Account, amount: Money) -> Result<Unit, Error>
+    requires amount > 0
+    ensures account.balance >= 0
+~~~
+
+### Resource and protocol lifecycle
+
+Ownership and deterministic scope cleanup should cover more than heap memory. File handles, sockets, locks, database connections, and other owned resources need explicit lifecycle rules. Libraries should be able to encode legal state transitions in types, so a closed connection or committed transaction cannot be used as though it were still open.
+
+External cleanup is not magic: a destructor must not be treated as an asynchronous remote commit, guaranteed rollback, or a place to hide fallible I/O. Operations that can fail or require confirmation need explicit methods and typed results. Cancellation and process termination must not be described as proof that external side effects were undone.
+
+### Failure, uncertainty, and recovery
+
+Fallible operations should expose typed errors. Distributed operations additionally need to distinguish a known failure from an outcome that is unknown because the request may have committed while its response was lost. Retry permission is separate from the error type and must be supported by idempotency, an idempotency key, conditional semantics, or provider reconciliation. Bro should not automatically retry arbitrary mutations or promise exactly-once external side effects.
+
+Recovery may involve status reconciliation, compensation, or application-level intervention. Bro should make these paths expressible and diagnosable; an optional runtime such as Xiron may own durable scheduling, checkpointing, retry delivery, and restart recovery.
+
+### Time, concurrency, and operability
+
+Structured task scopes should define child ownership, joining, failure propagation, and cooperative cancellation. Optional deadlines should use monotonic time and propagate through task boundaries according to explicit rules. A cancellation request must not be represented as proof that a blocking foreign operation stopped immediately.
+
+The platform should preserve source provenance and task/operation relationships so diagnostics and optional instrumentation can explain where work originated and how it crossed boundaries. It should interoperate with established tracing conventions rather than forcing a vendor or exporter. Test interfaces should allow clocks, random sources, schedulers, and external dependencies to be controlled where a host supports deterministic testing. These facilities are opt-in; ordinary applications should not require a telemetry backend or deterministic runtime.
+
+### Security and cost visibility
+
+Effects should describe what a function may do, while the host separately grants the authority to do it. Dependencies must not grant themselves permissions. Compiler and runtime tools should make important costs—allocations, copies, task creation, blocking, locking, and foreign calls—inspectable without promising that all abstractions are free.
+
+These are design goals, not implemented features. The [Bro Vision](VISION.md) explains the principles, boundaries, prior art, non-goals, and unresolved design questions. The specification remains the place to settle exact language semantics and syntax.
+
+## 7. What is implemented today
 
 The current product surface is Bro's resource-oriented CLI command language. These are supported command examples, not general-purpose application source:
 
@@ -175,6 +215,7 @@ The general-purpose syntax and package behavior above remain design targets. The
 
 ## Related architecture
 
+- [Bro Vision](VISION.md)
 - [Language Specification](language-specification.md)
 - [Language packages and frontends](architecture/language-packages.md)
 - [Common Intermediate Representation](architecture/common-ir.md)

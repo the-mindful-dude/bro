@@ -84,6 +84,24 @@ Related issues: [#3](https://github.com/the-mindful-dude/bro/issues/3), [#4](htt
 
 Related issues: [#9](https://github.com/the-mindful-dude/bro/issues/9), [#12](https://github.com/the-mindful-dude/bro/issues/12).
 
+## Reliability, lifecycle, and failure-semantics design
+
+The intended direction is defined in [Bro Vision](../docs/VISION.md). These items are design and implementation work, not claims that the general-purpose language currently provides these capabilities.
+
+- [ ] Prototype optional preconditions, postconditions, and type invariants; define a small contract expression subset and precise diagnostics.
+- [ ] Define distinct assurance evidence for declared, runtime-checked, statically established, and unproven contracts; never label runtime assertions as proofs.
+- [ ] Specify owned-resource cleanup across scope exit, early return, typed failure, partial initialization, and cancellation; define destruction order and the limits of external cleanup.
+- [ ] Prototype typed resource-protocol transitions using ordinary types/traits; reject invalid transitions when the type system can establish them without forcing every type to use protocol annotations.
+- [ ] Define explicit operation outcomes for known success, known failure, and indeterminate external side effects; specify status reconciliation interfaces.
+- [ ] Define retry-safety contracts independently from error types; require idempotency, idempotency keys, conditional semantics, or provider reconciliation before retry.
+- [ ] Specify cancellation observation points, child-task failure aggregation, and cleanup semantics across scheduler and provider boundaries.
+- [ ] Specify monotonic deadline propagation and its interaction with nested tasks, timeouts, retries, and blocking foreign calls.
+- [ ] Extend ProgramIR contracts and conformance fixtures for resource lifecycle, cancellation, deadlines, operation uncertainty, and retry safety.
+- [ ] Define optional instrumentation metadata and stable source/task/operation provenance; require safe handling of secrets and sensitive payloads.
+- [ ] Define injectable clocks, random sources, schedulers, and external-service adapters for deterministic tests; keep production determinism claims bounded.
+- [ ] Prototype cost diagnostics for allocations, copies, task creation, blocking, locking, and foreign calls without making zero-cost guarantees.
+- [ ] Add compiler/backend/engine conformance tests proving that replacement implementations preserve the selected reliability semantics.
+
 ## Phase 2 — Language packages and isolated profiles
 
 Related issue: [#9](https://github.com/the-mindful-dude/bro/issues/9)
