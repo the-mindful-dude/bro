@@ -15,7 +15,7 @@ pub mod cancellation;
 pub use cancellation::CompileContext;
 pub use transport::BcepGrpcService;
 pub use remote::{RemoteCompilerEngine, RemoteCompilerLimits};
-pub use trust::{RemoteTlsConfig, RemoteTransportSecurity};
+pub use trust::{ProviderTrustPolicy, RemoteTlsConfig, RemoteTransportSecurity};
 
 pub const BCEP_MAJOR: u32 = 1;
 pub const BCEP_MINOR: u32 = 0;
