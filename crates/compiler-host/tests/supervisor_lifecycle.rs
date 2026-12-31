@@ -104,6 +104,23 @@ fn health_recovery_child_process() {
         .unwrap_or(0)
         + 1;
     std::fs::write(&counter, generation.to_string()).unwrap();
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("BRO_TEST_RESOURCE_LIMITS").is_some() {
+        for (resource, expected) in [
+            (libc::RLIMIT_CPU, 60),
+            (libc::RLIMIT_AS, 2 * 1024 * 1024 * 1024),
+            (libc::RLIMIT_FSIZE, 1024 * 1024),
+            (libc::RLIMIT_NOFILE, 128),
+            (libc::RLIMIT_NPROC, 128),
+        ] {
+            let mut actual = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+            // SAFETY: getrlimit initializes the supplied rlimit structure on success.
+            assert_eq!(unsafe { libc::getrlimit(resource, actual.as_mut_ptr()) }, 0);
+            let actual = unsafe { actual.assume_init() };
+            assert_eq!(actual.rlim_cur, expected, "resource {resource} soft limit");
+            assert_eq!(actual.rlim_max, expected, "resource {resource} hard limit");
+        }
+    }
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -172,6 +189,15 @@ async fn restarts_live_process_when_provider_health_rpc_becomes_unavailable() {
     spec.shutdown_timeout = Duration::from_secs(3);
     spec.health_interval = Duration::from_millis(100);
     spec.restart_policy.max_restarts = 1;
+    #[cfg(target_os = "linux")]
+    {
+        spec.resource_limits.cpu_time_seconds = Some(60);
+        spec.resource_limits.address_space_bytes = Some(2 * 1024 * 1024 * 1024);
+        spec.resource_limits.file_size_bytes = Some(1024 * 1024);
+        spec.resource_limits.open_files = Some(128);
+        spec.resource_limits.process_count = Some(128);
+    }
+    spec.env.insert("BRO_TEST_RESOURCE_LIMITS".into(), "1".into());
 
     let mut supervisor = CompilerProcessSupervisor::start(spec).await.unwrap();
     // Generation one remains alive but deliberately removes its gRPC listener.
