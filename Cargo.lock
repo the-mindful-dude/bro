@@ -318,6 +318,7 @@ name = "compiler-host"
 version = "0.1.0"
 dependencies = [
  "compiler-default",
+ "libc",
  "compiler-engine",
  "ir",
  "rcgen",
