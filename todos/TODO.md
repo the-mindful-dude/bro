@@ -579,6 +579,17 @@ Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53
 - [ ] Add mount/user/PID namespaces or a supported sandbox-runtime adapter, syscall filtering, capability bounding, and end-to-end privilege-boundary escape tests; identity dropping alone is not a complete sandbox.
 
 
+## Linux provider workspace quotas (1 January 2027)
+
+- [x] Add `ProviderIsolationPolicy::landlock_tmpfs(workspace, max_bytes, max_files)`.
+- [x] Require the configured workspace to be the exact root of a dedicated tmpfs mount with `rw,nosuid,nodev,noexec`.
+- [x] Verify tmpfs filesystem type, total byte capacity, inode ceiling, owner, and private directory permissions before provider launch.
+- [x] Fail closed for missing mounts, ordinary directories, zero limits, oversized capacity, or excessive inode ceilings.
+- [x] Reuse Landlock to confine provider writes to the quota-enforced workspace.
+- [ ] Provision tmpfs mounts automatically through a privileged, separately configured host adapter; current policy validates host-provisioned mounts.
+- [ ] Add per-invocation workspace lifecycle and cleanup.
+- [ ] Exercise byte and inode exhaustion on a privileged CI runner with dedicated tmpfs mounts.
+
 ## Linux provider syscall and capability containment (1 January 2027)
 
 - [x] Add an opt-in Linux seccomp denylist profile for x86_64 and aarch64 provider processes.
