@@ -20,12 +20,32 @@ pub enum ProviderIsolationPolicy {
     /// The directory is created if absent and canonicalized before launch.
     /// The provider's working directory, HOME, and temporary directory point
     /// into this workspace.
-    Landlock { workspace: PathBuf },
+    Landlock { workspace: PathBuf, read_only_paths: Vec<PathBuf> },
 }
 
 impl ProviderIsolationPolicy {
     pub fn landlock(workspace: impl Into<PathBuf>) -> Self {
-        Self::Landlock { workspace: workspace.into() }
+        let read_only_paths = [
+            "/usr", "/bin", "/sbin", "/lib", "/lib64",
+            "/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d",
+            "/etc/nsswitch.conf", "/etc/passwd", "/etc/group", "/etc/hosts",
+            "/etc/resolv.conf", "/etc/ssl/certs",
+            "/dev/null", "/dev/urandom", "/dev/random",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|path| path.exists())
+        .collect();
+        Self::Landlock { workspace: workspace.into(), read_only_paths }
+    }
+
+    /// Adds a host-selected read-only path to the provider's runtime allowlist.
+    /// Directory paths also permit executing files beneath that directory.
+    pub fn allow_read_only_path(mut self, path: impl Into<PathBuf>) -> Self {
+        if let Self::Landlock { read_only_paths, .. } = &mut self {
+            read_only_paths.push(path.into());
+        }
+        self
     }
 }
 
@@ -34,19 +54,31 @@ impl ProviderIsolationPolicy {
 pub(crate) struct PreparedIsolation {
     workspace: PathBuf,
     #[cfg(target_os = "linux")]
-    root: File,
-    #[cfg(target_os = "linux")]
     workspace_dir: File,
+    #[cfg(target_os = "linux")]
+    read_only: Vec<ReadOnlyHandle>,
     #[cfg(target_os = "linux")]
     handled_access_fs: u64,
 }
 
+#[cfg(target_os = "linux")]
+struct ReadOnlyHandle {
+    file: File,
+    allowed_access: u64,
+}
+
 #[derive(Clone, Copy)]
+struct ChildReadOnlyHandle {
+    fd: i32,
+    allowed_access: u64,
+}
+
+#[derive(Clone)]
 pub(crate) struct ChildIsolation {
     #[cfg(target_os = "linux")]
-    root_fd: i32,
-    #[cfg(target_os = "linux")]
     workspace_fd: i32,
+    #[cfg(target_os = "linux")]
+    read_only: Vec<ChildReadOnlyHandle>,
     #[cfg(target_os = "linux")]
     handled_access_fs: u64,
 }
@@ -57,8 +89,11 @@ impl PreparedIsolation {
         {
             use std::os::fd::AsRawFd;
             ChildIsolation {
-                root_fd: self.root.as_raw_fd(),
                 workspace_fd: self.workspace_dir.as_raw_fd(),
+                read_only: self.read_only.iter().map(|entry| ChildReadOnlyHandle {
+                    fd: entry.file.as_raw_fd(),
+                    allowed_access: entry.allowed_access,
+                }).collect(),
                 handled_access_fs: self.handled_access_fs,
             }
         }
@@ -68,11 +103,12 @@ impl PreparedIsolation {
 
     pub(crate) fn prepare(
         policy: &ProviderIsolationPolicy,
+        executable: &Path,
     ) -> Result<Option<Self>, CompilerHostError> {
         match policy {
             ProviderIsolationPolicy::Disabled => Ok(None),
-            ProviderIsolationPolicy::Landlock { workspace } => {
-                Self::prepare_landlock(workspace).map(Some)
+            ProviderIsolationPolicy::Landlock { workspace, read_only_paths } => {
+                Self::prepare_landlock(workspace, read_only_paths, executable).map(Some)
             }
         }
     }
@@ -82,7 +118,11 @@ impl PreparedIsolation {
     }
 
     #[cfg(target_os = "linux")]
-    fn prepare_landlock(workspace: &Path) -> Result<Self, CompilerHostError> {
+    fn prepare_landlock(
+        workspace: &Path,
+        read_only_paths: &[PathBuf],
+        executable: &Path,
+    ) -> Result<Self, CompilerHostError> {
         let abi = landlock_abi_version().map_err(|error| {
             CompilerHostError::new(
                 "BCEP_SANDBOX_UNAVAILABLE",
@@ -131,13 +171,6 @@ impl PreparedIsolation {
             ));
         }
 
-        let root = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
-            .open("/")
-            .map_err(|error| {
-                CompilerHostError::new("BCEP_SANDBOX_PREPARE_FAILED", error.to_string())
-            })?;
         let workspace_dir = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
@@ -146,6 +179,52 @@ impl PreparedIsolation {
                 CompilerHostError::new("BCEP_SANDBOX_PREPARE_FAILED", error.to_string())
             })?;
 
+        let mut paths = read_only_paths.to_vec();
+        let executable_parent = if executable.is_absolute() {
+            executable.parent().map(Path::to_path_buf)
+        } else if executable.components().count() > 1 {
+            std::env::current_dir().ok().and_then(|cwd| cwd.join(executable).parent().map(Path::to_path_buf))
+        } else {
+            None
+        };
+        if let Some(parent) = executable_parent {
+            paths.push(parent);
+        }
+
+        let mut read_only = Vec::new();
+        let mut canonical_paths = std::collections::BTreeSet::new();
+        for path in paths {
+            let canonical = fs::canonicalize(&path).map_err(|error| {
+                CompilerHostError::new(
+                    "BCEP_SANDBOX_READ_PATH_INVALID",
+                    format!("cannot resolve read-only provider path '{}': {error}", path.display()),
+                )
+            })?;
+            if canonical == Path::new("/") {
+                return Err(CompilerHostError::new(
+                    "BCEP_SANDBOX_READ_PATH_INVALID",
+                    "filesystem root cannot be added to the provider read allowlist",
+                ));
+            }
+            if !canonical_paths.insert(canonical.clone()) {
+                continue;
+            }
+            let metadata = fs::metadata(&canonical).map_err(|error| {
+                CompilerHostError::new("BCEP_SANDBOX_READ_PATH_INVALID", error.to_string())
+            })?;
+            let allowed_access = if metadata.is_dir() {
+                LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR
+            } else {
+                LANDLOCK_ACCESS_FS_READ_FILE
+            };
+            let file = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
+                .open(&canonical)
+                .map_err(|error| CompilerHostError::new("BCEP_SANDBOX_PREPARE_FAILED", error.to_string()))?;
+            read_only.push(ReadOnlyHandle { file, allowed_access });
+        }
+
         // Landlock ABI 1 defines rights through MAKE_SYM. ABI 2 adds REFER,
         // ABI 3 adds TRUNCATE, and ABI 5 adds IOCTL_DEV.
         let mut handled_access_fs = (1u64 << 13) - 1;
@@ -153,11 +232,15 @@ impl PreparedIsolation {
         if abi >= 3 { handled_access_fs |= 1u64 << 14; }
         if abi >= 5 { handled_access_fs |= 1u64 << 15; }
 
-        Ok(Self { workspace, root, workspace_dir, handled_access_fs })
+        Ok(Self { workspace, workspace_dir, read_only, handled_access_fs })
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn prepare_landlock(_workspace: &Path) -> Result<Self, CompilerHostError> {
+    fn prepare_landlock(
+        _workspace: &Path,
+        _read_only_paths: &[PathBuf],
+        _executable: &Path,
+    ) -> Result<Self, CompilerHostError> {
         Err(CompilerHostError::new(
             "BCEP_SANDBOX_UNSUPPORTED",
             "the selected Landlock filesystem policy is currently supported only on Linux",
@@ -175,6 +258,7 @@ impl ChildIsolation {
         const LANDLOCK_ACCESS_FS_EXECUTE: u64 = 1 << 0;
         const LANDLOCK_ACCESS_FS_READ_FILE: u64 = 1 << 2;
         const LANDLOCK_ACCESS_FS_READ_DIR: u64 = 1 << 3;
+        const LANDLOCK_ACCESS_FS_WRITE_FILE: u64 = 1 << 1;
 
         #[repr(C)]
         struct RulesetAttr { handled_access_fs: u64 }
@@ -196,31 +280,30 @@ impl ChildIsolation {
         }
 
         let result = (|| {
-            let root_rule = PathBeneathAttr {
-                allowed_access: LANDLOCK_ACCESS_FS_EXECUTE
-                    | LANDLOCK_ACCESS_FS_READ_FILE
-                    | LANDLOCK_ACCESS_FS_READ_DIR,
-                parent_fd: self.root_fd,
-            };
+            for entry in &self.read_only {
+                let rule = PathBeneathAttr {
+                    allowed_access: entry.allowed_access,
+                    parent_fd: entry.fd,
+                };
+                // SAFETY: each fd is an open O_PATH descriptor and rule is initialized.
+                if unsafe {
+                    libc::syscall(
+                        445,
+                        ruleset_fd,
+                        LANDLOCK_RULE_PATH_BENEATH,
+                        &rule as *const PathBeneathAttr,
+                        0u32,
+                    )
+                } < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+
             let workspace_rule = PathBeneathAttr {
                 allowed_access: self.handled_access_fs,
                 parent_fd: self.workspace_fd,
             };
-
-            // SAFETY: both rules point to initialized ABI-compatible structures
-            // and parent_fd values refer to open O_PATH directory descriptors.
-            if unsafe {
-                libc::syscall(
-                    445,
-                    ruleset_fd,
-                    LANDLOCK_RULE_PATH_BENEATH,
-                    &root_rule as *const PathBeneathAttr,
-                    0u32,
-                )
-            } < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            // SAFETY: same contract as the root rule above.
+            // SAFETY: workspace_fd is an open O_PATH directory descriptor.
             if unsafe {
                 libc::syscall(
                     445,
