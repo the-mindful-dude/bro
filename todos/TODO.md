@@ -536,9 +536,9 @@ Full CI passed on implementation head `11ce358e327de2ea9b06922bb0e3e8b7a7a5b0fb`
 - [x] Place Unix providers in a dedicated session/process group and terminate the complete group on restart/shutdown or unexpected parent exit so provider-spawned descendants are not orphaned.
 - [x] Clear inherited host environment by default; pass only explicitly configured variables unless a host deliberately opts into inheritance.
 - [x] Add regression coverage for resource ceilings observed inside the launched provider and for descendant termination.
-- [x] Add opt-in Linux Landlock filesystem confinement with a dedicated provider workspace, read/execute access to the host filesystem, and write access restricted to the workspace.
+- [x] Add opt-in Linux Landlock filesystem confinement with a dedicated provider workspace, an explicit runtime read allowlist, and write access restricted to the workspace.
 - [x] Fail provider startup when the requested Landlock policy is unsupported, the workspace is invalid, or the kernel rejects ruleset installation.
-- [x] Add a process-level integration test proving workspace writes succeed and writes outside the workspace are denied.
+- [x] Add process-level integration coverage proving workspace writes succeed, writes outside the workspace are denied, and unlisted host files cannot be read.
 - [ ] Add network namespace policy, privilege dropping, syscall filtering, mount isolation, and cgroup-backed resource controls before treating third-party providers as fully sandboxed.
 - [ ] Add certificate rotation/revocation and workload identity integration.
 
