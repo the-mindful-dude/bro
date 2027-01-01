@@ -579,6 +579,18 @@ Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53
 - [ ] Add mount/user/PID namespaces or a supported sandbox-runtime adapter, syscall filtering, capability bounding, and end-to-end privilege-boundary escape tests; identity dropping alone is not a complete sandbox.
 
 
+## Linux provider syscall and capability containment (1 January 2027)
+
+- [x] Add an opt-in Linux seccomp denylist profile for x86_64 and aarch64 provider processes.
+- [x] Deny selected high-risk mount/namespace, tracing, module, keyring, BPF/perf, userfaultfd, and io_uring syscalls with EPERM; kill on syscall-architecture mismatch.
+- [x] Add a process-level test proving ptrace is denied by the installed filter.
+- [x] Add an opt-in capability bounding-set reduction policy that clears ambient capabilities and drops every supported capability before optional UID/GID dropping.
+- [x] Preflight CAP_SETPCAP and kernel capability range; fail before provider launch when the supervisor cannot enforce the requested policy.
+- [x] Add a process-level test verifying an empty child capability bounding set on privileged Linux runners.
+- [ ] Add an architecture-specific, auditable syscall allowlist profile for minimal provider workloads; the current denylist is defense in depth and does not constrain every syscall.
+- [ ] Add capability tests for already-effective and permitted sets after exec under each supported identity transition.
+- [ ] Validate policies against representative compiler providers and document required syscall/capability exceptions without weakening defaults.
+
 ## Linux provider network isolation (1 January 2027)
 
 - [x] Add an opt-in host-owned Linux network namespace policy for supervised BCEP compiler providers.
