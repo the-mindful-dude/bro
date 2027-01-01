@@ -1,4 +1,4 @@
-use compiler_host::{CompilerProcessSupervisor, ProviderProcessSpec};
+use compiler_host::{CompilerProcessSupervisor, ProviderIsolationPolicy, ProviderProcessSpec};
 use compiler_engine::{CompilerEngine, CompilerRegistry};
 use std::{collections::BTreeMap, net::TcpListener, path::PathBuf, time::Duration};
 
@@ -22,6 +22,14 @@ async fn supervises_provider_start_health_restart_and_shutdown() {
     spec.shutdown_timeout = Duration::from_secs(3);
     spec.health_interval = Duration::from_millis(50);
     spec.restart_policy.max_restarts = 1;
+    #[cfg(target_os = "linux")]
+    {
+        let workspace = std::env::temp_dir().join(format!(
+            "bro-supervised-provider-workspace-{}",
+            std::process::id(),
+        ));
+        spec.isolation = ProviderIsolationPolicy::landlock(workspace);
+    }
 
     let mut supervisor = CompilerProcessSupervisor::start(spec).await.unwrap();
     let provider = supervisor.provider();
