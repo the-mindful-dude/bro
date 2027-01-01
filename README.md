@@ -85,7 +85,7 @@ bash scripts/script.sh
 - [Common Intermediate Representation](docs/architecture/common-ir.md) — Bro-owned semantic IR and verification.
 - [Compiler backends and artifacts](docs/architecture/compiler-backends.md) — provider integration and artifact production.
 - [Stable language portability](docs/architecture/language-portability.md) — compatibility rules for replacing implementations.
-- [Execution engines and host capabilities](docs/architecture/execution-engines.md) — program execution, host authority, and lifecycle.
+- [Execution engines and host capabilities](docs/architecture/execution-engines.md) — program execution, isolation profiles, host authority, replaceable sandbox providers, and lifecycle.
 - [Architecture overview](docs/architecture/README.md) — subsystem ownership and implementation boundaries.
 - [Engineering roadmap](todos/TODO.md) — implementation tasks and release gates.
 - [Engineering rules](AGENTS.md) — repository-wide constraints for contributors.
