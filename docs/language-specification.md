@@ -149,7 +149,7 @@ public class Session {
 }
 ~~~
 
-Attributes are namespaced, statically resolved, and validated at compile time. The provider declares which declaration kinds it accepts, its typed arguments, the semantic/IR transformation it contributes, and the effects or capabilities it requires. Unknown attributes, invalid targets, invalid arguments, and incompatible provider versions are compile errors.
+Package-provided attributes are namespaced, statically resolved, and validated at compile time. The provider declares which declaration kinds it accepts, its typed arguments, the semantic/IR transformation it contributes, and the effects or capabilities it requires. Unknown attributes, invalid targets, invalid arguments, and incompatible provider versions are compile errors. Bro may reserve a small set of core-defined attributes for security-sensitive language/host contracts; those are specified by Bro itself, cannot be supplied or redefined by packages, and must never be silently ignored.
 
 An attribute is not arbitrary runtime code and cannot grant itself host permissions. Its implementation is supplied by an explicitly installed package or by the Bro toolchain. The compiler validates the attribute's output through the normal type, ownership, effect, and safety verifiers.
 
@@ -645,6 +645,35 @@ Recovery is a policy decision and may involve read-only status reconciliation, c
 The typed IR and runtime contracts should preserve source provenance and task/operation relationships needed for diagnostics and optional instrumentation. Instrumentation should be vendor-neutral at the semantic boundary and able to interoperate with established trace-context conventions. Telemetry collection and export are opt-in; secrets and sensitive payloads must not be captured by default.
 
 Test interfaces should allow a host to substitute clocks, random sources, schedulers, and external service adapters. A test engine may provide deterministic scheduling, fault injection, and replay. These are testing capabilities, not a claim that production execution or all external systems are deterministic. The exact test interfaces may be standard-library or host services and remain open.
+
+
+### 8.4 Isolated execution boundaries
+
+Bro should provide a portable, host-enforced isolation contract for selected functions or task execution units. Isolation is a first-class execution capability, but it is not the same as a container, and it is not implemented by the current resource-plan engine or compiler-provider supervisor. The existing compiler-host policies protect supervised BCEP compiler processes only; they do not sandbox general-purpose Bro functions.
+
+A proposed core declaration attribute is:
+
+~~~bro
+@bro::isolate(profile = "untrusted")
+public async fn evaluate_code(input: CodeInput) -> Result<CodeResult, ExecutionError> !{compute} {
+    // The host runs this execution unit under at least the named isolation profile.
+}
+~~~
+
+This is an illustrative design candidate, not frozen syntax or an implemented feature. `bro::isolate` is intended to be a reserved core-defined attribute because its meaning is security-sensitive and must not be supplied, redefined, or silently ignored by an optional package. It applies to an explicit asynchronous execution boundary, not arbitrary synchronous functions or every nested call by implication.
+
+The attribute requests a minimum isolation profile from trusted host configuration. Profile names and their concrete guarantees are host/deployment-defined and versioned; examples such as `restricted` or `untrusted` are illustrative, not universal built-in profiles. A host may strengthen the requested boundary but must not weaken it. If no configured provider can meet the required profile on the current platform, execution is rejected before user code runs. The runtime must never silently fall back to in-process execution.
+
+Keep four independent declarations/policies:
+
+- **Isolation profile:** minimum security boundary for this execution unit.
+- **Effects and capabilities:** what operations the function may request. The host grants concrete capabilities separately; the isolation attribute grants none.
+- **Resource budgets:** CPU, memory, wall-clock time, process/thread count, workspace disk, output size, and other quotas. These are host-enforced policies, not implied by the profile name.
+- **Execution backend:** the mechanism selected by trusted host policy, such as a native OS sandbox, WASM runtime, OCI-compatible container runtime, microVM, or remote isolation service. Source code does not select a vendor or image.
+
+The execution boundary must have explicit input/output and lifecycle semantics. Initially, values crossing the boundary must implement a versioned serialization/ABI contract. Borrowed references, stack addresses, implicit shared mutable state, arbitrary closures/captures, and process-local FFI handles cannot cross unless a later explicit contract defines their safe transfer. Capabilities are passed explicitly and attenuated by host policy. The ProgramEngine contract must define typed failure mapping, cancellation and deadline propagation, child-task joining, resource-budget inheritance, observable effects, cleanup, and nested isolation behavior.
+
+A container provides packaging and process/environment separation; it is not by itself proof of a strong security boundary. Bro should define the policy and adapter contracts and may ship reference providers, but should not embed a mandatory Docker daemon or implement an OCI runtime. Third-party OCI, WASM, OS-sandbox, and microVM providers remain replaceable and must advertise only guarantees they can enforce. Xiron may schedule and durably orchestrate isolated workloads, but it is not required for local isolation and does not own Bro's language semantics.
 
 ## 9. Replaceable language rules, compilers, and engines
 
