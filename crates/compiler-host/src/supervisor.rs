@@ -8,7 +8,7 @@ use compiler_engine::{
     CompilerEngine, CompilerEngineDescriptor, CompilerHostError, CompileRequest,
     CompileResponse, RemoteCompilerEngine, RemoteCompilerLimits, RemoteTransportSecurity,
 };
-use crate::sandbox::{ChildIsolation, PreparedIsolation, ProviderIsolationPolicy};
+use crate::sandbox::{PreparedIsolation, ProviderIsolationPolicy};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
