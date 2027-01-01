@@ -217,13 +217,14 @@ impl PreparedIsolation {
         if !metadata.is_dir() || metadata.uid() != expected_uid.unwrap_or_else(|| unsafe { libc::geteuid() }) {
             return Err(CompilerHostError::new(
                 "BCEP_SANDBOX_WORKSPACE_INVALID",
-                "provider workspace must be a directory owned by the host user",
+                "provider workspace must be owned by the configured provider execution UID",
             ));
         }
-        if metadata.permissions().mode() & 0o077 != 0 {
+        let workspace_mode = metadata.permissions().mode();
+        if workspace_mode & 0o077 != 0 || workspace_mode & 0o700 != 0o700 {
             return Err(CompilerHostError::new(
                 "BCEP_SANDBOX_WORKSPACE_INVALID",
-                "provider workspace must not grant group or other permissions",
+                "provider workspace must grant owner read/write/execute and no group/other permissions (0700 or stricter)",
             ));
         }
         if let Some((max_bytes, max_files)) = tmpfs_limits {
