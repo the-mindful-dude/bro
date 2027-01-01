@@ -7,6 +7,8 @@
 use compiler_engine::CompilerHostError;
 use std::{fs, path::{Path, PathBuf}};
 #[cfg(target_os = "linux")]
+use std::{ffi::CString, os::unix::ffi::OsStrExt};
+#[cfg(target_os = "linux")]
 const LANDLOCK_ACCESS_FS_EXECUTE: u64 = 1 << 0;
 #[cfg(target_os = "linux")]
 const LANDLOCK_ACCESS_FS_WRITE_FILE: u64 = 1 << 1;
@@ -29,6 +31,14 @@ pub enum ProviderIsolationPolicy {
     /// The provider's working directory, HOME, and temporary directory point
     /// into this workspace.
     Landlock { workspace: PathBuf, read_only_paths: Vec<PathBuf> },
+    /// Landlock confinement backed by a host-provisioned, dedicated tmpfs mount.
+    /// The mount must have noexec,nosuid,nodev and bounded size/inode ceilings.
+    LandlockTmpfs {
+        workspace: PathBuf,
+        read_only_paths: Vec<PathBuf>,
+        max_bytes: u64,
+        max_files: u64,
+    },
 }
 
 impl ProviderIsolationPolicy {
@@ -47,11 +57,28 @@ impl ProviderIsolationPolicy {
         Self::Landlock { workspace: workspace.into(), read_only_paths }
     }
 
+    /// Requires a dedicated host-mounted tmpfs workspace with hard byte and
+    /// inode ceilings. The host must provision the mount before provider startup.
+    pub fn landlock_tmpfs(
+        workspace: impl Into<PathBuf>,
+        max_bytes: u64,
+        max_files: u64,
+    ) -> Self {
+        let workspace = workspace.into();
+        let read_only_paths = match Self::landlock(workspace.clone()) {
+            Self::Landlock { read_only_paths, .. } => read_only_paths,
+            _ => Vec::new(),
+        };
+        Self::LandlockTmpfs { workspace, read_only_paths, max_bytes, max_files }
+    }
+
     /// Adds a host-selected read-only path to the provider's runtime allowlist.
     /// Directory paths also permit executing files beneath that directory.
     pub fn allow_read_only_path(mut self, path: impl Into<PathBuf>) -> Self {
-        if let Self::Landlock { read_only_paths, .. } = &mut self {
-            read_only_paths.push(path.into());
+        match &mut self {
+            Self::Landlock { read_only_paths, .. }
+            | Self::LandlockTmpfs { read_only_paths, .. } => read_only_paths.push(path.into()),
+            Self::Disabled => {}
         }
         self
     }
@@ -117,7 +144,16 @@ impl PreparedIsolation {
         match policy {
             ProviderIsolationPolicy::Disabled => Ok(None),
             ProviderIsolationPolicy::Landlock { workspace, read_only_paths } => {
-                Self::prepare_landlock(workspace, read_only_paths, executable, expected_uid).map(Some)
+                Self::prepare_landlock(workspace, read_only_paths, executable, expected_uid, None).map(Some)
+            }
+            ProviderIsolationPolicy::LandlockTmpfs { workspace, read_only_paths, max_bytes, max_files } => {
+                Self::prepare_landlock(
+                    workspace,
+                    read_only_paths,
+                    executable,
+                    expected_uid,
+                    Some((*max_bytes, *max_files)),
+                ).map(Some)
             }
         }
     }
@@ -132,6 +168,7 @@ impl PreparedIsolation {
         read_only_paths: &[PathBuf],
         executable: &Path,
         expected_uid: Option<u32>,
+        tmpfs_limits: Option<(u64, u64)>,
     ) -> Result<Self, CompilerHostError> {
         let abi = landlock_abi_version().map_err(|error| {
             CompilerHostError::new(
@@ -146,13 +183,22 @@ impl PreparedIsolation {
             ));
         }
 
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true).mode(0o700).create(workspace).map_err(|error| {
-            CompilerHostError::new(
-                "BCEP_SANDBOX_WORKSPACE_FAILED",
-                format!("cannot create provider workspace '{}': {error}", workspace.display()),
-            )
-        })?;
+        if let Some((max_bytes, max_files)) = tmpfs_limits {
+            if max_bytes == 0 || max_files == 0 {
+                return Err(CompilerHostError::new(
+                    "BCEP_SANDBOX_WORKSPACE_LIMIT_INVALID",
+                    "tmpfs workspace byte and file-count limits must be greater than zero",
+                ));
+            }
+        } else {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700).create(workspace).map_err(|error| {
+                CompilerHostError::new(
+                    "BCEP_SANDBOX_WORKSPACE_FAILED",
+                    format!("cannot create provider workspace '{}': {error}", workspace.display()),
+                )
+            })?;
+        }
         let workspace = fs::canonicalize(workspace).map_err(|error| {
             CompilerHostError::new(
                 "BCEP_SANDBOX_WORKSPACE_FAILED",
@@ -179,6 +225,9 @@ impl PreparedIsolation {
                 "BCEP_SANDBOX_WORKSPACE_INVALID",
                 "provider workspace must not grant group or other permissions",
             ));
+        }
+        if let Some((max_bytes, max_files)) = tmpfs_limits {
+            validate_tmpfs_workspace(&workspace, max_bytes, max_files)?;
         }
 
         let workspace_dir = OpenOptions::new()
@@ -253,6 +302,7 @@ impl PreparedIsolation {
         _read_only_paths: &[PathBuf],
         _executable: &Path,
         _expected_uid: Option<u32>,
+        _tmpfs_limits: Option<(u64, u64)>,
     ) -> Result<Self, CompilerHostError> {
         Err(CompilerHostError::new(
             "BCEP_SANDBOX_UNSUPPORTED",
@@ -369,6 +419,95 @@ fn landlock_abi_version() -> std::io::Result<i32> {
     } else {
         Ok(result as i32)
     }
+}
+
+
+#[cfg(target_os = "linux")]
+fn validate_tmpfs_workspace(
+    workspace: &Path,
+    max_bytes: u64,
+    max_files: u64,
+) -> Result<(), CompilerHostError> {
+    const TMPFS_MAGIC: u64 = 0x0102_1994;
+    let mountinfo = fs::read("/proc/self/mountinfo").map_err(|error| {
+        CompilerHostError::new("BCEP_SANDBOX_TMPFS_PROBE_FAILED", format!("cannot read mount table: {error}"))
+    })?;
+    let workspace_bytes = workspace.as_os_str().as_bytes();
+    let mut dedicated_mount = false;
+
+    for line in mountinfo.split(|byte| *byte == b'\n') {
+        let Some(separator) = line.windows(3).position(|window| window == b" - ") else { continue; };
+        let left = line[..separator].split(|byte| byte.is_ascii_whitespace()).collect::<Vec<_>>();
+        let right = line[separator + 3..].split(|byte| byte.is_ascii_whitespace()).collect::<Vec<_>>();
+        if left.len() < 6 || right.is_empty() { continue; }
+        let root = decode_mountinfo_field(left[3]);
+        let mountpoint = decode_mountinfo_field(left[4]);
+        let options = left[5].split(|byte| *byte == b',').collect::<Vec<_>>();
+        if mountpoint == workspace_bytes
+            && root == b"/"
+            && right[0] == b"tmpfs"
+            && options.contains(&b"rw".as_slice())
+            && options.contains(&b"nosuid".as_slice())
+            && options.contains(&b"nodev".as_slice())
+            && options.contains(&b"noexec".as_slice())
+        {
+            dedicated_mount = true;
+            break;
+        }
+    }
+    if !dedicated_mount {
+        return Err(CompilerHostError::new(
+            "BCEP_SANDBOX_TMPFS_REQUIRED",
+            "bounded workspace must be the root of a dedicated tmpfs mount with rw,nosuid,nodev,noexec options",
+        ));
+    }
+
+    let path = CString::new(workspace_bytes).map_err(|_| {
+        CompilerHostError::new("BCEP_SANDBOX_TMPFS_PROBE_FAILED", "workspace path contains a NUL byte")
+    })?;
+    let mut stats = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: path is NUL-terminated and stats points to writable statfs storage.
+    if unsafe { libc::statfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return Err(CompilerHostError::new(
+            "BCEP_SANDBOX_TMPFS_PROBE_FAILED",
+            format!("cannot inspect workspace filesystem: {}", std::io::Error::last_os_error()),
+        ));
+    }
+    // SAFETY: statfs initialized the output structure on success.
+    let stats = unsafe { stats.assume_init() };
+    if stats.f_type as u64 != TMPFS_MAGIC {
+        return Err(CompilerHostError::new("BCEP_SANDBOX_TMPFS_REQUIRED", "bounded workspace is not backed by tmpfs"));
+    }
+    let total_bytes = (stats.f_blocks as u64).checked_mul(stats.f_bsize as u64).ok_or_else(|| {
+        CompilerHostError::new("BCEP_SANDBOX_TMPFS_PROBE_FAILED", "tmpfs capacity overflow")
+    })?;
+    let total_files = stats.f_files as u64;
+    if total_bytes == 0 || total_bytes > max_bytes || total_files == 0 || total_files > max_files {
+        return Err(CompilerHostError::new(
+            "BCEP_SANDBOX_TMPFS_LIMIT_EXCEEDED",
+            format!("tmpfs limits exceed requested ceilings (filesystem: {total_bytes} bytes, {total_files} inodes; requested maximum: {max_bytes} bytes, {max_files} files)"),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn decode_mountinfo_field(field: &[u8]) -> Vec<u8> {
+    let mut decoded = Vec::with_capacity(field.len());
+    let mut index = 0;
+    while index < field.len() {
+        if field[index] == b'\\'
+            && index + 3 < field.len()
+            && field[index + 1..index + 4].iter().all(|byte| (b'0'..=b'7').contains(byte))
+        {
+            decoded.push((field[index + 1] - b'0') * 64 + (field[index + 2] - b'0') * 8 + (field[index + 3] - b'0'));
+            index += 4;
+        } else {
+            decoded.push(field[index]);
+            index += 1;
+        }
+    }
+    decoded
 }
 
 #[cfg(all(test, target_os = "linux"))]
