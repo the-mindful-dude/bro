@@ -8,7 +8,7 @@ use compiler_engine::{
     CompilerEngine, CompilerEngineDescriptor, CompilerHostError, CompileRequest,
     CompileResponse, RemoteCompilerEngine, RemoteCompilerLimits, RemoteTransportSecurity,
 };
-use crate::sandbox::{PreparedIsolation, ProviderIsolationPolicy};
+use crate::sandbox::{ChildIsolation, PreparedIsolation, ProviderIsolationPolicy};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -480,7 +480,7 @@ fn configure_child_process(
     {
         use std::os::unix::process::CommandExt;
         let limits = limits.clone();
-        let isolation_fds = isolation.map(|prepared| prepared as *const PreparedIsolation as usize);
+        let isolation_policy = isolation.map(PreparedIsolation::child_policy);
         // SAFETY: the hook invokes only async-signal-safe syscalls and uses
         // parent-opened O_PATH descriptors; it performs no allocation/locking.
         unsafe {
@@ -489,9 +489,8 @@ fn configure_child_process(
                     return Err(std::io::Error::last_os_error());
                 }
                 apply_unix_resource_limits(&limits)?;
-                if let Some(address) = isolation_fds {
-                    let prepared = &*(address as *const PreparedIsolation);
-                    prepared.apply_in_child()?;
+                if let Some(policy) = isolation_policy {
+                    policy.apply_in_child()?;
                 }
                 Ok(())
             });
