@@ -545,3 +545,6 @@ Full CI passed on implementation head `11ce358e327de2ea9b06922bb0e3e8b7a7a5b0fb`
 Landlock is opt-in and enforces filesystem access only; it is not a complete sandbox. Network, privilege, syscall, mount, and credential isolation remain outstanding for untrusted provider execution; see [issue #16](https://github.com/the-mindful-dude/bro/issues/16).
 
 CI passed on the implementation tree at commit `1d1350d8d31fdd8e39e27988ddc7df18047599dd`: [run #53027392655](https://github.com/the-mindful-dude/bro/actions/runs/53027392655). Workspace check, Clippy with warnings denied, all workspace tests (including process-group termination and kernel-limit/environment isolation), documentation tests, Xiron Go build/race tests/vet, and shell checks passed.
+
+
+Landlock implementation validation passed on code head `c483766fe1c5538d6ae53acfdabe69426d8d9d83`: [GitHub Actions run #53172713871](https://github.com/the-mindful-dude/bro/actions/runs/53172713871). Workspace check, Clippy with warnings denied, all workspace tests (including Landlock filesystem denial and supervised provider restart coverage), documentation tests, Xiron Go build/race tests/vet, and shell checks passed.
