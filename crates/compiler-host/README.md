@@ -44,7 +44,7 @@ The `compiler-host` library exposes `CompilerProcessSupervisor`,
 - Applies bounded exponential restart backoff and restart limits.
 - On Unix, creates a dedicated session/process group for each provider and kills the entire group on shutdown, including provider-spawned descendants.
 - Applies opt-in kernel resource ceilings before provider execution: CPU time, virtual address space, per-file size, open file descriptors, and (on Linux) process count. Limits are inherited by descendants.
-- Supports opt-in Linux Landlock filesystem confinement. The host prepares a dedicated workspace, makes it the provider working directory and HOME/TMPDIR, grants read/execute access to the host filesystem, and grants write access only beneath that workspace. If Landlock is unavailable or setup fails, provider startup fails before execution.
+- Supports opt-in Linux Landlock filesystem confinement. The host prepares a dedicated workspace, makes it the provider working directory and HOME/TMPDIR, grants read/execute access only to an explicit runtime allowlist (standard runtime directories and the provider executable directory by default), and grants write access only beneath the workspace. Add custom runtime paths with `ProviderIsolationPolicy::allow_read_only_path`. If Landlock is unavailable or setup fails, provider startup fails before execution.
 - Preserves one registry-facing `ManagedCompilerEngine` handle while swapping
   the underlying remote channel after a restart. The complete negotiated descriptor must remain unchanged across
   restarts, including supported schemas, targets, dialects, and capabilities.
@@ -68,11 +68,13 @@ spec.resource_limits = ProcessResourceLimits {
     process_count: if cfg!(target_os = "linux") { Some(64) } else { None },
 };
 // Linux-only, fail-closed filesystem confinement. Use a dedicated directory
-// owned by the host for this provider instance.
+// owned by the host for this provider instance. Custom runtime files can be
+// added explicitly; host home directories and other paths remain unreadable.
 if cfg!(target_os = "linux") {
     spec.isolation = ProviderIsolationPolicy::landlock(
         "/var/lib/bro/providers/example/workspace",
-    );
+    )
+    .allow_read_only_path("/opt/vendor/compiler-runtime");
 }
 let mut supervisor = CompilerProcessSupervisor::start(spec).await?;
 let mut registry = CompilerRegistry::new();
