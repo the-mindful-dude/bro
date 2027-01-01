@@ -112,11 +112,12 @@ impl PreparedIsolation {
     pub(crate) fn prepare(
         policy: &ProviderIsolationPolicy,
         executable: &Path,
+        expected_uid: Option<u32>,
     ) -> Result<Option<Self>, CompilerHostError> {
         match policy {
             ProviderIsolationPolicy::Disabled => Ok(None),
             ProviderIsolationPolicy::Landlock { workspace, read_only_paths } => {
-                Self::prepare_landlock(workspace, read_only_paths, executable).map(Some)
+                Self::prepare_landlock(workspace, read_only_paths, executable, expected_uid).map(Some)
             }
         }
     }
@@ -130,6 +131,7 @@ impl PreparedIsolation {
         workspace: &Path,
         read_only_paths: &[PathBuf],
         executable: &Path,
+        expected_uid: Option<u32>,
     ) -> Result<Self, CompilerHostError> {
         let abi = landlock_abi_version().map_err(|error| {
             CompilerHostError::new(
@@ -166,7 +168,7 @@ impl PreparedIsolation {
         let metadata = fs::metadata(&workspace).map_err(|error| {
             CompilerHostError::new("BCEP_SANDBOX_WORKSPACE_FAILED", error.to_string())
         })?;
-        if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
+        if !metadata.is_dir() || metadata.uid() != expected_uid.unwrap_or_else(|| unsafe { libc::geteuid() }) {
             return Err(CompilerHostError::new(
                 "BCEP_SANDBOX_WORKSPACE_INVALID",
                 "provider workspace must be a directory owned by the host user",
@@ -250,6 +252,7 @@ impl PreparedIsolation {
         _workspace: &Path,
         _read_only_paths: &[PathBuf],
         _executable: &Path,
+        _expected_uid: Option<u32>,
     ) -> Result<Self, CompilerHostError> {
         Err(CompilerHostError::new(
             "BCEP_SANDBOX_UNSUPPORTED",
@@ -392,6 +395,7 @@ mod tests {
         let prepared = PreparedIsolation::prepare(
             &ProviderIsolationPolicy::landlock(&workspace),
             Path::new("/bin/sh"),
+            None,
         )
         .expect("Landlock must be available on the Linux CI kernel")
         .expect("enabled isolation must be prepared");
