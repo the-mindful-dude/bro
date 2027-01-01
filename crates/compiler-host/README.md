@@ -29,7 +29,7 @@ The host handles Ctrl-C and SIGTERM and allows up to 30 seconds for the gRPC ser
 ## External provider supervision API
 
 The `compiler-host` library exposes `CompilerProcessSupervisor`,
-`ProviderProcessSpec`, `ProcessResourceLimits`, `CgroupV2Limits`, `ProviderExecutionIdentity`, and `ManagedCompilerEngine`. The supervisor:
+`ProviderProcessSpec`, `ProcessResourceLimits`, `CgroupV2Limits`, `ProviderExecutionIdentity`, `ProviderNetworkPolicy`, and `ManagedCompilerEngine`. The supervisor:
 
 - Launches a configured executable with explicit arguments and environment.
 - Keeps stdin/stdout isolated and inherits stderr for provider diagnostics. Clears the host environment by default and passes only explicitly configured variables; hosts may opt into full inheritance when required.
@@ -65,7 +65,7 @@ let mut spec = ProviderProcessSpec::new(
 );
 // Strict network isolation requires CAP_SYS_ADMIN on Linux.
 spec.network = ProviderNetworkPolicy::LinuxIsolatedNamespace;
-// Optional privilege drop; prepare the Landlock workspace owned by this UID.
+// Optional privilege drop; any Landlock workspace must be owned by this UID.
 spec.execution_identity = Some(ProviderExecutionIdentity::new(65534, 65534));
 spec.resource_limits = ProcessResourceLimits {
     cpu_time_seconds: Some(300),
@@ -84,7 +84,8 @@ budget.process_count_max = Some(128);
 spec.cgroup_limits = Some(budget);
 
 // Linux-only, fail-closed filesystem confinement. Use a dedicated directory
-// owned by the host for this provider instance. Custom runtime files can be
+// private and owned by the target UID when identity dropping is enabled.
+// Custom runtime files can be
 // added explicitly; host home directories and other paths remain unreadable.
 if cfg!(target_os = "linux") {
     spec.isolation = ProviderIsolationPolicy::landlock(
