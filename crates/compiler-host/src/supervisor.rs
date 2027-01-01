@@ -8,6 +8,7 @@ use compiler_engine::{
     CompilerEngine, CompilerEngineDescriptor, CompilerHostError, CompileRequest,
     CompileResponse, RemoteCompilerEngine, RemoteCompilerLimits, RemoteTransportSecurity,
 };
+use crate::sandbox::{PreparedIsolation, ProviderIsolationPolicy};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -57,6 +58,8 @@ pub struct ProviderProcessSpec {
     pub restart_policy: RestartPolicy,
     /// Kernel-enforced per-process resource ceilings. None preserves OS defaults.
     pub resource_limits: ProcessResourceLimits,
+    /// Optional host-owned OS filesystem confinement policy.
+    pub isolation: ProviderIsolationPolicy,
 }
 
 /// Optional kernel-enforced limits applied before executing a provider.
@@ -90,6 +93,7 @@ impl ProviderProcessSpec {
             health_interval: Duration::from_secs(2),
             restart_policy: RestartPolicy::default(),
             resource_limits: ProcessResourceLimits::default(),
+            isolation: ProviderIsolationPolicy::default(),
         }
     }
 }
@@ -355,18 +359,28 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
 async fn spawn_and_connect(
     spec: &ProviderProcessSpec,
 ) -> Result<(Child, RemoteCompilerEngine), CompilerHostError> {
+    let isolation = PreparedIsolation::prepare(&spec.isolation)?;
     let mut command = Command::new(&spec.executable);
     if !spec.inherit_environment {
         command.env_clear();
     }
     command
         .args(&spec.args)
-        .envs(spec.env.iter())
+        .envs(spec.env.iter());
+    if let Some(isolation) = isolation.as_ref() {
+        command
+            .current_dir(isolation.workspace())
+            .env("HOME", isolation.workspace())
+            .env("TMPDIR", isolation.workspace())
+            .env("TMP", isolation.workspace())
+            .env("TEMP", isolation.workspace());
+    }
+    command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .kill_on_drop(true);
-    configure_child_process(&mut command, &spec.resource_limits)?;
+    configure_child_process(&mut command, &spec.resource_limits, isolation.as_ref())?;
     let mut child = command.spawn().map_err(|error| {
         CompilerHostError::new(
             "BCEP_SUPERVISOR_SPAWN_FAILED",
@@ -460,19 +474,26 @@ fn is_retryable_health_error(error: &CompilerHostError) -> bool {
 fn configure_child_process(
     command: &mut Command,
     limits: &ProcessResourceLimits,
+    isolation: Option<&PreparedIsolation>,
 ) -> Result<(), CompilerHostError> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         let limits = limits.clone();
-        // SAFETY: this pre-exec hook invokes only async-signal-safe libc calls
-        // and performs no allocation, locking, or interaction with Tokio.
+        let isolation_fds = isolation.map(|prepared| prepared as *const PreparedIsolation as usize);
+        // SAFETY: the hook invokes only async-signal-safe syscalls and uses
+        // parent-opened O_PATH descriptors; it performs no allocation/locking.
         unsafe {
             command.as_std_mut().pre_exec(move || {
                 if libc::setsid() == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
-                apply_unix_resource_limits(&limits)
+                apply_unix_resource_limits(&limits)?;
+                if let Some(address) = isolation_fds {
+                    let prepared = &*(address as *const PreparedIsolation);
+                    prepared.apply_in_child()?;
+                }
+                Ok(())
             });
         }
     }
@@ -483,7 +504,23 @@ fn configure_child_process(
             "kernel resource limits are currently implemented only on Unix hosts",
         ));
     }
+    #[cfg(not(unix))]
+    if isolation.is_some() {
+        return Err(CompilerHostError::new(
+            "BCEP_SANDBOX_UNSUPPORTED",
+            "the selected filesystem isolation policy is not supported on this host",
+        ));
+    }
     Ok(())
+}
+
+/// Test-only bridge for the sandbox module's process-level integration test.
+#[cfg(test)]
+pub(crate) fn configure_child_process_for_test(
+    command: &mut Command,
+    isolation: &PreparedIsolation,
+) -> Result<(), CompilerHostError> {
+    configure_child_process(command, &ProcessResourceLimits::default(), Some(isolation))
 }
 
 #[cfg(unix)]
@@ -558,7 +595,7 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", &format!("sleep 30 & echo $! > '{}' ; wait", marker.display())]);
         command.kill_on_drop(true);
-        configure_child_process(&mut command, &ProcessResourceLimits::default()).unwrap();
+        configure_child_process(&mut command, &ProcessResourceLimits::default(), None).unwrap();
         let mut child = command.spawn().unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             while !marker.exists() { sleep(Duration::from_millis(10)).await; }
