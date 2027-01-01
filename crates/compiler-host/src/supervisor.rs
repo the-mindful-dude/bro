@@ -561,7 +561,7 @@ fn configure_child_process(
         let cgroup_policy = cgroup.map(PreparedCgroup::child_policy);
         let identity_policy = identity.copied();
         let network_policy = network;
-        let seccomp_policy = seccomp;
+        let seccomp_policy = seccomp.prepare()?;
         let capability_policy = capabilities.prepare()?;
         // SAFETY: the hook invokes only async-signal-safe syscalls and uses
         // parent-opened descriptors; it performs no allocation or locking.
@@ -584,7 +584,9 @@ fn configure_child_process(
                 if let Some(policy) = &identity_policy {
                     policy.apply_in_child()?;
                 }
-                seccomp_policy.apply_in_child()?;
+                if let Some(policy) = &seccomp_policy {
+                    policy.apply_in_child()?;
+                }
                 Ok(())
             });
         }
