@@ -102,7 +102,7 @@ mod tests {
         use std::{os::unix::process::CommandExt, process::Command};
 
         let policy = ProviderNetworkPolicy::LinuxIsolatedNamespace;
-        let parent_namespace = std::fs::read_link("/proc/self/ns/net").unwrap();
+        let parent_namespace = std::fs::read_link("/proc/self/ns/net").unwrap().to_string_lossy().into_owned();
         let mut command = Command::new("/bin/readlink");
         command.arg("/proc/self/ns/net");
         // SAFETY: only invokes unshare(CLONE_NEWNET), a direct syscall.
@@ -118,6 +118,6 @@ mod tests {
         };
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let child_namespace = String::from_utf8(output.stdout).unwrap();
-        assert_ne!(child_namespace.trim(), parent_namespace.to_string_lossy());
+        assert_ne!(child_namespace.trim(), parent_namespace);
     }
 }
