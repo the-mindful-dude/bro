@@ -23,7 +23,7 @@ pub enum ProviderSeccompPolicy {
 
 #[cfg(target_os = "linux")]
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct SockFilter { code: u16, jt: u8, jf: u8, k: u32 }
 
 #[cfg(target_os = "linux")]
