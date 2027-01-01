@@ -104,6 +104,26 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn unprivileged_supervisor_can_retain_and_apply_its_existing_identity() {
+        use std::os::unix::process::CommandExt;
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        if uid == 0 || gid == 0 {
+            return;
+        }
+        let identity = ProviderExecutionIdentity::new(uid, gid).retain_supplementary_groups();
+        identity.validate().unwrap();
+        let mut command = Command::new("/usr/bin/id");
+        command.arg("-u").stdout(Stdio::piped()).stderr(Stdio::piped());
+        // SAFETY: the hook applies the already-current unprivileged IDs.
+        unsafe { command.pre_exec(move || identity.apply_in_child()); }
+        let output = command.output().expect("launch identity-retaining child");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), uid.to_string());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn child_runs_with_requested_unprivileged_identity() {
         use std::os::unix::process::CommandExt;
         if unsafe { libc::geteuid() } != 0 {
