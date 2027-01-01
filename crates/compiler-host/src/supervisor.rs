@@ -618,7 +618,7 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", &format!("sleep 30 & echo $! > '{}' ; wait", marker.display())]);
         command.kill_on_drop(true);
-        configure_child_process(&mut command, &ProcessResourceLimits::default(), None).unwrap();
+        configure_child_process(&mut command, &ProcessResourceLimits::default(), None, None).unwrap();
         let mut child = command.spawn().unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             while !marker.exists() { sleep(Duration::from_millis(10)).await; }
