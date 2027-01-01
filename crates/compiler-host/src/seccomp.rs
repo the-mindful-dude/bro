@@ -229,5 +229,10 @@ mod tests {
         };
         assert_eq!(clone3_result, -1);
         assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ENOSYS));
+
+        // Ordinary thread creation must remain usable; only clone namespace
+        // flags are denied by the argument-aware filter.
+        let value = std::thread::spawn(|| 42u32).join().expect("ordinary thread creation remains allowed");
+        assert_eq!(value, 42);
     }
 }
