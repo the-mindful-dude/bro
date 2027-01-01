@@ -155,6 +155,8 @@ impl PreparedCgroup {
         let configured = (|| {
             if let Some(value) = limits.memory_max_bytes {
                 write_control(&path.join("memory.max"), &value.to_string())?;
+                write_control(&path.join("memory.swap.max"), "0")?;
+                write_control(&path.join("memory.oom.group"), "1")?;
             }
             if let Some(quota) = limits.cpu_quota_micros {
                 let period = limits.cpu_period_micros.expect("validated CPU period");
@@ -270,6 +272,31 @@ mod tests {
         assert!(limits.validate().is_ok());
         limits.process_count_max = Some(0);
         assert_eq!(limits.validate().unwrap_err().code, "BCEP_CGROUP_LIMIT_INVALID");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn child_joins_preopened_membership_file_before_exec() {
+        use std::{os::fd::AsRawFd, process::Command};
+
+        let root = std::env::temp_dir().join(format!("bro-cgroup-procs-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let membership = root.join("cgroup.procs");
+        fs::write(&membership, "").unwrap();
+        let file = OpenOptions::new().write(true).open(&membership).unwrap();
+        let policy = ChildCgroup { procs_fd: file.as_raw_fd() };
+        let mut command = Command::new("/bin/true");
+        unsafe {
+            use std::os::unix::process::CommandExt;
+            command.pre_exec(move || policy.join_in_child());
+        }
+        let child = command.spawn().unwrap();
+        let pid = child.id();
+        let status = child.wait_with_output().unwrap();
+        assert!(status.status.success());
+        let joined = fs::read_to_string(&membership).unwrap();
+        assert_eq!(joined.trim(), pid.to_string());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
