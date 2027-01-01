@@ -66,21 +66,18 @@ fn install_dangerous_syscall_filter() -> std::io::Result<()> {
     const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
     const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
     const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
-    const AUDIT_ARCH_X86_64: u32 = 0xc000_003e;
-    const AUDIT_ARCH_AARCH64: u32 = 0xc000_00b7;
-
     #[cfg(target_arch = "x86_64")]
-    const ARCH: u32 = AUDIT_ARCH_X86_64;
+    const ARCH: u32 = 0xc000_003e;
     #[cfg(target_arch = "aarch64")]
-    const ARCH: u32 = AUDIT_ARCH_AARCH64;
+    const ARCH: u32 = 0xc000_00b7;
 
     // These syscall numbers are stable Linux UAPI values for the supported
     // architectures. Namespace, mount, tracing, keyring, module, raw device,
     // and io_uring setup interfaces are denied with EPERM.
     #[cfg(target_arch = "x86_64")]
     const DENIED: &[u32] = &[
-        101, 155, 157, 158, 159, 165, 166, 167, 168, 169, 175, 176, 246, 247,
-        248, 249, 272, 298, 303, 304, 308, 321, 323, 425, 426, 427, 428, 429,
+        101, 155, 157, 158, 165, 166, 167, 168, 169, 175, 176, 246, 248, 249,
+        250, 272, 298, 303, 304, 308, 321, 323, 425, 426, 427, 428, 429,
         430, 431, 432, 442,
     ];
     #[cfg(target_arch = "aarch64")]
@@ -128,7 +125,8 @@ mod tests {
         policy.validate().unwrap();
         let executable = std::env::current_exe().unwrap();
         let mut command = Command::new(executable);
-        command.args(["--exact", "seccomp::tests::seccomp_probe_child", "--nocapture"]);
+        command.args(["--exact", "seccomp::tests::seccomp_probe_child", "--nocapture"])
+            .env("BRO_SECCOMP_PROBE", "1");
         // SAFETY: installs a prebuilt BPF filter and then execs the test binary.
         unsafe { command.pre_exec(move || policy.apply_in_child()); }
         let output = command.output().expect("launch seccomp probe");
