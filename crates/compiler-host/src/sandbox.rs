@@ -398,7 +398,7 @@ mod tests {
 
         let mut command = Command::new("/bin/sh");
         command
-            .args(["-c", r#"printf allowed > "$WORKSPACE/inside.txt"; if /usr/bin/cat "$SECRET" >/dev/null 2>&1; then exit 24; fi; if printf denied > "$DENIED"; then exit 23; fi; test -s "$WORKSPACE/inside.txt""#])
+            .args(["-c", r#"printf allowed > "$WORKSPACE/inside.txt"; /usr/bin/cat /etc/passwd >/dev/null 2>&1 || exit 25; if /usr/bin/cat "$SECRET" >/dev/null 2>&1; then exit 24; fi; if printf denied > "$DENIED"; then exit 23; fi; test -s "$WORKSPACE/inside.txt""#])
             .env_clear()
             .env("WORKSPACE", &workspace)
             .env("DENIED", &denied)
