@@ -552,3 +552,16 @@ Landlock implementation validation passed on code head `c483766fe1c5538d6ae53acf
 
 
 The runtime read-allowlist extension passed full CI on code head `c8cd187b44a0df51838b59759ff758d4bff05950`: [GitHub Actions run #53173191537](https://github.com/the-mindful-dude/bro/actions/runs/53173191537). Workspace check, Clippy with warnings denied, all workspace tests (including allowlisted runtime access, denied host-secret reads, denied writes outside the workspace, and supervised provider restart), documentation tests, Xiron Go build/race tests/vet, and shell checks passed.
+
+
+## Provider aggregate resource enforcement — 1 January 2027
+
+- [x] Add `CgroupV2Limits` as a host-owned, optional Linux resource policy, separate from compiler-provider implementation details.
+- [x] Probe the delegated cgroup v2 parent and require every requested controller to be both available and enabled before creating a provider cgroup.
+- [x] Configure aggregate `memory.max`, disable swap with `memory.swap.max=0`, enable group OOM behavior, configure `cpu.max`, and configure `pids.max` before launch.
+- [x] Attach the child to its cgroup in the pre-exec phase, before provider code runs; descendants inherit the same limits.
+- [x] Kill provider cgroups on restart, shutdown, unexpected parent exit, and supervisor drop; normal async lifecycle paths wait for `cgroup.events` to report `populated 0` before removing the cgroup directory.
+- [x] Add validation tests, non-cgroup-parent rejection, a pre-exec membership test, and an optional live kernel test gated by `BRO_TEST_CGROUP_V2_PARENT`.
+- [ ] Run the live kernel-backed resource-exhaustion test on a CI runner with delegated cgroup v2 controllers; ordinary GitHub-hosted CI validates policy construction and pre-exec membership but does not claim kernel budget enforcement.
+
+Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53174865494](https://github.com/the-mindful-dude/bro/actions/runs/53174865494). Workspace check, Clippy with warnings denied, all workspace tests, documentation tests, Xiron Go build/race tests/vet, and shell checks passed.
