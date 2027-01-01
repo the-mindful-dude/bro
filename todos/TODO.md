@@ -540,10 +540,12 @@ Full CI passed on implementation head `11ce358e327de2ea9b06922bb0e3e8b7a7a5b0fb`
 - [x] Fail provider startup when the requested Landlock policy is unsupported, the workspace is invalid, or the kernel rejects ruleset installation.
 - [x] Add process-level integration coverage proving workspace writes succeed, writes outside the workspace are denied, and unlisted host files cannot be read.
 - [x] Add opt-in delegated Linux cgroup v2 budgets for aggregate memory, CPU quota, and process/thread count; attach before exec, disable swap under memory caps, enable group OOM handling, and kill the cgroup during restart/shutdown.
-- [ ] Add network namespace policy, privilege dropping, syscall filtering, and mount isolation before treating third-party providers as fully sandboxed.
+- [x] Add opt-in Linux network namespace isolation with fail-closed startup; the current mode is network-deny only and does not provide endpoint allowlisting.
+- [x] Add opt-in Linux UID/GID dropping and supplementary-group clearing before provider execution; capability bounding and a user-namespace boundary remain outstanding.
+- [ ] Add syscall filtering, mount/user/PID namespace isolation or a supported sandbox-runtime adapter, and end-to-end escape tests before treating third-party providers as fully sandboxed.
 - [ ] Add certificate rotation/revocation and workload identity integration.
 
-Landlock is opt-in and enforces filesystem access only; it is not a complete sandbox. Network, privilege, syscall, mount, and credential isolation remain outstanding for untrusted provider execution; see [issue #16](https://github.com/the-mindful-dude/bro/issues/16).
+Landlock is opt-in and enforces filesystem access only. Network-namespace isolation and UID/GID dropping are now separate opt-in provider policies; neither turns the current controls into a complete sandbox. Syscall filtering, mount/user/PID namespaces or an equivalent supported runtime, endpoint policy, capability bounding, and broader escape/cleanup validation remain outstanding for untrusted provider execution; see [issue #16](https://github.com/the-mindful-dude/bro/issues/16).
 
 CI passed on the implementation tree at commit `1d1350d8d31fdd8e39e27988ddc7df18047599dd`: [run #53027392655](https://github.com/the-mindful-dude/bro/actions/runs/53027392655). Workspace check, Clippy with warnings denied, all workspace tests (including process-group termination and kernel-limit/environment isolation), documentation tests, Xiron Go build/race tests/vet, and shell checks passed.
 
@@ -573,7 +575,8 @@ Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53
 - [x] Clear supplementary groups before applying the configured primary GID/UID; perform the transition in the child pre-exec hook before provider code executes.
 - [x] Validate Landlock workspace ownership against the selected provider UID when both policies are enabled.
 - [x] Add tests for root-identity rejection and a real child UID transition on privileged Linux CI runners.
-- [ ] Add network isolation, mount/user namespaces, syscall filtering, and end-to-end privilege-boundary escape tests; identity dropping alone is not a complete sandbox.
+- [x] Add network-namespace isolation as a separate opt-in policy; see the Linux provider network isolation section below.
+- [ ] Add mount/user/PID namespaces or a supported sandbox-runtime adapter, syscall filtering, capability bounding, and end-to-end privilege-boundary escape tests; identity dropping alone is not a complete sandbox.
 
 
 ## Linux provider network isolation (1 January 2027)
@@ -584,3 +587,22 @@ Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53
 - [x] Add policy validation and a process-level namespace identity test that verifies a distinct network namespace when the runner permits it.
 - [ ] Add host-managed endpoint allowlisting and controlled network attachment; current mode intentionally provides no network connectivity.
 - [ ] Add tests proving external connectivity is denied and configured endpoint access works after a future allowlist implementation.
+
+## General-purpose isolated execution — design and implementation
+
+This work is separate from compiler-provider process containment tracked in [issue #16](https://github.com/the-mindful-dude/bro/issues/16). Bro's current compiler-host sandbox policies do not execute or isolate arbitrary general-purpose functions. The new contract belongs to the future ProgramEngine and must not be retrofitted into the resource-plan ExecutionEngine.
+
+- [ ] Define a versioned host-owned isolation-provider contract with capability discovery, platform/guarantee descriptors, policy negotiation, strict startup failure, lifecycle, cleanup, cancellation, and conformance requirements.
+- [ ] Define the reserved core attribute candidate `@bro::isolate(profile = "...")` as a minimum host-configured isolation requirement; settle target kinds and exact syntax through frontend prototypes before freezing the grammar.
+- [ ] Keep isolation profiles, language effects/capabilities, quantitative resource budgets, and backend/provider selection as independent contracts.
+- [ ] Specify host policy resolution, profile versioning, strengthening/weakening rules, fail-closed behavior, and diagnostics when no provider can meet the requirement.
+- [ ] Define the first execution boundary for explicit asynchronous functions/task units; require versioned serializable inputs/outputs and reject borrowed references, stack addresses, implicit shared state, and unsupported captures across the boundary.
+- [ ] Define capability transfer/attenuation, typed failure mapping, cancellation/deadline propagation, child-task joining, resource-budget inheritance, cleanup, and nested isolation semantics.
+- [ ] Implement the isolation contract in the separate ProgramEngine after verified general-purpose ProgramIR and artifact execution exist; do not extend provider-plan ExecutionEngine to run programs.
+- [ ] Add a first-party native OS sandbox provider for supported platforms with explicit capability probes and fail-closed guarantees.
+- [ ] Add optional WASM and OCI-runtime adapters; keep Docker/Podman and other runtime integrations replaceable and do not embed a mandatory container daemon or implement an OCI engine in Bro core.
+- [ ] Define a microVM/remote isolation provider seam for deployments requiring stronger boundaries than local process/container isolation.
+- [ ] Add adversarial boundary, resource-exhaustion, cancellation, cleanup, serialization, and cross-provider conformance tests.
+- [ ] Define the Xiron adapter seam so Xiron can orchestrate isolated workloads without owning Bro isolation semantics or becoming a mandatory runtime dependency.
+
+See [Execution Engines and Host Capabilities](../docs/architecture/execution-engines.md), [language specification §8.4](../docs/language-specification.md#84-isolated-execution-boundaries), and [issue #17](https://github.com/the-mindful-dude/bro/issues/17).
