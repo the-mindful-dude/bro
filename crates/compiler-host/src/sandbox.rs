@@ -7,6 +7,14 @@
 use compiler_engine::CompilerHostError;
 use std::{fs, path::{Path, PathBuf}};
 #[cfg(target_os = "linux")]
+const LANDLOCK_ACCESS_FS_EXECUTE: u64 = 1 << 0;
+#[cfg(target_os = "linux")]
+const LANDLOCK_ACCESS_FS_WRITE_FILE: u64 = 1 << 1;
+#[cfg(target_os = "linux")]
+const LANDLOCK_ACCESS_FS_READ_FILE: u64 = 1 << 2;
+#[cfg(target_os = "linux")]
+const LANDLOCK_ACCESS_FS_READ_DIR: u64 = 1 << 3;
+#[cfg(target_os = "linux")]
 use std::{fs::{File, OpenOptions}, os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt}};
 
 /// Filesystem isolation selected by the host for an external provider.
@@ -214,6 +222,8 @@ impl PreparedIsolation {
             })?;
             let allowed_access = if metadata.is_dir() {
                 LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR
+            } else if canonical == Path::new("/dev/null") {
+                LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE
             } else {
                 LANDLOCK_ACCESS_FS_READ_FILE
             };
@@ -255,9 +265,6 @@ impl ChildIsolation {
         use std::mem::size_of;
 
         const LANDLOCK_RULE_PATH_BENEATH: u32 = 1;
-        const LANDLOCK_ACCESS_FS_EXECUTE: u64 = 1 << 0;
-        const LANDLOCK_ACCESS_FS_READ_FILE: u64 = 1 << 2;
-        const LANDLOCK_ACCESS_FS_READ_DIR: u64 = 1 << 3;
         const LANDLOCK_ACCESS_FS_WRITE_FILE: u64 = 1 << 1;
 
         #[repr(C)]
@@ -380,16 +387,22 @@ mod tests {
         ));
         let workspace = root.join("workspace");
         let denied = root.join("outside.txt");
-        let prepared = PreparedIsolation::prepare(&ProviderIsolationPolicy::landlock(&workspace))
-            .expect("Landlock must be available on the Linux CI kernel")
-            .expect("enabled isolation must be prepared");
+        let secret = root.join("secret.txt");
+        fs::write(&secret, "host-secret").unwrap();
+        let prepared = PreparedIsolation::prepare(
+            &ProviderIsolationPolicy::landlock(&workspace),
+            Path::new("/bin/sh"),
+        )
+        .expect("Landlock must be available on the Linux CI kernel")
+        .expect("enabled isolation must be prepared");
 
         let mut command = Command::new("/bin/sh");
         command
-            .args(["-c", r#"printf allowed > "$WORKSPACE/inside.txt"; if printf denied > "$DENIED"; then exit 23; fi; test -s "$WORKSPACE/inside.txt""#])
+            .args(["-c", r#"printf allowed > "$WORKSPACE/inside.txt"; if /usr/bin/cat "$SECRET" >/dev/null 2>&1; then exit 24; fi; if printf denied > "$DENIED"; then exit 23; fi; test -s "$WORKSPACE/inside.txt""#])
             .env_clear()
             .env("WORKSPACE", &workspace)
             .env("DENIED", &denied)
+            .env("SECRET", &secret)
             .current_dir(&workspace)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
