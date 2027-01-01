@@ -443,13 +443,14 @@ fn validate_tmpfs_workspace(
         let root = decode_mountinfo_field(left[3]);
         let mountpoint = decode_mountinfo_field(left[4]);
         let options = left[5].split(|byte| *byte == b',').collect::<Vec<_>>();
-        if mountpoint == workspace_bytes
-            && root == b"/"
+        let has_option = |wanted: &[u8]| options.iter().any(|option| *option == wanted);
+        if mountpoint.as_slice() == workspace_bytes
+            && root.as_slice() == b"/"
             && right[0] == b"tmpfs"
-            && options.contains(&b"rw".as_slice())
-            && options.contains(&b"nosuid".as_slice())
-            && options.contains(&b"nodev".as_slice())
-            && options.contains(&b"noexec".as_slice())
+            && has_option(b"rw")
+            && has_option(b"nosuid")
+            && has_option(b"nodev")
+            && has_option(b"noexec")
         {
             dedicated_mount = true;
             break;
