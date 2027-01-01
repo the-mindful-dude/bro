@@ -1,8 +1,8 @@
 //! Linux Landlock filesystem confinement for supervised compiler providers.
 //!
-//! The policy grants read/execute access to the host filesystem and full
-//! filesystem access only beneath a dedicated provider workspace. It does not
-//! isolate networking, credentials, mounts, or kernel attack surface.
+//! The policy grants read/execute access only to an explicit runtime allowlist
+//! and full filesystem access only beneath a dedicated provider workspace. It
+//! does not isolate networking, credentials, mounts, or kernel attack surface.
 
 use compiler_engine::CompilerHostError;
 use std::{fs, path::{Path, PathBuf}};
