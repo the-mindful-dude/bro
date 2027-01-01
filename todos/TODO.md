@@ -565,3 +565,12 @@ The runtime read-allowlist extension passed full CI on code head `c8cd187b44a0df
 - [ ] Run the live kernel-backed resource-exhaustion test on a CI runner with delegated cgroup v2 controllers; ordinary GitHub-hosted CI validates policy construction and pre-exec membership but does not claim kernel budget enforcement.
 
 Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53174865494](https://github.com/the-mindful-dude/bro/actions/runs/53174865494). Workspace check, Clippy with warnings denied, all workspace tests, documentation tests, Xiron Go build/race tests/vet, and shell checks passed.
+
+
+## Provider execution identity isolation (1 January 2027)
+
+- [x] Add an opt-in host-owned Linux execution identity policy for supervised BCEP providers; reject root UID/GID and fail closed when the supervisor lacks the privileges required for the requested transition.
+- [x] Clear supplementary groups before applying the configured primary GID/UID; perform the transition in the child pre-exec hook before provider code executes.
+- [x] Validate Landlock workspace ownership against the selected provider UID when both policies are enabled.
+- [x] Add tests for root-identity rejection and a real child UID transition on privileged Linux CI runners.
+- [ ] Add network isolation, mount/user namespaces, syscall filtering, and end-to-end privilege-boundary escape tests; identity dropping alone is not a complete sandbox.
