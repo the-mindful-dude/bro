@@ -14,7 +14,7 @@ pub enum ProviderCapabilityPolicy {
     Disabled,
     /// Drop every capability from the child process bounding set and clear
     /// ambient capabilities. Requires CAP_SETPCAP in the launching process.
-    DropAll,
+    DropBoundingSet,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -26,7 +26,7 @@ impl ProviderCapabilityPolicy {
     pub(crate) fn prepare(self) -> Result<Option<PreparedCapabilityPolicy>, CompilerHostError> {
         match self {
             Self::Disabled => Ok(None),
-            Self::DropAll => {
+            Self::DropBoundingSet => {
                 #[cfg(target_os = "linux")]
                 {
                     // Dropping the bounding set requires CAP_SETPCAP. Checking
@@ -134,7 +134,7 @@ mod tests {
     fn unprivileged_host_rejects_bounding_set_reduction_before_spawn() {
         if unsafe { libc::geteuid() } == 0 { return; }
         assert_eq!(
-            ProviderCapabilityPolicy::DropAll.prepare().unwrap_err().code,
+            ProviderCapabilityPolicy::DropBoundingSet.prepare().unwrap_err().code,
             "BCEP_CAPABILITY_PRIVILEGE_REQUIRED"
         );
     }
@@ -145,7 +145,7 @@ mod tests {
         let status = std::fs::read_to_string("/proc/self/status").unwrap();
         let effective = status.lines().find(|line| line.starts_with("CapEff:")).and_then(|line| line.split_whitespace().nth(1)).and_then(|value| u64::from_str_radix(value, 16).ok()).unwrap();
         if effective & (1 << 8) == 0 { return; }
-        let prepared = ProviderCapabilityPolicy::DropAll.prepare().unwrap().unwrap();
+        let prepared = ProviderCapabilityPolicy::DropBoundingSet.prepare().unwrap().unwrap();
         let executable = std::env::current_exe().unwrap();
         let mut command = Command::new(executable);
         command
