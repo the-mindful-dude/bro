@@ -2,10 +2,12 @@
 
 pub mod sandbox;
 pub mod cgroup;
+pub mod identity;
 pub mod supervisor;
 
 pub use sandbox::ProviderIsolationPolicy;
 pub use cgroup::CgroupV2Limits;
+pub use identity::ProviderExecutionIdentity;
 pub use supervisor::{
     CompilerProcessSupervisor, ManagedCompilerEngine, ProcessResourceLimits, ProviderProcessSpec, RestartPolicy,
 };
