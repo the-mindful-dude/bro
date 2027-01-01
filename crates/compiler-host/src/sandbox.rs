@@ -524,7 +524,10 @@ mod tests {
             max_bytes: 0,
             max_files: 100,
         };
-        let error = PreparedIsolation::prepare(&policy, Path::new("/bin/sh"), None).unwrap_err();
+        let error = match PreparedIsolation::prepare(&policy, Path::new("/bin/sh"), None) {
+            Err(error) => error,
+            Ok(_) => panic!("zero tmpfs limits must be rejected"),
+        };
         assert_eq!(error.code, "BCEP_SANDBOX_WORKSPACE_LIMIT_INVALID");
     }
 
