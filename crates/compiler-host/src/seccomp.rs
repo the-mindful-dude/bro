@@ -88,6 +88,7 @@ impl PreparedSeccompPolicy {
 fn build_dangerous_syscall_filter() -> Vec<SockFilter> {
     const BPF_LD_W_ABS: u16 = 0x20;
     const BPF_JMP_JEQ_K: u16 = 0x15;
+    const BPF_JMP_JGE_K: u16 = 0x35;
     const BPF_RET_K: u16 = 0x06;
     const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
     const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
@@ -120,6 +121,13 @@ fn build_dangerous_syscall_filter() -> Vec<SockFilter> {
     filter.push(SockFilter { code: BPF_JMP_JEQ_K, jt: 1, jf: 0, k: ARCH });
     filter.push(SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_KILL_PROCESS });
     filter.push(SockFilter { code: BPF_LD_W_ABS, jt: 0, jf: 0, k: 0 });
+    #[cfg(target_arch = "x86_64")]
+    {
+        // x32 shares AUDIT_ARCH_X86_64 but sets bit 30 in the syscall number.
+        // Kill that ABI rather than allowing it to bypass the native denylist.
+        filter.push(SockFilter { code: BPF_JMP_JGE_K, jt: 0, jf: 1, k: 0x4000_0000 });
+        filter.push(SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_KILL_PROCESS });
+    }
     for syscall in DENIED {
         filter.push(SockFilter { code: BPF_JMP_JEQ_K, jt: 0, jf: 1, k: *syscall });
         filter.push(SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ERRNO | libc::EPERM as u32 });
