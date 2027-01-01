@@ -62,7 +62,9 @@ public class Session {
 }
 ~~~
 
-Attributes are namespaced, versioned, type-checked, and valid only on declared target kinds. They may contribute verified lowering or implementation strategies, but cannot bypass Bro's type, ownership, effect, or memory-safety checks. A package cannot silently redefine core keywords for every file.
+Attributes are namespaced, versioned, type-checked, and valid only on declared target kinds. Package-provided attributes may contribute verified lowering or implementation strategies, but cannot bypass Bro's type, ownership, effect, or memory-safety checks. A package cannot silently redefine core keywords for every file.
+
+Bro reserves a small set of core-defined attributes for language and host contracts that must not depend on an optional package. One proposed example is `@bro::isolate(profile = "untrusted")` on an explicit asynchronous execution unit. It requests a host-defined minimum isolation profile; it does not select Docker, a particular OCI image, WASM, or another vendor backend, and it does not grant filesystem, network, process, or secret capabilities. The host must enforce the requirement or reject execution. The detailed semantics and execution-boundary restrictions are specified in [Section 8 of the language specification](language-specification.md#84-isolated-execution-boundaries); the syntax remains a design proposal until the frontend and ProgramEngine contracts exist.
 
 For collections, ordinary operations are sufficient:
 
