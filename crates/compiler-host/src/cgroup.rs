@@ -193,7 +193,6 @@ impl PreparedCgroup {
         })
     }
 
-    pub(crate) fn path(&self) -> &Path { &self.path }
 }
 
 impl Drop for PreparedCgroup {
@@ -279,7 +278,10 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut limits = CgroupV2Limits::new(&root);
         limits.memory_max_bytes = Some(1024);
-        let error = PreparedCgroup::prepare(&limits).unwrap_err();
+        let error = match PreparedCgroup::prepare(&limits) {
+            Ok(_) => panic!("ordinary directory must not be accepted as cgroup v2"),
+            Err(error) => error,
+        };
         assert_eq!(error.code, "BCEP_CGROUP_V2_REQUIRED");
         let _ = fs::remove_dir_all(root);
     }
