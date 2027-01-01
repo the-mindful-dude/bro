@@ -283,22 +283,31 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn landlock_tcp_probe_child() {
-        let (Ok(allowed), Ok(denied)) = (
-            std::env::var("BRO_LANDLOCK_ALLOWED_TCP_PORT"),
-            std::env::var("BRO_LANDLOCK_DENIED_TCP_PORT"),
-        ) else {
+        let values = [
+            "BRO_LANDLOCK_ALLOWED_TCP_PORT",
+            "BRO_LANDLOCK_DENIED_TCP_PORT",
+            "BRO_LANDLOCK_ALLOWED_BIND_PORT",
+            "BRO_LANDLOCK_DENIED_BIND_PORT",
+        ];
+        let ports = values.map(std::env::var);
+        if ports.iter().any(Result::is_err) {
             return;
-        };
-        let allowed: u16 = allowed.parse().unwrap();
-        let denied: u16 = denied.parse().unwrap();
+        }
+        let ports = ports.map(|value| value.unwrap().parse::<u16>().unwrap());
+        let [allowed_connect, denied_connect, allowed_bind, denied_bind] = ports;
+
         assert!(std::net::TcpStream::connect_timeout(
-            &std::net::SocketAddr::from(([127, 0, 0, 1], allowed)),
+            &std::net::SocketAddr::from(([127, 0, 0, 1], allowed_connect)),
             std::time::Duration::from_secs(2),
         ).is_ok(), "configured TCP connect port should be allowed");
         assert!(std::net::TcpStream::connect_timeout(
-            &std::net::SocketAddr::from(([127, 0, 0, 1], denied)),
+            &std::net::SocketAddr::from(([127, 0, 0, 1], denied_connect)),
             std::time::Duration::from_secs(2),
         ).is_err(), "unlisted TCP connect port should be denied");
+        assert!(std::net::TcpListener::bind(("127.0.0.1", allowed_bind)).is_ok(),
+            "configured TCP bind port should be allowed");
+        assert!(std::net::TcpListener::bind(("127.0.0.1", denied_bind)).is_err(),
+            "unlisted TCP bind port should be denied");
     }
 
     #[cfg(target_os = "linux")]
@@ -320,9 +329,13 @@ mod tests {
         let denied_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let allowed_port = allowed_listener.local_addr().unwrap().port();
         let denied_port = denied_listener.local_addr().unwrap().port();
+        let allowed_bind_reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+        let denied_bind_reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+        let allowed_bind_port = allowed_bind_reservation.local_addr().unwrap().port();
+        let denied_bind_port = denied_bind_reservation.local_addr().unwrap().port();
         let policy = ProviderNetworkPolicy::LandlockTcpPorts {
             allowed_connect_ports: vec![allowed_port],
-            allowed_bind_ports: vec![],
+            allowed_bind_ports: vec![allowed_bind_port],
         };
 
         let executable = std::env::current_exe().unwrap();
@@ -330,7 +343,12 @@ mod tests {
         command
             .args(["--exact", "network::tests::landlock_tcp_probe_child", "--nocapture"])
             .env("BRO_LANDLOCK_ALLOWED_TCP_PORT", allowed_port.to_string())
-            .env("BRO_LANDLOCK_DENIED_TCP_PORT", denied_port.to_string());
+            .env("BRO_LANDLOCK_DENIED_TCP_PORT", denied_port.to_string())
+            .env("BRO_LANDLOCK_ALLOWED_BIND_PORT", allowed_bind_port.to_string())
+            .env("BRO_LANDLOCK_DENIED_BIND_PORT", denied_bind_port.to_string());
+        // Release the reserved bind ports immediately before the child starts.
+        drop(allowed_bind_reservation);
+        drop(denied_bind_reservation);
         // SAFETY: the pre-exec hook applies only the requested Landlock TCP
         // policy. The test binary is not started if ruleset installation fails.
         unsafe { command.pre_exec(move || policy.apply_in_child()); }
