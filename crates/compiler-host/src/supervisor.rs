@@ -452,7 +452,18 @@ async fn spawn_and_connect(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .kill_on_drop(true);
-    configure_child_process(&mut command, &spec.resource_limits, isolation.as_ref(), cgroup.as_ref(), spec.execution_identity.as_ref(), spec.network.clone(), spec.seccomp, spec.capabilities)?;
+    configure_child_process(
+        &mut command,
+        ChildProcessConfig {
+            limits: &spec.resource_limits,
+            isolation: isolation.as_ref(),
+            cgroup: cgroup.as_ref(),
+            identity: spec.execution_identity.as_ref(),
+            network: spec.network.clone(),
+            seccomp: spec.seccomp,
+            capabilities: spec.capabilities,
+        },
+    )?;
     let mut child = command.spawn().map_err(|error| {
         CompilerHostError::new(
             "BCEP_SUPERVISOR_SPAWN_FAILED",
@@ -543,26 +554,30 @@ fn is_retryable_health_error(error: &CompilerHostError) -> bool {
     )
 }
 
-fn configure_child_process(
-    command: &mut Command,
-    limits: &ProcessResourceLimits,
-    isolation: Option<&PreparedIsolation>,
-    cgroup: Option<&PreparedCgroup>,
-    identity: Option<&ProviderExecutionIdentity>,
+struct ChildProcessConfig<'a> {
+    limits: &'a ProcessResourceLimits,
+    isolation: Option<&'a PreparedIsolation>,
+    cgroup: Option<&'a PreparedCgroup>,
+    identity: Option<&'a ProviderExecutionIdentity>,
     network: ProviderNetworkPolicy,
     seccomp: ProviderSeccompPolicy,
     capabilities: ProviderCapabilityPolicy,
+}
+
+fn configure_child_process(
+    command: &mut Command,
+    config: ChildProcessConfig<'_>,
 ) -> Result<(), CompilerHostError> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        let limits = limits.clone();
-        let isolation_policy = isolation.map(PreparedIsolation::child_policy);
-        let cgroup_policy = cgroup.map(PreparedCgroup::child_policy);
-        let identity_policy = identity.copied();
-        let network_policy = network;
-        let seccomp_policy = seccomp.prepare()?;
-        let capability_policy = capabilities.prepare()?;
+        let limits = config.limits.clone();
+        let isolation_policy = config.isolation.map(PreparedIsolation::child_policy);
+        let cgroup_policy = config.cgroup.map(PreparedCgroup::child_policy);
+        let identity_policy = config.identity.copied();
+        let network_policy = config.network;
+        let seccomp_policy = config.seccomp.prepare()?;
+        let capability_policy = config.capabilities.prepare()?;
         // SAFETY: the hook invokes only async-signal-safe syscalls and uses
         // parent-opened descriptors; it performs no allocation or locking.
         unsafe {
@@ -592,14 +607,14 @@ fn configure_child_process(
         }
     }
     #[cfg(not(unix))]
-    if limits != &ProcessResourceLimits::default() || cgroup.is_some() || identity.is_some() || network != ProviderNetworkPolicy::Disabled || seccomp != ProviderSeccompPolicy::Disabled || capabilities != ProviderCapabilityPolicy::Disabled {
+    if config.limits != &ProcessResourceLimits::default() || config.cgroup.is_some() || config.identity.is_some() || config.network != ProviderNetworkPolicy::Disabled || config.seccomp != ProviderSeccompPolicy::Disabled || config.capabilities != ProviderCapabilityPolicy::Disabled {
         return Err(CompilerHostError::new(
             "BCEP_SUPERVISOR_LIMITS_UNSUPPORTED",
             "kernel resource limits and cgroup v2 enforcement are supported only on Unix/Linux hosts",
         ));
     }
     #[cfg(not(unix))]
-    if isolation.is_some() {
+    if config.isolation.is_some() {
         return Err(CompilerHostError::new(
             "BCEP_SANDBOX_UNSUPPORTED",
             "the selected filesystem isolation policy is not supported on this host",
@@ -614,7 +629,18 @@ pub(crate) fn configure_child_process_for_test(
     command: &mut Command,
     isolation: &PreparedIsolation,
 ) -> Result<(), CompilerHostError> {
-    configure_child_process(command, &ProcessResourceLimits::default(), Some(isolation), None, None, ProviderNetworkPolicy::Disabled, ProviderSeccompPolicy::Disabled, ProviderCapabilityPolicy::Disabled)
+    configure_child_process(
+        command,
+        ChildProcessConfig {
+            limits: &ProcessResourceLimits::default(),
+            isolation: Some(isolation),
+            cgroup: None,
+            identity: None,
+            network: ProviderNetworkPolicy::Disabled,
+            seccomp: ProviderSeccompPolicy::Disabled,
+            capabilities: ProviderCapabilityPolicy::Disabled,
+        },
+    )
 }
 
 #[cfg(unix)]
@@ -689,7 +715,18 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", &format!("sleep 30 & echo $! > '{}' ; wait", marker.display())]);
         command.kill_on_drop(true);
-        configure_child_process(&mut command, &ProcessResourceLimits::default(), None, None, None, ProviderNetworkPolicy::Disabled, ProviderSeccompPolicy::Disabled, ProviderCapabilityPolicy::Disabled).unwrap();
+        configure_child_process(
+            &mut command,
+            ChildProcessConfig {
+                limits: &ProcessResourceLimits::default(),
+                isolation: None,
+                cgroup: None,
+                identity: None,
+                network: ProviderNetworkPolicy::Disabled,
+                seccomp: ProviderSeccompPolicy::Disabled,
+                capabilities: ProviderCapabilityPolicy::Disabled,
+            },
+        ).unwrap();
         let mut child = command.spawn().unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             while !marker.exists() { sleep(Duration::from_millis(10)).await; }
