@@ -44,6 +44,7 @@ The `compiler-host` library exposes `CompilerProcessSupervisor`,
 - Applies bounded exponential restart backoff and restart limits.
 - On Unix, creates a dedicated session/process group for each provider and kills the entire group on shutdown, including provider-spawned descendants.
 - Applies opt-in kernel resource ceilings before provider execution: CPU time, virtual address space, per-file size, open file descriptors, and (on Linux) process count. Limits are inherited by descendants.
+- Supports opt-in Linux Landlock filesystem confinement. The host prepares a dedicated workspace, makes it the provider working directory and HOME/TMPDIR, grants read/execute access to the host filesystem, and grants write access only beneath that workspace. If Landlock is unavailable or setup fails, provider startup fails before execution.
 - Preserves one registry-facing `ManagedCompilerEngine` handle while swapping
   the underlying remote channel after a restart. The complete negotiated descriptor must remain unchanged across
   restarts, including supported schemas, targets, dialects, and capabilities.
@@ -52,7 +53,7 @@ A host can register the managed handle once:
 
 ```rust,no_run
 use compiler_engine::CompilerRegistry;
-use compiler_host::{CompilerProcessSupervisor, ProcessResourceLimits, ProviderProcessSpec};
+use compiler_host::{CompilerProcessSupervisor, ProcessResourceLimits, ProviderIsolationPolicy, ProviderProcessSpec};
 
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 let mut spec = ProviderProcessSpec::new(
@@ -66,6 +67,13 @@ spec.resource_limits = ProcessResourceLimits {
     open_files: Some(256),
     process_count: if cfg!(target_os = "linux") { Some(64) } else { None },
 };
+// Linux-only, fail-closed filesystem confinement. Use a dedicated directory
+// owned by the host for this provider instance.
+if cfg!(target_os = "linux") {
+    spec.isolation = ProviderIsolationPolicy::landlock(
+        "/var/lib/bro/providers/example/workspace",
+    );
+}
 let mut supervisor = CompilerProcessSupervisor::start(spec).await?;
 let mut registry = CompilerRegistry::new();
 registry.register(Box::new(supervisor.provider()))?;
@@ -76,5 +84,5 @@ registry.register(Box::new(supervisor.provider()))?;
 
 The supervisor is currently a library API; package-based provider discovery and
 CLI configuration are not wired up. Authenticated non-loopback mTLS transport and cooperative request
-cancellation are implemented. These controls are resource containment and process-tree cleanup, not a complete security sandbox: filesystem namespace isolation, network isolation, privilege dropping, syscall filtering, and certificate lifecycle management remain outstanding. Resource ceilings are opt-in and must be configured by the host for untrusted providers. Shutdown currently uses bounded forced termination rather than a
+cancellation are implemented. These controls provide process-tree cleanup, resource ceilings, and (when explicitly enabled) Linux Landlock filesystem access control. Landlock does not provide network isolation, mount namespaces, privilege dropping, syscall filtering, or certificate lifecycle management; the selected filesystem policy must not be described as a complete sandbox. Resource ceilings are opt-in and must be configured by the host for untrusted providers. Shutdown currently uses bounded forced termination rather than a
 provider-defined graceful-shutdown RPC.
