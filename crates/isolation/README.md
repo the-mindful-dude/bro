@@ -5,11 +5,12 @@ This crate defines Bro's host-owned, versioned contract for replaceable isolatio
 ## Scope
 
 - Versioned provider descriptors with supported platforms, host-defined profile identifiers, and guarantee declarations.
-- Explicit host-side provider selection and profile/guarantee negotiation.
+- Explicit host-side provider selection, host-platform compatibility checks, and profile/guarantee negotiation.
 - Validated serialized inputs and outputs with schema/media identifiers.
 - Host-defined CPU, wall-time, memory, process/thread, workspace, and output budgets.
 - Session lifecycle operations for execute, cooperative cancel, explicit terminate, and best-effort cleanup on drop.
 - Fail-closed negotiation before provider preparation, plus cleanup if actual provider guarantees are weaker than required.
+- A host-owned session wrapper that enforces output budgets on every execution result and terminates sessions that violate them.
 
 ## Security ownership
 
