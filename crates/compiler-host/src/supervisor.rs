@@ -11,7 +11,9 @@ use compiler_engine::{
 use crate::sandbox::{PreparedIsolation, ProviderIsolationPolicy};
 use crate::cgroup::{CgroupV2Limits, PreparedCgroup};
 use crate::identity::ProviderExecutionIdentity;
-use crate::network::ProviderNetworkPolicy;\nuse crate::seccomp::ProviderSeccompPolicy;\nuse crate::capabilities::ProviderCapabilityPolicy;
+use crate::network::ProviderNetworkPolicy;
+use crate::seccomp::ProviderSeccompPolicy;
+use crate::capabilities::ProviderCapabilityPolicy;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -69,6 +71,10 @@ pub struct ProviderProcessSpec {
     pub execution_identity: Option<ProviderExecutionIdentity>,
     /// Optional host-owned network isolation policy.
     pub network: ProviderNetworkPolicy,
+    /// Optional Linux seccomp syscall filtering profile.
+    pub seccomp: ProviderSeccompPolicy,
+    /// Optional Linux capability bounding-set reduction.
+    pub capabilities: ProviderCapabilityPolicy,
 }
 
 /// Optional kernel-enforced limits applied before executing a provider.
@@ -105,7 +111,9 @@ impl ProviderProcessSpec {
             isolation: ProviderIsolationPolicy::default(),
             cgroup_limits: None,
             execution_identity: None,
-            network: ProviderNetworkPolicy::Disabled,\n            seccomp: ProviderSeccompPolicy::Disabled,\n            capabilities: ProviderCapabilityPolicy::Disabled,
+            network: ProviderNetworkPolicy::Disabled,
+            seccomp: ProviderSeccompPolicy::Disabled,
+            capabilities: ProviderCapabilityPolicy::Disabled,
         }
     }
 }
@@ -388,7 +396,9 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
     if let Some(identity) = &spec.execution_identity {
         identity.validate()?;
     }
-    spec.network.validate()?;\n    spec.seccomp.validate()?;\n    let _ = spec.capabilities.prepare()?;
+    spec.network.validate()?;
+    spec.seccomp.validate()?;
+    let _ = spec.capabilities.prepare()?;
     for (name, value) in [
         ("CPU time", spec.resource_limits.cpu_time_seconds),
         ("address space", spec.resource_limits.address_space_bytes),
