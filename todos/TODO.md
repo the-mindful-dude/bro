@@ -539,7 +539,8 @@ Full CI passed on implementation head `11ce358e327de2ea9b06922bb0e3e8b7a7a5b0fb`
 - [x] Add opt-in Linux Landlock filesystem confinement with a dedicated provider workspace, an explicit runtime read allowlist, and write access restricted to the workspace.
 - [x] Fail provider startup when the requested Landlock policy is unsupported, the workspace is invalid, or the kernel rejects ruleset installation.
 - [x] Add process-level integration coverage proving workspace writes succeed, writes outside the workspace are denied, and unlisted host files cannot be read.
-- [ ] Add network namespace policy, privilege dropping, syscall filtering, mount isolation, and cgroup-backed resource controls before treating third-party providers as fully sandboxed.
+- [x] Add opt-in delegated Linux cgroup v2 budgets for aggregate memory, CPU quota, and process/thread count; attach before exec, disable swap under memory caps, enable group OOM handling, and kill the cgroup during restart/shutdown.
+- [ ] Add network namespace policy, privilege dropping, syscall filtering, and mount isolation before treating third-party providers as fully sandboxed.
 - [ ] Add certificate rotation/revocation and workload identity integration.
 
 Landlock is opt-in and enforces filesystem access only; it is not a complete sandbox. Network, privilege, syscall, mount, and credential isolation remain outstanding for untrusted provider execution; see [issue #16](https://github.com/the-mindful-dude/bro/issues/16).
