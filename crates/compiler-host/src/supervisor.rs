@@ -10,6 +10,7 @@ use compiler_engine::{
 };
 use crate::sandbox::{PreparedIsolation, ProviderIsolationPolicy};
 use crate::cgroup::{CgroupV2Limits, PreparedCgroup};
+use crate::identity::ProviderExecutionIdentity;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -63,6 +64,8 @@ pub struct ProviderProcessSpec {
     pub isolation: ProviderIsolationPolicy,
     /// Optional aggregate Linux cgroup v2 limits for the provider process tree.
     pub cgroup_limits: Option<CgroupV2Limits>,
+    /// Optional unprivileged Linux UID/GID for the provider process tree.
+    pub execution_identity: Option<ProviderExecutionIdentity>,
 }
 
 /// Optional kernel-enforced limits applied before executing a provider.
@@ -98,6 +101,7 @@ impl ProviderProcessSpec {
             resource_limits: ProcessResourceLimits::default(),
             isolation: ProviderIsolationPolicy::default(),
             cgroup_limits: None,
+            execution_identity: None,
         }
     }
 }
@@ -377,6 +381,24 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
     if let Some(limits) = &spec.cgroup_limits {
         limits.validate()?;
     }
+    if let Some(identity) = &spec.execution_identity {
+        identity.validate()?;
+        if let ProviderIsolationPolicy::Landlock { workspace, .. } = &spec.isolation {
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let metadata = std::fs::metadata(workspace).map_err(|error| CompilerHostError::new(
+                    "BCEP_SANDBOX_WORKSPACE_FAILED", error.to_string(),
+                ))?;
+                if metadata.uid() != identity.uid {
+                    return Err(CompilerHostError::new(
+                        "BCEP_IDENTITY_WORKSPACE_OWNER_MISMATCH",
+                        "Landlock workspace must be owned by the configured provider UID",
+                    ));
+                }
+            }
+        }
+    }
     for (name, value) in [
         ("CPU time", spec.resource_limits.cpu_time_seconds),
         ("address space", spec.resource_limits.address_space_bytes),
@@ -426,7 +448,7 @@ async fn spawn_and_connect(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .kill_on_drop(true);
-    configure_child_process(&mut command, &spec.resource_limits, isolation.as_ref(), cgroup.as_ref())?;
+    configure_child_process(&mut command, &spec.resource_limits, isolation.as_ref(), cgroup.as_ref(), spec.execution_identity.as_ref())?;
     let mut child = command.spawn().map_err(|error| {
         CompilerHostError::new(
             "BCEP_SUPERVISOR_SPAWN_FAILED",
@@ -522,6 +544,7 @@ fn configure_child_process(
     limits: &ProcessResourceLimits,
     isolation: Option<&PreparedIsolation>,
     cgroup: Option<&PreparedCgroup>,
+    identity: Option<&ProviderExecutionIdentity>,
 ) -> Result<(), CompilerHostError> {
     #[cfg(unix)]
     {
@@ -529,6 +552,7 @@ fn configure_child_process(
         let limits = limits.clone();
         let isolation_policy = isolation.map(PreparedIsolation::child_policy);
         let cgroup_policy = cgroup.map(PreparedCgroup::child_policy);
+        let identity_policy = identity.copied();
         // SAFETY: the hook invokes only async-signal-safe syscalls and uses
         // parent-opened descriptors; it performs no allocation or locking.
         unsafe {
@@ -543,12 +567,15 @@ fn configure_child_process(
                 if let Some(policy) = &cgroup_policy {
                     policy.join_in_child()?;
                 }
+                if let Some(policy) = &identity_policy {
+                    policy.apply_in_child()?;
+                }
                 Ok(())
             });
         }
     }
     #[cfg(not(unix))]
-    if limits != &ProcessResourceLimits::default() || cgroup.is_some() {
+    if limits != &ProcessResourceLimits::default() || cgroup.is_some() || identity.is_some() {
         return Err(CompilerHostError::new(
             "BCEP_SUPERVISOR_LIMITS_UNSUPPORTED",
             "kernel resource limits and cgroup v2 enforcement are supported only on Unix/Linux hosts",
@@ -570,7 +597,7 @@ pub(crate) fn configure_child_process_for_test(
     command: &mut Command,
     isolation: &PreparedIsolation,
 ) -> Result<(), CompilerHostError> {
-    configure_child_process(command, &ProcessResourceLimits::default(), Some(isolation), None)
+    configure_child_process(command, &ProcessResourceLimits::default(), Some(isolation), None, None)
 }
 
 #[cfg(unix)]
@@ -645,7 +672,7 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", &format!("sleep 30 & echo $! > '{}' ; wait", marker.display())]);
         command.kill_on_drop(true);
-        configure_child_process(&mut command, &ProcessResourceLimits::default(), None, None).unwrap();
+        configure_child_process(&mut command, &ProcessResourceLimits::default(), None, None, None).unwrap();
         let mut child = command.spawn().unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             while !marker.exists() { sleep(Duration::from_millis(10)).await; }
