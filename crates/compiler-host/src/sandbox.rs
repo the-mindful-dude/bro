@@ -516,6 +516,37 @@ mod tests {
     use std::{process::Stdio, time::Duration};
     use tokio::process::Command;
 
+    #[test]
+    fn tmpfs_workspace_policy_rejects_zero_ceilings() {
+        let policy = ProviderIsolationPolicy::LandlockTmpfs {
+            workspace: std::env::temp_dir().join("bro-tmpfs-invalid"),
+            read_only_paths: Vec::new(),
+            max_bytes: 0,
+            max_files: 100,
+        };
+        let error = PreparedIsolation::prepare(&policy, Path::new("/bin/sh"), None).unwrap_err();
+        assert_eq!(error.code, "BCEP_SANDBOX_WORKSPACE_LIMIT_INVALID");
+    }
+
+    #[test]
+    fn tmpfs_workspace_policy_rejects_regular_directories() {
+        let root = std::env::temp_dir().join(format!(
+            "bro-tmpfs-probe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let error = validate_tmpfs_workspace(&root, 1024 * 1024, 1024).unwrap_err();
+        assert_eq!(error.code, "BCEP_SANDBOX_TMPFS_REQUIRED");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mountinfo_escape_decoder_handles_spaces_and_backslashes() {
+        assert_eq!(decode_mountinfo_field(b"/tmp/provider\\040work"), b"/tmp/provider work");
+        assert_eq!(decode_mountinfo_field(b"/tmp/provider\\134work"), b"/tmp/provider\\work");
+    }
+
     #[tokio::test]
     async fn landlock_allows_workspace_writes_and_denies_host_filesystem_writes() {
         let root = std::env::temp_dir().join(format!(
