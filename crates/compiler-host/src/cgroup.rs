@@ -322,6 +322,40 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn live_delegated_cgroup_enforces_controls_and_kills_members_when_configured() {
+        use std::{os::unix::process::CommandExt, process::Command};
+
+        let Some(parent) = std::env::var_os("BRO_TEST_CGROUP_V2_PARENT") else {
+            // Ordinary CI runners do not necessarily delegate cgroup v2.
+            return;
+        };
+        let mut limits = CgroupV2Limits::new(parent);
+        limits.memory_max_bytes = Some(512 * 1024 * 1024);
+        limits.cpu_quota_micros = Some(50_000);
+        limits.cpu_period_micros = Some(100_000);
+        limits.process_count_max = Some(32);
+        let mut cgroup = PreparedCgroup::prepare(&limits).unwrap();
+        assert_eq!(fs::read_to_string(cgroup.path.join("memory.max")).unwrap().trim(), "536870912");
+        assert_eq!(fs::read_to_string(cgroup.path.join("memory.swap.max")).unwrap().trim(), "0");
+        assert_eq!(fs::read_to_string(cgroup.path.join("cpu.max")).unwrap().trim(), "50000 100000");
+        assert_eq!(fs::read_to_string(cgroup.path.join("pids.max")).unwrap().trim(), "32");
+
+        let policy = cgroup.child_policy();
+        let mut child = Command::new("/bin/sleep");
+        child.arg("30");
+        unsafe { child.pre_exec(move || policy.join_in_child()); }
+        let mut child = child.spawn().unwrap();
+        let members = fs::read_to_string(cgroup.path.join("cgroup.procs")).unwrap();
+        assert!(members.lines().any(|line| line == child.id().to_string()));
+        cgroup.kill_all().unwrap();
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+        let events = fs::read_to_string(cgroup.path.join("cgroup.events")).unwrap();
+        assert!(events.lines().any(|line| line.trim() == "populated 0"));
+    }
+
     #[test]
     fn rejects_non_cgroup_parent_before_creating_a_child() {
         let root = std::env::temp_dir().join(format!("bro-not-cgroup-{}", std::process::id()));
