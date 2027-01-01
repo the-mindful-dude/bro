@@ -7,7 +7,7 @@
 use compiler_engine::CompilerHostError;
 use std::{fs, path::{Path, PathBuf}};
 #[cfg(target_os = "linux")]
-use std::{fs::{File, OpenOptions}, os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}};
+use std::{fs::{File, OpenOptions}, os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt}};
 
 /// Filesystem isolation selected by the host for an external provider.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -169,9 +169,8 @@ impl PreparedIsolation {
 impl ChildIsolation {
     #[cfg(target_os = "linux")]
     pub(crate) fn apply_in_child(&self) -> std::io::Result<()> {
-        use std::{mem::size_of, os::fd::AsRawFd};
+        use std::mem::size_of;
 
-        const LANDLOCK_CREATE_RULESET_VERSION: u32 = 1;
         const LANDLOCK_RULE_PATH_BENEATH: u32 = 1;
         const LANDLOCK_ACCESS_FS_EXECUTE: u64 = 1 << 0;
         const LANDLOCK_ACCESS_FS_READ_FILE: u64 = 1 << 2;
