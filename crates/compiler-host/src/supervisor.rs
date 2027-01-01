@@ -475,6 +475,7 @@ fn configure_child_process(
     command: &mut Command,
     limits: &ProcessResourceLimits,
     isolation: Option<&PreparedIsolation>,
+    cgroup: Option<&PreparedCgroup>,
 ) -> Result<(), CompilerHostError> {
     #[cfg(unix)]
     {
@@ -483,7 +484,7 @@ fn configure_child_process(
         let isolation_policy = isolation.map(PreparedIsolation::child_policy);
         let cgroup_policy = cgroup.map(PreparedCgroup::child_policy);
         // SAFETY: the hook invokes only async-signal-safe syscalls and uses
-        // parent-opened O_PATH descriptors; it performs no allocation/locking.
+        // parent-opened descriptors; it performs no allocation or locking.
         unsafe {
             command.as_std_mut().pre_exec(move || {
                 if libc::setsid() == -1 {
@@ -492,19 +493,19 @@ fn configure_child_process(
                 apply_unix_resource_limits(&limits)?;
                 if let Some(policy) = &isolation_policy {
                     policy.apply_in_child()?;
+                }
                 if let Some(policy) = &cgroup_policy {
                     policy.join_in_child()?;
-                }
                 }
                 Ok(())
             });
         }
     }
     #[cfg(not(unix))]
-    if limits != &ProcessResourceLimits::default() {
+    if limits != &ProcessResourceLimits::default() || cgroup.is_some() {
         return Err(CompilerHostError::new(
             "BCEP_SUPERVISOR_LIMITS_UNSUPPORTED",
-            "kernel resource limits are currently implemented only on Unix hosts",
+            "kernel resource limits and cgroup v2 enforcement are supported only on Unix/Linux hosts",
         ));
     }
     #[cfg(not(unix))]
