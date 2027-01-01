@@ -103,14 +103,13 @@ fn build_dangerous_syscall_filter() -> Vec<SockFilter> {
     // userfaultfd, and io_uring setup interfaces.
     #[cfg(target_arch = "x86_64")]
     const DENIED: &[u32] = &[
-        101, 155, 157, 158, 165, 166, 167, 168, 169, 175, 176, 246, 248, 249, 250, 313,
-        250, 272, 298, 303, 304, 308, 321, 323, 425, 426, 427, 428, 429, 430,
+        101, 155, 157, 165, 166, 167, 168, 169, 175, 176, 246, 248, 249, 250, 313, 320, 272, 298, 303, 304, 308, 321, 323, 425, 426, 427, 428, 429, 430,
         431, 432, 442,
     ];
     #[cfg(target_arch = "aarch64")]
     const DENIED: &[u32] = &[
         39, 40, 41, 97, 104, 105, 106, 117, 142, 217, 218, 219, 224, 225, 273,
-        241, 264, 265, 268, 280, 282, 425, 426, 427, 428, 429, 430, 431, 432,
+        241, 264, 265, 268, 280, 282, 294, 425, 426, 427, 428, 429, 430, 431, 432,
         442,
     ];
 
@@ -153,7 +152,11 @@ mod tests {
         if std::env::var_os("BRO_SECCOMP_PROBE").is_none() { return; }
         // ptrace(PTRACE_TRACEME) is denied by the built-in profile.
         // SAFETY: ptrace is invoked with scalar arguments and no pointer is dereferenced.
-        let result = unsafe { libc::syscall(101, 0, 0, 0, 0) };
+        #[cfg(target_arch = "x86_64")]
+        const PTRACE_SYSCALL: libc::c_long = 101;
+        #[cfg(target_arch = "aarch64")]
+        const PTRACE_SYSCALL: libc::c_long = 117;
+        let result = unsafe { libc::syscall(PTRACE_SYSCALL, 0, 0, 0, 0) };
         assert_eq!(result, -1);
         assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
     }
