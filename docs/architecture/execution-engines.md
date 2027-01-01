@@ -46,6 +46,36 @@ A future ProgramEngine provider may itself use an out-of-process protocol, but i
 
 An engine may request host capabilities through explicit contracts. Potential capabilities include filesystem access, network access, process creation, secrets, environment variables, and clock/randomness. Permissions must be declared and enforced by the host; a language package cannot grant itself authority by writing a declaration.
 
+## Isolation is a separate execution contract
+
+Sandboxing is a first-class Bro platform concern, but it is not the same thing as the existing resource-plan engine, compiler-provider supervision, or a particular container runtime. The current `compiler-host` containment policies apply to supervised BCEP compiler processes only. They do not execute arbitrary Bro functions, and they must not be presented as a general-purpose program sandbox.
+
+A future general-purpose `ProgramEngine` must accept a host-validated isolation requirement for each execution boundary. Keep four concerns independent:
+
+- **Isolation profile:** the minimum security boundary requested by the program, such as a host-defined `restricted` or `untrusted` profile. The profile is a policy identifier, not a promise that every host provides identical kernel primitives.
+- **Capabilities/effects:** the operations the program may perform, such as filesystem, network, process, or secret access. The host grants concrete authority independently of the isolation profile.
+- **Resource budgets:** CPU, memory, wall-clock time, process/thread count, workspace storage, output size, and other quotas. Budgets are host-enforced and inherited or bounded across child execution.
+- **Execution provider:** the replaceable implementation that realizes the requested guarantees, for example an OS sandbox, WASM runtime, OCI container runtime, or microVM service.
+
+The language may request a minimum isolation profile, but source code cannot select a trusted backend, grant capabilities, weaken a host policy, or provide its own privileged sandbox configuration. A deployment may strengthen the requested boundary, never silently weaken it. If the host cannot satisfy a required profile, it rejects execution before running the function; it must not fall back to ordinary in-process execution.
+
+## Function and task isolation semantics
+
+The initial language-level boundary should apply to an explicit asynchronous execution unit, not pretend that any ordinary synchronous function can transparently move into another process or machine. A function selected for isolated execution must have a well-defined call boundary. Values crossing it must satisfy a versioned serialization/ABI contract; borrowed references, stack addresses, unbounded closures, and implicit shared mutable state cannot cross. Captures, resource handles, and capabilities must be passed through explicit, validated boundary contracts.
+
+The ProgramEngine contract must define input/output encoding, typed failure mapping, cancellation and deadline propagation, child-task joining, resource-budget inheritance, observable effects, and cleanup when the worker exits or is terminated. Nested isolated calls must have explicit inheritance/override rules. Unsupported types, effects, or lifecycle guarantees are rejected during verification or host preflight rather than being silently copied or executed with weaker semantics.
+
+The first implementation should support explicit async task/function boundaries with serializable inputs and outputs. In-process calls remain ordinary calls unless an isolation boundary is declared and verified. Bro should not promise transparent isolation for arbitrary references, callbacks, FFI state, or synchronous call stacks.
+
+## Replaceable sandbox and container providers
+
+Bro should own the isolation policy model, provider contract, capability negotiation, lifecycle semantics, and conformance suite—not embed a mandatory Docker daemon or implement an OCI engine. A built-in OS sandbox provider can cover supported local platforms; optional adapters can target WASM runtimes, OCI-compatible runtimes (including Docker- or Podman-managed environments), and stronger microVM/external isolation services. Third-party providers implement the same host-owned contract and advertise their actual guarantees and platform requirements.
+
+A container is one possible execution backend, not a synonym for a security sandbox. Container configuration must be host-controlled, with explicit image identity/digest, mounts, network policy, user identity, resource budgets, and runtime trust. A container provider must not claim isolation properties it cannot enforce. WASM and microVM providers similarly declare their boundary and host-call capabilities.
+
+The compiler-provider supervisor and general-purpose ProgramEngine may reuse low-level isolation adapters, but they remain separate consumers with separate lifecycle and protocol contracts. A compiler provider is build infrastructure; an isolated Bro function is a program workload. Xiron may schedule and durably orchestrate isolated workloads, while Bro defines the program boundary and the selected provider enforces it. Xiron is not a mandatory sandbox dependency.
+
+
 Bro should not implement a mandatory scheduler, deployment system, durable workflow runtime, process supervisor, or worker lifecycle merely to support compiler portability. Those are host or separately justified product concerns.
 
 ## Provider relationship
