@@ -7,7 +7,7 @@
 use compiler_engine::CompilerHostError;
 use std::{fs, path::{Path, PathBuf}};
 #[cfg(target_os = "linux")]
-use std::fs::{File, OpenOptions};
+use std::{fs::{File, OpenOptions}, os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}};
 
 /// Filesystem isolation selected by the host for an external provider.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,7 +41,31 @@ pub(crate) struct PreparedIsolation {
     handled_access_fs: u64,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ChildIsolation {
+    #[cfg(target_os = "linux")]
+    root_fd: i32,
+    #[cfg(target_os = "linux")]
+    workspace_fd: i32,
+    #[cfg(target_os = "linux")]
+    handled_access_fs: u64,
+}
+
 impl PreparedIsolation {
+    pub(crate) fn child_policy(&self) -> ChildIsolation {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            ChildIsolation {
+                root_fd: self.root.as_raw_fd(),
+                workspace_fd: self.workspace_dir.as_raw_fd(),
+                handled_access_fs: self.handled_access_fs,
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        { ChildIsolation {} }
+    }
+
     pub(crate) fn prepare(
         policy: &ProviderIsolationPolicy,
     ) -> Result<Option<Self>, CompilerHostError> {
@@ -59,8 +83,6 @@ impl PreparedIsolation {
 
     #[cfg(target_os = "linux")]
     fn prepare_landlock(workspace: &Path) -> Result<Self, CompilerHostError> {
-        use std::os::unix::fs::OpenOptionsExt;
-
         let abi = landlock_abi_version().map_err(|error| {
             CompilerHostError::new(
                 "BCEP_SANDBOX_UNAVAILABLE",
@@ -74,7 +96,8 @@ impl PreparedIsolation {
             ));
         }
 
-        fs::create_dir_all(workspace).map_err(|error| {
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700).create(workspace).map_err(|error| {
             CompilerHostError::new(
                 "BCEP_SANDBOX_WORKSPACE_FAILED",
                 format!("cannot create provider workspace '{}': {error}", workspace.display()),
@@ -95,10 +118,16 @@ impl PreparedIsolation {
         let metadata = fs::metadata(&workspace).map_err(|error| {
             CompilerHostError::new("BCEP_SANDBOX_WORKSPACE_FAILED", error.to_string())
         })?;
-        if !metadata.is_dir() {
+        if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
             return Err(CompilerHostError::new(
                 "BCEP_SANDBOX_WORKSPACE_INVALID",
-                "provider workspace must be a directory",
+                "provider workspace must be a directory owned by the host user",
+            ));
+        }
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(CompilerHostError::new(
+                "BCEP_SANDBOX_WORKSPACE_INVALID",
+                "provider workspace must not grant group or other permissions",
             ));
         }
 
@@ -135,6 +164,9 @@ impl PreparedIsolation {
         ))
     }
 
+}
+
+impl ChildIsolation {
     #[cfg(target_os = "linux")]
     pub(crate) fn apply_in_child(&self) -> std::io::Result<()> {
         use std::{mem::size_of, os::fd::AsRawFd};
@@ -169,11 +201,11 @@ impl PreparedIsolation {
                 allowed_access: LANDLOCK_ACCESS_FS_EXECUTE
                     | LANDLOCK_ACCESS_FS_READ_FILE
                     | LANDLOCK_ACCESS_FS_READ_DIR,
-                parent_fd: self.root.as_raw_fd(),
+                parent_fd: self.root_fd,
             };
             let workspace_rule = PathBeneathAttr {
                 allowed_access: self.handled_access_fs,
-                parent_fd: self.workspace_dir.as_raw_fd(),
+                parent_fd: self.workspace_fd,
             };
 
             // SAFETY: both rules point to initialized ABI-compatible structures
