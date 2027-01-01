@@ -574,3 +574,13 @@ Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53
 - [x] Validate Landlock workspace ownership against the selected provider UID when both policies are enabled.
 - [x] Add tests for root-identity rejection and a real child UID transition on privileged Linux CI runners.
 - [ ] Add network isolation, mount/user namespaces, syscall filtering, and end-to-end privilege-boundary escape tests; identity dropping alone is not a complete sandbox.
+
+
+## Linux provider network isolation (1 January 2027)
+
+- [x] Add an opt-in host-owned Linux network namespace policy for supervised BCEP providers.
+- [x] Enter the fresh network namespace in child pre-exec before provider code and before optional UID/GID dropping.
+- [x] Fail closed when network namespace creation is unavailable or denied; never launch the provider with host networking when strict isolation is requested.
+- [x] Add policy validation and a process-level namespace identity test that verifies a distinct network namespace when the runner permits it.
+- [ ] Add host-managed endpoint allowlisting and controlled network attachment; current mode intentionally provides no network connectivity.
+- [ ] Add tests proving external connectivity is denied and configured endpoint access works after a future allowlist implementation.
