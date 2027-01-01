@@ -102,16 +102,22 @@ mod tests {
         use std::{os::unix::process::CommandExt, process::Command};
 
         let policy = ProviderNetworkPolicy::LinuxIsolatedNamespace;
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", "test -r /proc/self/ns/net"]);
+        let parent_namespace = std::fs::read_link("/proc/self/ns/net").unwrap();
+        let mut command = Command::new("/bin/readlink");
+        command.arg("/proc/self/ns/net");
         // SAFETY: only invokes unshare(CLONE_NEWNET), a direct syscall.
         unsafe { command.pre_exec(move || policy.apply_in_child()); }
-        let output = command.output().expect("launch network-isolated child");
-        if let Some(error) = output.status.code().filter(|code| *code != 0) {
-            // Environments without CAP_SYS_ADMIN must fail closed at spawn.
-            let _ = error;
-            return;
-        }
-        assert!(output.status.success());
+        let output = match command.output() {
+            Ok(output) => output,
+            Err(error) if matches!(error.raw_os_error(), Some(libc::EPERM | libc::EINVAL | libc::ENOSYS)) => {
+                // Restricted CI containers may not delegate CAP_SYS_ADMIN.
+                // The failed pre_exec prevents the child executable from running.
+                return;
+            }
+            Err(error) => panic!("launch network-isolated child: {error}"),
+        };
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let child_namespace = String::from_utf8(output.stdout).unwrap();
+        assert_ne!(child_namespace.trim(), parent_namespace.to_string_lossy());
     }
 }
