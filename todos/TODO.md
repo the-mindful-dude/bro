@@ -583,6 +583,7 @@ Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53
 
 - [x] Add an opt-in Linux seccomp denylist profile for x86_64 and aarch64 provider processes.
 - [x] Deny selected high-risk mount/namespace, tracing, module, keyring, BPF/perf, userfaultfd, and io_uring syscalls with EPERM; kill on syscall-architecture mismatch.
+- [x] Inspect clone(2) flags and reject namespace-creating clones while retaining ordinary thread creation; return ENOSYS for clone3 so runtimes can use the checked fallback.
 - [x] Add a process-level test proving ptrace is denied by the installed filter.
 - [x] Add an opt-in capability bounding-set reduction policy that clears ambient capabilities and drops every supported capability before optional UID/GID dropping.
 - [x] Preflight CAP_SETPCAP and kernel capability range; fail before provider launch when the supervisor cannot enforce the requested policy.
