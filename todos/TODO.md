@@ -548,3 +548,6 @@ CI passed on the implementation tree at commit `1d1350d8d31fdd8e39e27988ddc7df18
 
 
 Landlock implementation validation passed on code head `c483766fe1c5538d6ae53acfdabe69426d8d9d83`: [GitHub Actions run #53172713871](https://github.com/the-mindful-dude/bro/actions/runs/53172713871). Workspace check, Clippy with warnings denied, all workspace tests (including Landlock filesystem denial and supervised provider restart coverage), documentation tests, Xiron Go build/race tests/vet, and shell checks passed.
+
+
+The runtime read-allowlist extension passed full CI on code head `c8cd187b44a0df51838b59759ff758d4bff05950`: [GitHub Actions run #53173191537](https://github.com/the-mindful-dude/bro/actions/runs/53173191537). Workspace check, Clippy with warnings denied, all workspace tests (including allowlisted runtime access, denied host-secret reads, denied writes outside the workspace, and supervised provider restart), documentation tests, Xiron Go build/race tests/vet, and shell checks passed.
