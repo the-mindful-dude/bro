@@ -11,7 +11,7 @@ use compiler_engine::{
 use crate::sandbox::{PreparedIsolation, ProviderIsolationPolicy};
 use crate::cgroup::{CgroupV2Limits, PreparedCgroup};
 use crate::identity::ProviderExecutionIdentity;
-use crate::network::ProviderNetworkPolicy;
+use crate::network::ProviderNetworkPolicy;\nuse crate::seccomp::ProviderSeccompPolicy;\nuse crate::capabilities::ProviderCapabilityPolicy;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -105,7 +105,7 @@ impl ProviderProcessSpec {
             isolation: ProviderIsolationPolicy::default(),
             cgroup_limits: None,
             execution_identity: None,
-            network: ProviderNetworkPolicy::Disabled,
+            network: ProviderNetworkPolicy::Disabled,\n            seccomp: ProviderSeccompPolicy::Disabled,\n            capabilities: ProviderCapabilityPolicy::Disabled,
         }
     }
 }
@@ -388,7 +388,7 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
     if let Some(identity) = &spec.execution_identity {
         identity.validate()?;
     }
-    spec.network.validate()?;
+    spec.network.validate()?;\n    spec.seccomp.validate()?;\n    let _ = spec.capabilities.prepare()?;
     for (name, value) in [
         ("CPU time", spec.resource_limits.cpu_time_seconds),
         ("address space", spec.resource_limits.address_space_bytes),
@@ -572,7 +572,7 @@ fn configure_child_process(
         }
     }
     #[cfg(not(unix))]
-    if limits != &ProcessResourceLimits::default() || cgroup.is_some() || identity.is_some() || network != ProviderNetworkPolicy::Disabled {
+    if limits != &ProcessResourceLimits::default() || cgroup.is_some() || identity.is_some() || network != ProviderNetworkPolicy::Disabled || seccomp != ProviderSeccompPolicy::Disabled || capabilities != ProviderCapabilityPolicy::Disabled {
         return Err(CompilerHostError::new(
             "BCEP_SUPERVISOR_LIMITS_UNSUPPORTED",
             "kernel resource limits and cgroup v2 enforcement are supported only on Unix/Linux hosts",
@@ -594,7 +594,7 @@ pub(crate) fn configure_child_process_for_test(
     command: &mut Command,
     isolation: &PreparedIsolation,
 ) -> Result<(), CompilerHostError> {
-    configure_child_process(command, &ProcessResourceLimits::default(), Some(isolation), None, None, ProviderNetworkPolicy::Disabled)
+    configure_child_process(command, &ProcessResourceLimits::default(), Some(isolation), None, None, ProviderNetworkPolicy::Disabled, ProviderSeccompPolicy::Disabled, ProviderCapabilityPolicy::Disabled)
 }
 
 #[cfg(unix)]
@@ -669,7 +669,7 @@ mod tests {
         let mut command = Command::new("sh");
         command.args(["-c", &format!("sleep 30 & echo $! > '{}' ; wait", marker.display())]);
         command.kill_on_drop(true);
-        configure_child_process(&mut command, &ProcessResourceLimits::default(), None, None, None, ProviderNetworkPolicy::Disabled).unwrap();
+        configure_child_process(&mut command, &ProcessResourceLimits::default(), None, None, None, ProviderNetworkPolicy::Disabled, ProviderSeccompPolicy::Disabled, ProviderCapabilityPolicy::Disabled).unwrap();
         let mut child = command.spawn().unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             while !marker.exists() { sleep(Duration::from_millis(10)).await; }
