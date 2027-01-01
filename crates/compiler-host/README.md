@@ -29,7 +29,7 @@ The host handles Ctrl-C and SIGTERM and allows up to 30 seconds for the gRPC ser
 ## External provider supervision API
 
 The `compiler-host` library exposes `CompilerProcessSupervisor`,
-`ProviderProcessSpec`, `ProcessResourceLimits`, and `ManagedCompilerEngine`. The supervisor:
+`ProviderProcessSpec`, `ProcessResourceLimits`, `CgroupV2Limits`, and `ManagedCompilerEngine`. The supervisor:
 
 - Launches a configured executable with explicit arguments and environment.
 - Keeps stdin/stdout isolated and inherits stderr for provider diagnostics. Clears the host environment by default and passes only explicitly configured variables; hosts may opt into full inheritance when required.
@@ -44,6 +44,7 @@ The `compiler-host` library exposes `CompilerProcessSupervisor`,
 - Applies bounded exponential restart backoff and restart limits.
 - On Unix, creates a dedicated session/process group for each provider and kills the entire group on shutdown, including provider-spawned descendants.
 - Applies opt-in kernel resource ceilings before provider execution: CPU time, virtual address space, per-file size, open file descriptors, and (on Linux) process count. Limits are inherited by descendants.
+- Supports optional aggregate Linux cgroup v2 budgets through `ProviderProcessSpec::cgroup_limits`. Configure a delegated cgroup v2 parent and one or more hard limits for memory, CPU quota/period, and process/thread count. The child joins the pre-created cgroup in the pre-exec phase, before executing provider code; descendants inherit the same aggregate budget. Memory limits also disable swap for the group and enable group OOM handling. Required controllers must already be enabled in the delegated parent's `cgroup.subtree_control`; missing delegation, controllers, writable controls, or `cgroup.kill` cause startup to fail closed. The host kills the cgroup on shutdown/restart and retains ordinary process-group cleanup as a second boundary.
 - Supports opt-in Linux Landlock filesystem confinement. The host prepares a dedicated workspace, makes it the provider working directory and HOME/TMPDIR, grants read/execute access only to an explicit runtime allowlist (standard runtime directories and the provider executable directory by default), and grants write access only beneath the workspace. Add custom runtime paths with `ProviderIsolationPolicy::allow_read_only_path`. If Landlock is unavailable or setup fails, provider startup fails before execution.
 - Preserves one registry-facing `ManagedCompilerEngine` handle while swapping
   the underlying remote channel after a restart. The complete negotiated descriptor must remain unchanged across
@@ -67,6 +68,15 @@ spec.resource_limits = ProcessResourceLimits {
     open_files: Some(256),
     process_count: if cfg!(target_os = "linux") { Some(64) } else { None },
 };
+// Optional aggregate cgroup v2 budgets. The parent must be delegated to this
+// host and have the selected controllers enabled in cgroup.subtree_control.
+let mut budget = CgroupV2Limits::new("/sys/fs/cgroup/bro");
+budget.memory_max_bytes = Some(2 * 1024 * 1024 * 1024);
+budget.cpu_quota_micros = Some(200_000);
+budget.cpu_period_micros = Some(100_000);
+budget.process_count_max = Some(128);
+spec.cgroup_limits = Some(budget);
+
 // Linux-only, fail-closed filesystem confinement. Use a dedicated directory
 // owned by the host for this provider instance. Custom runtime files can be
 // added explicitly; host home directories and other paths remain unreadable.
