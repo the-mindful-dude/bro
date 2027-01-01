@@ -359,7 +359,7 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
 async fn spawn_and_connect(
     spec: &ProviderProcessSpec,
 ) -> Result<(Child, RemoteCompilerEngine), CompilerHostError> {
-    let isolation = PreparedIsolation::prepare(&spec.isolation)?;
+    let isolation = PreparedIsolation::prepare(&spec.isolation, &spec.executable)?;
     let mut command = Command::new(&spec.executable);
     if !spec.inherit_environment {
         command.env_clear();
