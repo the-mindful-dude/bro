@@ -5,10 +5,9 @@
 //! isolate networking, credentials, mounts, or kernel attack surface.
 
 use compiler_engine::CompilerHostError;
-use std::{
-    fs::{self, File, OpenOptions},
-    path::{Path, PathBuf},
-};
+use std::{fs, path::{Path, PathBuf}};
+#[cfg(target_os = "linux")]
+use std::fs::{File, OpenOptions};
 
 /// Filesystem isolation selected by the host for an external provider.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
