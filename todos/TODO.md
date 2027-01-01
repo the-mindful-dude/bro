@@ -536,9 +536,12 @@ Full CI passed on implementation head `11ce358e327de2ea9b06922bb0e3e8b7a7a5b0fb`
 - [x] Place Unix providers in a dedicated session/process group and terminate the complete group on restart/shutdown or unexpected parent exit so provider-spawned descendants are not orphaned.
 - [x] Clear inherited host environment by default; pass only explicitly configured variables unless a host deliberately opts into inheritance.
 - [x] Add regression coverage for resource ceilings observed inside the launched provider and for descendant termination.
-- [ ] Add filesystem namespace/workspace isolation, network namespace policy, privilege dropping, and syscall filtering before treating third-party providers as safely sandboxed.
+- [x] Add opt-in Linux Landlock filesystem confinement with a dedicated provider workspace, read/execute access to the host filesystem, and write access restricted to the workspace.
+- [x] Fail provider startup when the requested Landlock policy is unsupported, the workspace is invalid, or the kernel rejects ruleset installation.
+- [x] Add a process-level integration test proving workspace writes succeed and writes outside the workspace are denied.
+- [ ] Add network namespace policy, privilege dropping, syscall filtering, mount isolation, and cgroup-backed resource controls before treating third-party providers as fully sandboxed.
 - [ ] Add certificate rotation/revocation and workload identity integration.
 
-The resource policy is opt-in and is not a complete sandbox. Full filesystem/network/privilege isolation remains required for untrusted provider execution; see [issue #16](https://github.com/the-mindful-dude/bro/issues/16).
+Landlock is opt-in and enforces filesystem access only; it is not a complete sandbox. Network, privilege, syscall, mount, and credential isolation remain outstanding for untrusted provider execution; see [issue #16](https://github.com/the-mindful-dude/bro/issues/16).
 
 CI passed on the implementation tree at commit `1d1350d8d31fdd8e39e27988ddc7df18047599dd`: [run #53027392655](https://github.com/the-mindful-dude/bro/actions/runs/53027392655). Workspace check, Clippy with warnings denied, all workspace tests (including process-group termination and kernel-limit/environment isolation), documentation tests, Xiron Go build/race tests/vet, and shell checks passed.
