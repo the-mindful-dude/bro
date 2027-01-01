@@ -481,6 +481,7 @@ fn configure_child_process(
         use std::os::unix::process::CommandExt;
         let limits = limits.clone();
         let isolation_policy = isolation.map(PreparedIsolation::child_policy);
+        let cgroup_policy = cgroup.map(PreparedCgroup::child_policy);
         // SAFETY: the hook invokes only async-signal-safe syscalls and uses
         // parent-opened O_PATH descriptors; it performs no allocation/locking.
         unsafe {
@@ -491,6 +492,9 @@ fn configure_child_process(
                 apply_unix_resource_limits(&limits)?;
                 if let Some(policy) = &isolation_policy {
                     policy.apply_in_child()?;
+                if let Some(policy) = &cgroup_policy {
+                    policy.join_in_child()?;
+                }
                 }
                 Ok(())
             });
