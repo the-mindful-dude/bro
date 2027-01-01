@@ -38,6 +38,25 @@ impl ProviderCapabilityPolicy {
                             "dropping the provider capability bounding set requires a privileged supervisor with CAP_SETPCAP",
                         ));
                     }
+                    let status = std::fs::read_to_string("/proc/self/status")
+                        .map_err(|error| CompilerHostError::new(
+                            "BCEP_CAPABILITY_PROBE_FAILED",
+                            format!("cannot inspect effective Linux capabilities: {error}"),
+                        ))?;
+                    let effective = status.lines()
+                        .find(|line| line.starts_with("CapEff:"))
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .and_then(|value| u64::from_str_radix(value, 16).ok())
+                        .ok_or_else(|| CompilerHostError::new(
+                            "BCEP_CAPABILITY_PROBE_FAILED",
+                            "cannot parse CapEff from /proc/self/status",
+                        ))?;
+                    if effective & (1 << 8) == 0 {
+                        return Err(CompilerHostError::new(
+                            "BCEP_CAPABILITY_PRIVILEGE_REQUIRED",
+                            "the supervisor lacks CAP_SETPCAP in its effective capability set",
+                        ));
+                    }
                     let last = std::fs::read_to_string("/proc/sys/kernel/cap_last_cap")
                         .map_err(|error| CompilerHostError::new(
                             "BCEP_CAPABILITY_PROBE_FAILED",
@@ -123,6 +142,9 @@ mod tests {
     #[test]
     fn privileged_child_has_empty_capability_bounding_set() {
         if unsafe { libc::geteuid() } != 0 { return; }
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let effective = status.lines().find(|line| line.starts_with("CapEff:")).and_then(|line| line.split_whitespace().nth(1)).and_then(|value| u64::from_str_radix(value, 16).ok()).unwrap();
+        if effective & (1 << 8) == 0 { return; }
         let prepared = ProviderCapabilityPolicy::DropAll.prepare().unwrap().unwrap();
         let executable = std::env::current_exe().unwrap();
         let mut command = Command::new(executable);
