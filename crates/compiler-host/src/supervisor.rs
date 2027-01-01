@@ -218,7 +218,10 @@ impl CompilerProcessSupervisor {
             if let Some(pid) = _pid {
                 kill_process_group(pid)?;
             }
-            if let Some(cgroup) = self.cgroup.as_mut() { let _ = cgroup.kill_all(); }
+            if let Some(cgroup) = self.cgroup.as_mut() {
+                let _ = cgroup.kill_all();
+                let _ = cgroup.cleanup(self.spec.shutdown_timeout).await;
+            }
             self.last_exit = Some(status);
             self.child = None;
             self.cgroup = None;
