@@ -347,6 +347,9 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
             "maximum restart backoff cannot be less than initial backoff",
         ));
     }
+    if let Some(limits) = &spec.cgroup_limits {
+        limits.validate()?;
+    }
     for (name, value) in [
         ("CPU time", spec.resource_limits.cpu_time_seconds),
         ("address space", spec.resource_limits.address_space_bytes),
