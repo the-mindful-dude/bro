@@ -480,14 +480,20 @@ fn validate_tmpfs_workspace(
     if stats.f_type as u64 != TMPFS_MAGIC {
         return Err(CompilerHostError::new("BCEP_SANDBOX_TMPFS_REQUIRED", "bounded workspace is not backed by tmpfs"));
     }
-    let block_count = u64::from(stats.f_blocks);
+    #[cfg(target_pointer_width = "64")]
+    let block_count = stats.f_blocks;
+    #[cfg(not(target_pointer_width = "64"))]
+    let block_count = stats.f_blocks as u64;
     let block_size = u64::try_from(stats.f_bsize).map_err(|_| {
         CompilerHostError::new("BCEP_SANDBOX_TMPFS_PROBE_FAILED", "tmpfs reported an invalid block size")
     })?;
     let total_bytes = block_count.checked_mul(block_size).ok_or_else(|| {
         CompilerHostError::new("BCEP_SANDBOX_TMPFS_PROBE_FAILED", "tmpfs capacity overflow")
     })?;
-    let total_files = u64::from(stats.f_files);
+    #[cfg(target_pointer_width = "64")]
+    let total_files = stats.f_files;
+    #[cfg(not(target_pointer_width = "64"))]
+    let total_files = stats.f_files as u64;
     if total_bytes == 0 || total_bytes > max_bytes || total_files == 0 || total_files > max_files {
         return Err(CompilerHostError::new(
             "BCEP_SANDBOX_TMPFS_LIMIT_EXCEEDED",
