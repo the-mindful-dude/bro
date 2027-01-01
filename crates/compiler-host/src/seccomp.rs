@@ -2,8 +2,9 @@
 //!
 //! The built-in profile is a denylist, not a syscall allowlist. It blocks
 //! high-risk kernel interfaces while preserving ordinary process, file and
-//! network syscalls needed by compiler implementations. Hosts can disable it
-//! for providers that require one of the blocked interfaces.
+//! network syscalls needed by compiler implementations. The BPF program is
+//! constructed in the host before fork/exec; the pre-exec hook performs only
+//! the seccomp/no_new_privs syscalls and does not allocate memory.
 
 use compiler_engine::CompilerHostError;
 
@@ -20,35 +21,6 @@ pub enum ProviderSeccompPolicy {
     DenyDangerousSyscalls,
 }
 
-impl ProviderSeccompPolicy {
-    pub(crate) fn validate(self) -> Result<(), CompilerHostError> {
-        match self {
-            Self::Disabled => Ok(()),
-            Self::DenyDangerousSyscalls => {
-                #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
-                { Ok(()) }
-                #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
-                { Err(CompilerHostError::new(
-                    "BCEP_SECCOMP_UNSUPPORTED",
-                    "the built-in seccomp profile currently supports Linux x86_64 and aarch64",
-                )) }
-            }
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(crate) fn apply_in_child(self) -> std::io::Result<()> {
-        if self == Self::Disabled { return Ok(()); }
-        install_dangerous_syscall_filter()
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    pub(crate) fn apply_in_child(self) -> std::io::Result<()> {
-        if self == Self::Disabled { return Ok(()); }
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "seccomp is supported only on Linux"))
-    }
-}
-
 #[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -58,31 +30,86 @@ struct SockFilter { code: u16, jt: u8, jf: u8, k: u32 }
 #[repr(C)]
 struct SockFprog { len: u16, filter: *const SockFilter }
 
-#[cfg(target_os = "linux")]
-fn install_dangerous_syscall_filter() -> std::io::Result<()> {
+/// Fully prepared filter. Construction and allocation occur in the host
+/// process, never in the post-fork pre-exec hook.
+#[derive(Debug)]
+pub(crate) struct PreparedSeccompPolicy {
+    #[cfg(target_os = "linux")]
+    filter: Vec<SockFilter>,
+}
+
+impl ProviderSeccompPolicy {
+    pub(crate) fn prepare(self) -> Result<Option<PreparedSeccompPolicy>, CompilerHostError> {
+        match self {
+            Self::Disabled => Ok(None),
+            Self::DenyDangerousSyscalls => {
+                #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+                { Ok(Some(PreparedSeccompPolicy { filter: build_dangerous_syscall_filter() })) }
+                #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+                { Err(CompilerHostError::new(
+                    "BCEP_SECCOMP_UNSUPPORTED",
+                    "the built-in seccomp profile currently supports Linux x86_64 and aarch64",
+                )) }
+            }
+        }
+    }
+
+    pub(crate) fn validate(self) -> Result<(), CompilerHostError> {
+        self.prepare().map(|_| ())
+    }
+}
+
+impl PreparedSeccompPolicy {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn apply_in_child(&self) -> std::io::Result<()> {
+        const PR_SET_SECCOMP: libc::c_int = 22;
+        const SECCOMP_MODE_FILTER: libc::c_ulong = 2;
+        let program = SockFprog { len: self.filter.len() as u16, filter: self.filter.as_ptr() };
+        // SAFETY: the immutable filter and fprog remain alive through prctl;
+        // the kernel copies the BPF program before this function returns.
+        if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: program points to a prevalidated BPF instruction sequence.
+        if unsafe { libc::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program as *const SockFprog, 0, 0) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn apply_in_child(&self) -> std::io::Result<()> {
+        let _ = self;
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "seccomp is supported only on Linux"))
+    }
+}
+
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn build_dangerous_syscall_filter() -> Vec<SockFilter> {
     const BPF_LD_W_ABS: u16 = 0x20;
     const BPF_JMP_JEQ_K: u16 = 0x15;
     const BPF_RET_K: u16 = 0x06;
     const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
     const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
     const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
+
     #[cfg(target_arch = "x86_64")]
     const ARCH: u32 = 0xc000_003e;
     #[cfg(target_arch = "aarch64")]
     const ARCH: u32 = 0xc000_00b7;
 
-    // These syscall numbers are stable Linux UAPI values for the supported
-    // architectures. Namespace, mount, tracing, keyring, module, raw device,
-    // and io_uring setup interfaces are denied with EPERM.
+    // Linux UAPI syscall numbers for x86_64 and aarch64. Deny mount and
+    // namespace changes, tracing, module loading, keyring, BPF/perf, handles,
+    // userfaultfd, and io_uring setup interfaces.
     #[cfg(target_arch = "x86_64")]
     const DENIED: &[u32] = &[
         101, 155, 157, 158, 165, 166, 167, 168, 169, 175, 176, 246, 248, 249,
-        250, 272, 298, 303, 304, 308, 321, 323, 425, 426, 427, 428, 429,
-        430, 431, 432, 442,
+        250, 272, 298, 303, 304, 308, 321, 323, 425, 426, 427, 428, 429, 430,
+        431, 432, 442,
     ];
     #[cfg(target_arch = "aarch64")]
     const DENIED: &[u32] = &[
-        40, 39, 41, 97, 104, 105, 106, 117, 167, 168, 169, 217, 218, 219,
+        39, 40, 41, 97, 104, 105, 106, 117, 142, 217, 218, 219, 224, 225,
         241, 264, 265, 268, 280, 282, 425, 426, 427, 428, 429, 430, 431, 432,
         442,
     ];
@@ -99,19 +126,7 @@ fn install_dangerous_syscall_filter() -> std::io::Result<()> {
         filter.push(SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ERRNO | libc::EPERM as u32 });
     }
     filter.push(SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ALLOW });
-
-    let program = SockFprog { len: filter.len() as u16, filter: filter.as_ptr() };
-    // Seccomp filters are inherited by descendants. no_new_privs is required
-    // for unprivileged installation and prevents privilege gain via exec.
-    // SAFETY: filter/program remain alive through prctl and are fully initialized.
-    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: PR_SET_SECCOMP copies the validated BPF program into the kernel.
-    if unsafe { libc::prctl(22, 2, &program as *const SockFprog, 0, 0) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
+    filter
 }
 
 #[cfg(all(test, target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -121,14 +136,14 @@ mod tests {
 
     #[test]
     fn dangerous_syscall_filter_denies_ptrace_in_child() {
-        let policy = ProviderSeccompPolicy::DenyDangerousSyscalls;
-        policy.validate().unwrap();
+        let prepared = ProviderSeccompPolicy::DenyDangerousSyscalls.prepare().unwrap().unwrap();
         let executable = std::env::current_exe().unwrap();
         let mut command = Command::new(executable);
-        command.args(["--exact", "seccomp::tests::seccomp_probe_child", "--nocapture"])
+        command
+            .args(["--exact", "seccomp::tests::seccomp_probe_child", "--nocapture"])
             .env("BRO_SECCOMP_PROBE", "1");
-        // SAFETY: installs a prebuilt BPF filter and then execs the test binary.
-        unsafe { command.pre_exec(move || policy.apply_in_child()); }
+        // SAFETY: the BPF filter was built in the parent; pre_exec only installs it.
+        unsafe { command.pre_exec(move || prepared.apply_in_child()); }
         let output = command.output().expect("launch seccomp probe");
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
