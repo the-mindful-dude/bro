@@ -1,0 +1,13 @@
+[package]
+name = "isolation"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Host-owned, replaceable isolation-provider contract for Bro program execution."
+readme = "README.md"
+repository = "https://github.com/the-mindful-dude/bro"
+keywords = ["isolation", "sandbox", "execution", "host-integration"]
+categories = ["development-tools"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }

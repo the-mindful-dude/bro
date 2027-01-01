@@ -1,0 +1,333 @@
+//! Host-owned contract for replaceable isolation providers.
+//!
+//! This crate defines policy negotiation and execution lifecycle only. It does
+//! not implement a sandbox, launch processes, or grant host capabilities.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const ISOLATION_CONTRACT_MAJOR: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IsolationGuarantee {
+    ProcessBoundary, FilesystemConfinement, NetworkIsolation, NonRootIdentity,
+    ResourceLimits, SyscallFiltering, MemorySafeRuntime, EncryptedRemoteTransport,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformDescriptor {
+    pub id: String,
+    pub minimum_runtime_version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IsolationProfileDescriptor {
+    pub profile_id: String,
+    pub profile_version: u32,
+    pub guarantees: BTreeSet<IsolationGuarantee>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IsolationProviderDescriptor {
+    pub provider_id: String,
+    pub provider_version: String,
+    pub contract_major: u32,
+    pub platforms: Vec<PlatformDescriptor>,
+    pub profiles: Vec<IsolationProfileDescriptor>,
+    /// Provider features, not permissions granted to a workload.
+    pub features: BTreeSet<String>,
+}
+
+impl IsolationProviderDescriptor {
+    pub fn validate(&self) -> Result<(), IsolationError> {
+        if self.provider_id.trim().is_empty() || self.provider_version.trim().is_empty() {
+            return Err(IsolationError::new("BRO_ISOLATION_DESCRIPTOR_IDENTITY", "provider identity and version must be non-empty"));
+        }
+        if self.contract_major != ISOLATION_CONTRACT_MAJOR {
+            return Err(IsolationError::new("BRO_ISOLATION_CONTRACT_UNSUPPORTED", "provider isolation contract major is not supported"));
+        }
+        if self.platforms.is_empty() || self.profiles.is_empty() {
+            return Err(IsolationError::new("BRO_ISOLATION_DESCRIPTOR_INCOMPLETE", "provider must declare at least one platform and profile"));
+        }
+        let mut platforms = BTreeSet::new();
+        for platform in &self.platforms {
+            if platform.id.trim().is_empty() || !platforms.insert(&platform.id) {
+                return Err(IsolationError::new("BRO_ISOLATION_PLATFORM_INVALID", "platform identifiers must be non-empty and unique"));
+            }
+        }
+        let mut profiles = BTreeSet::new();
+        for profile in &self.profiles {
+            if profile.profile_id.trim().is_empty() || profile.profile_version == 0
+                || !profiles.insert((&profile.profile_id, profile.profile_version)) {
+                return Err(IsolationError::new("BRO_ISOLATION_PROFILE_INVALID", "profile identifiers and versions must be valid and unique"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn profile(&self, id: &str, version: u32) -> Option<&IsolationProfileDescriptor> {
+        self.profiles.iter().find(|profile| profile.profile_id == id && profile.profile_version == version)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IsolationRequirement {
+    /// A host-configured profile identifier, never a runtime/image selector.
+    pub profile_id: String,
+    pub profile_version: u32,
+    pub required_guarantees: BTreeSet<IsolationGuarantee>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceBudget {
+    pub cpu_time_millis: Option<u64>,
+    pub wall_time_millis: Option<u64>,
+    pub memory_bytes: Option<u64>,
+    pub process_count: Option<u32>,
+    pub thread_count: Option<u32>,
+    pub workspace_bytes: Option<u64>,
+    pub output_bytes: Option<u64>,
+}
+
+impl ResourceBudget {
+    pub fn validate(&self) -> Result<(), IsolationError> {
+        if [self.cpu_time_millis, self.wall_time_millis, self.memory_bytes, self.workspace_bytes, self.output_bytes]
+            .into_iter().flatten().any(|value| value == 0)
+            || [self.process_count, self.thread_count].into_iter().flatten().any(|value| value == 0) {
+            return Err(IsolationError::new("BRO_ISOLATION_BUDGET_INVALID", "configured resource limits must be greater than zero"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SerializedInput {
+    pub media_type: String,
+    pub schema_version: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl SerializedInput {
+    pub fn validate(&self) -> Result<(), IsolationError> {
+        if self.media_type.trim().is_empty() || self.schema_version == 0 {
+            return Err(IsolationError::new("BRO_ISOLATION_INPUT_SCHEMA_INVALID", "serialized input requires a media type and non-zero schema version"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IsolationRequest {
+    pub execution_id: String,
+    pub requirement: IsolationRequirement,
+    pub budget: ResourceBudget,
+    pub input: SerializedInput,
+}
+
+impl IsolationRequest {
+    pub fn validate(&self) -> Result<(), IsolationError> {
+        if self.execution_id.trim().is_empty() {
+            return Err(IsolationError::new("BRO_ISOLATION_EXECUTION_ID_EMPTY", "execution id cannot be empty"));
+        }
+        if self.requirement.profile_id.trim().is_empty() || self.requirement.profile_version == 0 {
+            return Err(IsolationError::new("BRO_ISOLATION_REQUIREMENT_INVALID", "isolation profile and version must be specified"));
+        }
+        self.budget.validate()?;
+        self.input.validate()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutionOutput {
+    pub media_type: String,
+    pub schema_version: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl ExecutionOutput {
+    pub fn validate(&self, budget: &ResourceBudget) -> Result<(), IsolationError> {
+        if self.media_type.trim().is_empty() || self.schema_version == 0 {
+            return Err(IsolationError::new("BRO_ISOLATION_OUTPUT_SCHEMA_INVALID", "execution output requires a media type and non-zero schema version"));
+        }
+        if budget.output_bytes.is_some_and(|limit| u64::try_from(self.bytes.len()).unwrap_or(u64::MAX) > limit) {
+            return Err(IsolationError::new("BRO_ISOLATION_OUTPUT_LIMIT", "provider returned output larger than the host-configured budget"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IsolationError { pub code: String, pub message: String }
+
+impl IsolationError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self { code: code.into(), message: message.into() }
+    }
+}
+impl std::fmt::Display for IsolationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{}: {}", self.code, self.message) }
+}
+impl std::error::Error for IsolationError {}
+
+/// Dropping a session must initiate best-effort cleanup.
+pub trait IsolationSession: Send {
+    fn execute(&mut self, input: SerializedInput) -> Result<ExecutionOutput, IsolationError>;
+    fn cancel(&mut self) -> Result<(), IsolationError>;
+    fn terminate(&mut self) -> Result<(), IsolationError>;
+}
+
+pub struct PreparedIsolation {
+    pub guarantees: BTreeSet<IsolationGuarantee>,
+    pub session: Box<dyn IsolationSession>,
+}
+
+pub trait IsolationProvider: Send + Sync {
+    fn descriptor(&self) -> IsolationProviderDescriptor;
+    /// Establish the requested boundary before returning; never fall back to
+    /// execution outside the requested boundary.
+    fn prepare(&self, request: &IsolationRequest) -> Result<PreparedIsolation, IsolationError>;
+}
+
+struct RegisteredProvider {
+    descriptor: IsolationProviderDescriptor,
+    provider: Box<dyn IsolationProvider>,
+}
+
+#[derive(Default)]
+pub struct IsolationRegistry { providers: BTreeMap<String, RegisteredProvider> }
+
+impl IsolationRegistry {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn register(&mut self, provider: Box<dyn IsolationProvider>) -> Result<(), IsolationError> {
+        let descriptor = provider.descriptor();
+        descriptor.validate()?;
+        if self.providers.contains_key(&descriptor.provider_id) {
+            return Err(IsolationError::new("BRO_ISOLATION_PROVIDER_DUPLICATE", format!("provider '{}' is already registered", descriptor.provider_id)));
+        }
+        self.providers.insert(descriptor.provider_id.clone(), RegisteredProvider { descriptor, provider });
+        Ok(())
+    }
+
+    pub fn descriptors(&self) -> Vec<IsolationProviderDescriptor> {
+        self.providers.values().map(|entry| entry.descriptor.clone()).collect()
+    }
+
+    /// Provider selection is host policy. Source requirements cannot select a
+    /// backend or weaken the host-selected profile.
+    pub fn prepare(&self, provider_id: &str, request: &IsolationRequest) -> Result<PreparedIsolation, IsolationError> {
+        request.validate()?;
+        let registered = self.providers.get(provider_id)
+            .ok_or_else(|| IsolationError::new("BRO_ISOLATION_PROVIDER_NOT_FOUND", format!("isolation provider '{}' is not registered", provider_id)))?;
+        let profile = registered.descriptor.profile(&request.requirement.profile_id, request.requirement.profile_version)
+            .ok_or_else(|| IsolationError::new("BRO_ISOLATION_PROFILE_UNSUPPORTED", format!("provider '{}' does not support requested profile/version", provider_id)))?;
+        let missing: Vec<_> = request.requirement.required_guarantees.difference(&profile.guarantees).cloned().collect();
+        if !missing.is_empty() {
+            return Err(IsolationError::new("BRO_ISOLATION_GUARANTEE_UNAVAILABLE", format!("provider '{}' cannot establish required guarantees: {:?}", provider_id, missing)));
+        }
+        let prepared = registered.provider.prepare(request)?;
+        let missing_actual: Vec<_> = request.requirement.required_guarantees.difference(&prepared.guarantees).cloned().collect();
+        if !missing_actual.is_empty() {
+            let mut session = prepared.session;
+            let _ = session.terminate();
+            return Err(IsolationError::new("BRO_ISOLATION_ATTESTATION_MISMATCH", "provider did not establish every required isolation guarantee"));
+        }
+        Ok(prepared)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+    struct FakeSession(Arc<AtomicBool>);
+    impl IsolationSession for FakeSession {
+        fn execute(&mut self, input: SerializedInput) -> Result<ExecutionOutput, IsolationError> {
+            Ok(ExecutionOutput { media_type: input.media_type, schema_version: input.schema_version, bytes: input.bytes })
+        }
+        fn cancel(&mut self) -> Result<(), IsolationError> { Ok(()) }
+        fn terminate(&mut self) -> Result<(), IsolationError> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    struct FakeProvider { actual: BTreeSet<IsolationGuarantee>, terminated: Arc<AtomicBool> }
+    impl IsolationProvider for FakeProvider {
+        fn descriptor(&self) -> IsolationProviderDescriptor {
+            IsolationProviderDescriptor {
+                provider_id: "test.native".into(), provider_version: "1.0.0".into(),
+                contract_major: ISOLATION_CONTRACT_MAJOR,
+                platforms: vec![PlatformDescriptor { id: "test-host".into(), minimum_runtime_version: None }],
+                profiles: vec![IsolationProfileDescriptor {
+                    profile_id: "untrusted".into(), profile_version: 1,
+                    guarantees: [IsolationGuarantee::ProcessBoundary, IsolationGuarantee::ResourceLimits].into(),
+                }],
+                features: BTreeSet::new(),
+            }
+        }
+        fn prepare(&self, _request: &IsolationRequest) -> Result<PreparedIsolation, IsolationError> {
+            Ok(PreparedIsolation { guarantees: self.actual.clone(), session: Box::new(FakeSession(self.terminated.clone())) })
+        }
+    }
+
+    fn request() -> IsolationRequest {
+        IsolationRequest {
+            execution_id: "exec-1".into(),
+            requirement: IsolationRequirement {
+                profile_id: "untrusted".into(), profile_version: 1,
+                required_guarantees: [IsolationGuarantee::ProcessBoundary].into(),
+            },
+            budget: ResourceBudget { output_bytes: Some(4), ..ResourceBudget::default() },
+            input: SerializedInput { media_type: "application/octet-stream".into(), schema_version: 1, bytes: vec![1,2,3] },
+        }
+    }
+
+    #[test]
+    fn registry_negotiates_and_executes_serializable_payload() {
+        let mut registry = IsolationRegistry::new();
+        registry.register(Box::new(FakeProvider { actual: [IsolationGuarantee::ProcessBoundary].into(), terminated: Arc::new(AtomicBool::new(false)) })).unwrap();
+        let mut prepared = registry.prepare("test.native", &request()).unwrap();
+        assert_eq!(prepared.session.execute(request().input).unwrap().bytes, vec![1,2,3]);
+    }
+
+    #[test]
+    fn rejects_missing_guarantee_before_provider_prepare() {
+        let mut registry = IsolationRegistry::new();
+        registry.register(Box::new(FakeProvider { actual: [IsolationGuarantee::ProcessBoundary].into(), terminated: Arc::new(AtomicBool::new(false)) })).unwrap();
+        let mut req = request();
+        req.requirement.required_guarantees.insert(IsolationGuarantee::NetworkIsolation);
+        assert_eq!(registry.prepare("test.native", &req).err().unwrap().code, "BRO_ISOLATION_GUARANTEE_UNAVAILABLE");
+    }
+
+    #[test]
+    fn terminates_provider_session_on_attestation_mismatch() {
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut registry = IsolationRegistry::new();
+        registry.register(Box::new(FakeProvider { actual: BTreeSet::new(), terminated: terminated.clone() })).unwrap();
+        assert_eq!(registry.prepare("test.native", &request()).err().unwrap().code, "BRO_ISOLATION_ATTESTATION_MISMATCH");
+        assert!(terminated.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn enforces_output_budget_and_rejects_invalid_input() {
+        let output = ExecutionOutput { media_type: "application/octet-stream".into(), schema_version: 1, bytes: vec![0; 5] };
+        assert_eq!(output.validate(&request().budget).unwrap_err().code, "BRO_ISOLATION_OUTPUT_LIMIT");
+        let mut req = request();
+        req.input.schema_version = 0;
+        assert_eq!(req.validate().unwrap_err().code, "BRO_ISOLATION_INPUT_SCHEMA_INVALID");
+    }
+
+    #[test]
+    fn rejects_duplicate_provider_registration() {
+        let mut registry = IsolationRegistry::new();
+        for _ in 0..2 {
+            let result = registry.register(Box::new(FakeProvider {
+                actual: [IsolationGuarantee::ProcessBoundary].into(), terminated: Arc::new(AtomicBool::new(false)),
+            }));
+            if result.is_err() { assert_eq!(result.unwrap_err().code, "BRO_ISOLATION_PROVIDER_DUPLICATE"); }
+        }
+    }
+}

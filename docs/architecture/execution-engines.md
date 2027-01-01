@@ -34,6 +34,14 @@ The engine must not automatically retry an arbitrary failed mutation. Retry requ
 
 Bro's runtime boundary should also allow opt-in instrumentation and controllable test services. A test engine may inject a virtual clock, deterministic scheduler, random source, or faulting provider. Production hosts are not required to use these facilities, and telemetry export remains host-selected.
 
+## Implemented host-owned isolation contract
+
+The standalone `isolation` crate now owns the first version of the replaceable isolation-provider contract. It is deliberately separate from `execution` (resource-operation plans) and `compiler-host` (BCEP build-provider processes).
+
+The v1 contract includes versioned provider descriptors, platform declarations, host-defined profile/version descriptors, guarantee negotiation, validated serialized input/output envelopes, host-defined resource budgets, and an execution-session lifecycle (execute, cooperative cancel, terminate). Provider selection remains host policy; source-level requirements cannot select a runtime or grant capabilities. The registry rejects unsupported profiles and missing guarantees before provider preparation. It also rejects and terminates a prepared session when the provider's actual guarantee declaration is weaker than the requested guarantees.
+
+The contract is an interface, not a sandbox implementation or proof of provider trustworthiness. Descriptors and returned guarantees are provider claims; hosts must authorize implementations and run conformance/adversarial suites. Native OS, WASM, OCI, microVM, and remote adapters can implement the same contract. ProgramEngine integration, concrete providers, capability transfer, nested-boundary semantics, and production conformance remain separate work.
+
 ## Compiler provider is not ProgramEngine
 
 Compiler providers follow the [Bro Compiler Engine Protocol](compiler-engine-protocol.md). They consume verified ProgramIR and produce artifacts. They do not execute, deploy, or supervise the output. A ProgramEngine is a separate replaceable runtime contract that may interpret a supported verified IR or execute a compatible artifact.

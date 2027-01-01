@@ -619,7 +619,7 @@ Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53
 
 This work is separate from compiler-provider process containment tracked in [issue #16](https://github.com/the-mindful-dude/bro/issues/16). Bro's current compiler-host sandbox policies do not execute or isolate arbitrary general-purpose functions. The new contract belongs to the future ProgramEngine and must not be retrofitted into the resource-plan ExecutionEngine.
 
-- [ ] Define a versioned host-owned isolation-provider contract with capability discovery, platform/guarantee descriptors, policy negotiation, strict startup failure, lifecycle, cleanup, cancellation, and conformance requirements.
+- [x] Define and implement the v1 host-owned isolation-provider contract in the standalone `isolation` crate: versioned descriptors, platform/profile/guarantee negotiation, serialized payload envelopes, resource-budget validation, session lifecycle, fail-closed preflight, and weaker-attestation cleanup. Concrete provider implementations and full conformance remain open.
 - [ ] Define the reserved core attribute candidate `@bro::isolate(profile = "...")` as a minimum host-configured isolation requirement; settle target kinds and exact syntax through frontend prototypes before freezing the grammar.
 - [ ] Keep isolation profiles, language effects/capabilities, quantitative resource budgets, and backend/provider selection as independent contracts.
 - [ ] Specify host policy resolution, profile versioning, strengthening/weakening rules, fail-closed behavior, and diagnostics when no provider can meet the requirement.
