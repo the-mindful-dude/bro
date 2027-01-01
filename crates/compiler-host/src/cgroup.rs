@@ -32,7 +32,7 @@ impl CgroupV2Limits {
             parent: parent.into(),
             memory_max_bytes: None,
             cpu_quota_micros: None,
-            cpu_period_micros: Some(100_000),
+            cpu_period_micros: None,
             process_count_max: None,
         }
     }
@@ -264,10 +264,9 @@ mod tests {
         limits.memory_max_bytes = Some(256 * 1024 * 1024);
         assert!(limits.validate().is_ok());
         limits.cpu_quota_micros = Some(50_000);
-        assert!(limits.validate().is_ok());
-        limits.cpu_period_micros = None;
         assert_eq!(limits.validate().unwrap_err().code, "BCEP_CGROUP_LIMIT_INVALID");
         limits.cpu_period_micros = Some(100_000);
+        assert!(limits.validate().is_ok());
         limits.process_count_max = Some(32);
         assert!(limits.validate().is_ok());
         limits.process_count_max = Some(0);
