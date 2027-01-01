@@ -581,12 +581,15 @@ Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53
 
 ## Linux provider network isolation (1 January 2027)
 
-- [x] Add an opt-in host-owned Linux network namespace policy for supervised BCEP providers.
+- [x] Add an opt-in host-owned Linux network namespace policy for supervised BCEP compiler providers.
 - [x] Enter the fresh network namespace in child pre-exec before provider code and before optional UID/GID dropping.
 - [x] Fail closed when network namespace creation is unavailable or denied; never launch the provider with host networking when strict isolation is requested.
 - [x] Add policy validation and a process-level namespace identity test that verifies a distinct network namespace when the runner permits it.
-- [ ] Add host-managed endpoint allowlisting and controlled network attachment; current mode intentionally provides no network connectivity.
-- [ ] Add tests proving external connectivity is denied and configured endpoint access works after a future allowlist implementation.
+- [x] Add Landlock ABI v4+ TCP bind/connect port allowlists as a separate policy, with deny-by-default behavior for unlisted TCP ports.
+- [x] Reject port zero and reject startup when the required Landlock ABI is unavailable.
+- [x] Add a process-level test proving an explicitly allowed TCP port is reachable while an unlisted TCP port is denied.
+- [ ] Add destination-IP-aware policy and controlled network attachment for providers requiring a narrow endpoint set; current Landlock rules constrain TCP ports only, not destination IPs, UDP, or raw sockets.
+- [ ] Add tests for outbound network denial under namespace isolation and configured endpoint connectivity once an IP-aware adapter is implemented.
 
 ## General-purpose isolated execution — design and implementation
 
