@@ -489,7 +489,7 @@ fn configure_child_process(
                     return Err(std::io::Error::last_os_error());
                 }
                 apply_unix_resource_limits(&limits)?;
-                if let Some(policy) = isolation_policy {
+                if let Some(policy) = &isolation_policy {
                     policy.apply_in_child()?;
                 }
                 Ok(())
