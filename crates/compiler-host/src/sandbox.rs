@@ -265,7 +265,6 @@ impl ChildIsolation {
         use std::mem::size_of;
 
         const LANDLOCK_RULE_PATH_BENEATH: u32 = 1;
-        const LANDLOCK_ACCESS_FS_WRITE_FILE: u64 = 1 << 1;
 
         #[repr(C)]
         struct RulesetAttr { handled_access_fs: u64 }
@@ -388,6 +387,7 @@ mod tests {
         let workspace = root.join("workspace");
         let denied = root.join("outside.txt");
         let secret = root.join("secret.txt");
+        fs::create_dir_all(&root).unwrap();
         fs::write(&secret, "host-secret").unwrap();
         let prepared = PreparedIsolation::prepare(
             &ProviderIsolationPolicy::landlock(&workspace),
