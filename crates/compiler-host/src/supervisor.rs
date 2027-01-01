@@ -233,11 +233,23 @@ impl CompilerProcessSupervisor {
     /// Restarts the child with bounded exponential backoff. The stable provider
     /// handle remains registered and is atomically rebound to the new channel.
     pub async fn restart(&mut self) -> Result<(), CompilerHostError> {
-        if let Some(cgroup) = self.cgroup.as_mut() { cgroup.kill_all()?; }
-        if let Some(mut child) = self.child.take() {
-            terminate(&mut child, self.spec.shutdown_timeout).await?;
+        let mut stop_error = None;
+        if let Some(cgroup) = self.cgroup.as_mut() {
+            if let Err(error) = cgroup.kill_all() { stop_error = Some(error); }
+        }
+        let child_stop = if let Some(mut child) = self.child.take() {
+            terminate(&mut child, self.spec.shutdown_timeout).await
+        } else {
+            Ok(())
+        };
+        if let Some(cgroup) = self.cgroup.as_mut() {
+            if let Err(error) = cgroup.cleanup(self.spec.shutdown_timeout).await {
+                if stop_error.is_none() { stop_error = Some(error); }
+            }
         }
         self.cgroup = None;
+        if let Some(error) = stop_error { return Err(error); }
+        child_stop?;
 
         let policy = self.spec.restart_policy.clone();
         let mut last_error = None;
@@ -305,11 +317,23 @@ impl CompilerProcessSupervisor {
 
     /// Terminates and reaps the child within the configured shutdown deadline.
     pub async fn shutdown(&mut self) -> Result<(), CompilerHostError> {
-        if let Some(cgroup) = self.cgroup.as_mut() { cgroup.kill_all()?; }
-        if let Some(mut child) = self.child.take() {
-            terminate(&mut child, self.spec.shutdown_timeout).await?;
+        let mut stop_error = None;
+        if let Some(cgroup) = self.cgroup.as_mut() {
+            if let Err(error) = cgroup.kill_all() { stop_error = Some(error); }
+        }
+        let child_stop = if let Some(mut child) = self.child.take() {
+            terminate(&mut child, self.spec.shutdown_timeout).await
+        } else {
+            Ok(())
+        };
+        if let Some(cgroup) = self.cgroup.as_mut() {
+            if let Err(error) = cgroup.cleanup(self.spec.shutdown_timeout).await {
+                if stop_error.is_none() { stop_error = Some(error); }
+            }
         }
         self.cgroup = None;
+        if let Some(error) = stop_error { return Err(error); }
+        child_stop?;
         Ok(())
     }
 }
