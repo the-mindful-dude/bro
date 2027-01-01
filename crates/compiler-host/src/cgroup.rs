@@ -195,6 +195,30 @@ impl PreparedCgroup {
         })
     }
 
+
+    /// Wait for the kernel to report an empty cgroup before removing its directory.
+    pub(crate) async fn cleanup(&mut self, timeout: std::time::Duration) -> Result<(), CompilerHostError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let events = fs::read_to_string(self.path.join("cgroup.events")).map_err(|error| {
+                CompilerHostError::new("BCEP_CGROUP_EVENTS_READ_FAILED", error.to_string())
+            })?;
+            if events.lines().any(|line| line.trim() == "populated 0") {
+                fs::remove_dir(&self.path).map_err(|error| {
+                    CompilerHostError::new("BCEP_CGROUP_REMOVE_FAILED", error.to_string())
+                })?;
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(CompilerHostError::new(
+                    "BCEP_CGROUP_CLEANUP_TIMEOUT",
+                    "provider cgroup remained populated after the cleanup deadline",
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
 }
 
 impl Drop for PreparedCgroup {
