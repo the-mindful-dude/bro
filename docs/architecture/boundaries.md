@@ -66,6 +66,16 @@ Resource types and providers must document lifecycle and failure semantics. Loca
 
 Cancellation and deadlines cross runtime boundaries only to the extent that the scheduler and provider cooperate. Their descriptors and conformance tests must state the supported observation points and blocking-call limitations. A cancellation request is not evidence that arbitrary foreign code stopped or that a remote side effect was undone.
 
+## Isolation and execution boundary
+
+Bro owns the language-level isolation requirement, the host-facing isolation/provider contract, capability and resource-policy negotiation, and the conformance rules that determine whether an execution provider satisfies a requested boundary. A selected host/provider owns the actual OS sandbox, WASM runtime, OCI container, microVM, or remote worker implementation. Bro core must not embed a mandatory container daemon or make one backend part of source-language semantics.
+
+Keep these contracts distinct: isolation profile (minimum boundary), effects/capabilities (permitted operations), resource budgets (quantitative limits), and provider/backend (mechanism). A source annotation may request isolation but cannot grant authority, choose an implicitly trusted runtime, or override host policy. The host fails closed when it cannot meet a required profile.
+
+The current compiler-host process-containment implementation is scoped to supervised BCEP compiler providers. It is not a general ProgramEngine and does not sandbox arbitrary Bro functions. Future function isolation belongs to the separate ProgramEngine contract and must define serialization, explicit capability transfer, cancellation/deadline propagation, failure mapping, resource inheritance, and nested-boundary semantics. The first boundary should be an explicit asynchronous execution unit; borrowed references and implicit process-local state cannot cross it.
+
+Reusable low-level isolation adapters may serve both compiler-host and ProgramEngine, but neither consumer inherits the other's guarantees automatically. Xiron may orchestrate durable execution of isolated workloads; it does not own Bro's language or provider contract and is not required for local isolation.
+
 ## Integration contract
 
 Xiron-specific schemas and runtime concepts remain outside Bro core. An Xiron adapter may consume Bro's language and IR APIs, then emit a versioned Xiron manifest. Xiron validates and compiles that manifest using its own implementation.
