@@ -442,7 +442,7 @@ async fn spawn_and_connect(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .kill_on_drop(true);
-    configure_child_process(&mut command, &spec.resource_limits, isolation.as_ref(), cgroup.as_ref(), spec.execution_identity.as_ref(), spec.network.clone())?;
+    configure_child_process(&mut command, &spec.resource_limits, isolation.as_ref(), cgroup.as_ref(), spec.execution_identity.as_ref(), spec.network.clone(), spec.seccomp, spec.capabilities)?;
     let mut child = command.spawn().map_err(|error| {
         CompilerHostError::new(
             "BCEP_SUPERVISOR_SPAWN_FAILED",
@@ -540,6 +540,8 @@ fn configure_child_process(
     cgroup: Option<&PreparedCgroup>,
     identity: Option<&ProviderExecutionIdentity>,
     network: ProviderNetworkPolicy,
+    seccomp: ProviderSeccompPolicy,
+    capabilities: ProviderCapabilityPolicy,
 ) -> Result<(), CompilerHostError> {
     #[cfg(unix)]
     {
@@ -549,6 +551,8 @@ fn configure_child_process(
         let cgroup_policy = cgroup.map(PreparedCgroup::child_policy);
         let identity_policy = identity.copied();
         let network_policy = network;
+        let seccomp_policy = seccomp;
+        let capability_policy = capabilities.prepare()?;
         // SAFETY: the hook invokes only async-signal-safe syscalls and uses
         // parent-opened descriptors; it performs no allocation or locking.
         unsafe {
@@ -564,9 +568,13 @@ fn configure_child_process(
                     policy.join_in_child()?;
                 }
                 network_policy.apply_in_child()?;
+                if let Some(policy) = capability_policy {
+                    policy.apply_in_child()?;
+                }
                 if let Some(policy) = &identity_policy {
                     policy.apply_in_child()?;
                 }
+                seccomp_policy.apply_in_child()?;
                 Ok(())
             });
         }
