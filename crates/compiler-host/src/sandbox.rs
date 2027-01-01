@@ -303,7 +303,7 @@ mod tests {
 
         let mut command = Command::new("/bin/sh");
         command
-            .args(["-c", "printf allowed > "$WORKSPACE/inside.txt"; if printf denied > "$DENIED"; then exit 23; fi; test -s "$WORKSPACE/inside.txt""])
+            .args(["-c", r#"printf allowed > "$WORKSPACE/inside.txt"; if printf denied > "$DENIED"; then exit 23; fi; test -s "$WORKSPACE/inside.txt""#])
             .env_clear()
             .env("WORKSPACE", &workspace)
             .env("DENIED", &denied)
