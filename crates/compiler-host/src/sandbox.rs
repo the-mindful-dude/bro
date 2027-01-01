@@ -444,7 +444,7 @@ fn validate_tmpfs_workspace(
         let root = decode_mountinfo_field(left[3]);
         let mountpoint = decode_mountinfo_field(left[4]);
         let options = left[5].split(|byte| *byte == b',').collect::<Vec<_>>();
-        let has_option = |wanted: &[u8]| options.iter().any(|option| *option == wanted);
+        let has_option = |wanted: &[u8]| options.contains(&wanted);
         if mountpoint.as_slice() == workspace_bytes
             && root.as_slice() == b"/"
             && right[0] == b"tmpfs"
@@ -480,10 +480,18 @@ fn validate_tmpfs_workspace(
     if stats.f_type as u64 != TMPFS_MAGIC {
         return Err(CompilerHostError::new("BCEP_SANDBOX_TMPFS_REQUIRED", "bounded workspace is not backed by tmpfs"));
     }
-    let total_bytes = (stats.f_blocks as u64).checked_mul(stats.f_bsize as u64).ok_or_else(|| {
+    let block_count = u64::try_from(stats.f_blocks).map_err(|_| {
+        CompilerHostError::new("BCEP_SANDBOX_TMPFS_PROBE_FAILED", "tmpfs reported a negative block count")
+    })?;
+    let block_size = u64::try_from(stats.f_bsize).map_err(|_| {
+        CompilerHostError::new("BCEP_SANDBOX_TMPFS_PROBE_FAILED", "tmpfs reported an invalid block size")
+    })?;
+    let total_bytes = block_count.checked_mul(block_size).ok_or_else(|| {
         CompilerHostError::new("BCEP_SANDBOX_TMPFS_PROBE_FAILED", "tmpfs capacity overflow")
     })?;
-    let total_files = stats.f_files as u64;
+    let total_files = u64::try_from(stats.f_files).map_err(|_| {
+        CompilerHostError::new("BCEP_SANDBOX_TMPFS_PROBE_FAILED", "tmpfs reported an invalid inode ceiling")
+    })?;
     if total_bytes == 0 || total_bytes > max_bytes || total_files == 0 || total_files > max_files {
         return Err(CompilerHostError::new(
             "BCEP_SANDBOX_TMPFS_LIMIT_EXCEEDED",
