@@ -383,21 +383,6 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
     }
     if let Some(identity) = &spec.execution_identity {
         identity.validate()?;
-        if let ProviderIsolationPolicy::Landlock { workspace, .. } = &spec.isolation {
-            #[cfg(target_os = "linux")]
-            {
-                use std::os::unix::fs::MetadataExt;
-                let metadata = std::fs::metadata(workspace).map_err(|error| CompilerHostError::new(
-                    "BCEP_SANDBOX_WORKSPACE_FAILED", error.to_string(),
-                ))?;
-                if metadata.uid() != identity.uid {
-                    return Err(CompilerHostError::new(
-                        "BCEP_IDENTITY_WORKSPACE_OWNER_MISMATCH",
-                        "Landlock workspace must be owned by the configured provider UID",
-                    ));
-                }
-            }
-        }
     }
     for (name, value) in [
         ("CPU time", spec.resource_limits.cpu_time_seconds),
@@ -426,7 +411,11 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
 async fn spawn_and_connect(
     spec: &ProviderProcessSpec,
 ) -> Result<(Child, RemoteCompilerEngine, Option<PreparedCgroup>), CompilerHostError> {
-    let isolation = PreparedIsolation::prepare(&spec.isolation, &spec.executable)?;
+    let isolation = PreparedIsolation::prepare(
+        &spec.isolation,
+        &spec.executable,
+        spec.execution_identity.as_ref().map(|identity| identity.uid),
+    )?;
     let cgroup = spec.cgroup_limits.as_ref().map(PreparedCgroup::prepare).transpose()?;
     let mut command = Command::new(&spec.executable);
     if !spec.inherit_environment {
