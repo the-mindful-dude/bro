@@ -54,7 +54,7 @@ A host can register the managed handle once:
 
 ```rust,no_run
 use compiler_engine::CompilerRegistry;
-use compiler_host::{CompilerProcessSupervisor, ProcessResourceLimits, ProviderIsolationPolicy, ProviderProcessSpec};
+use compiler_host::{CgroupV2Limits, CompilerProcessSupervisor, ProcessResourceLimits, ProviderIsolationPolicy, ProviderProcessSpec};
 
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 let mut spec = ProviderProcessSpec::new(
