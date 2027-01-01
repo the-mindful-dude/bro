@@ -9,6 +9,7 @@ use compiler_engine::{
     CompileResponse, RemoteCompilerEngine, RemoteCompilerLimits, RemoteTransportSecurity,
 };
 use crate::sandbox::{PreparedIsolation, ProviderIsolationPolicy};
+use crate::cgroup::{CgroupV2Limits, PreparedCgroup};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -60,6 +61,8 @@ pub struct ProviderProcessSpec {
     pub resource_limits: ProcessResourceLimits,
     /// Optional host-owned OS filesystem confinement policy.
     pub isolation: ProviderIsolationPolicy,
+    /// Optional aggregate Linux cgroup v2 limits for the provider process tree.
+    pub cgroup_limits: Option<CgroupV2Limits>,
 }
 
 /// Optional kernel-enforced limits applied before executing a provider.
@@ -94,6 +97,7 @@ impl ProviderProcessSpec {
             restart_policy: RestartPolicy::default(),
             resource_limits: ProcessResourceLimits::default(),
             isolation: ProviderIsolationPolicy::default(),
+            cgroup_limits: None,
         }
     }
 }
@@ -165,6 +169,7 @@ impl CompilerEngine for ManagedCompilerEngine {
 pub struct CompilerProcessSupervisor {
     spec: ProviderProcessSpec,
     child: Option<Child>,
+    cgroup: Option<PreparedCgroup>,
     provider: ManagedCompilerEngine,
     restart_count: u32,
     last_exit: Option<ExitStatus>,
@@ -173,10 +178,11 @@ pub struct CompilerProcessSupervisor {
 impl CompilerProcessSupervisor {
     pub async fn start(spec: ProviderProcessSpec) -> Result<Self, CompilerHostError> {
         validate_spec(&spec)?;
-        let (child, remote) = spawn_and_connect(&spec).await?;
+        let (child, remote, cgroup) = spawn_and_connect(&spec).await?;
         Ok(Self {
             spec,
             child: Some(child),
+            cgroup,
             provider: ManagedCompilerEngine::new(remote),
             restart_count: 0,
             last_exit: None,
@@ -212,8 +218,10 @@ impl CompilerProcessSupervisor {
             if let Some(pid) = _pid {
                 kill_process_group(pid)?;
             }
+            if let Some(cgroup) = self.cgroup.as_mut() { let _ = cgroup.kill_all(); }
             self.last_exit = Some(status);
             self.child = None;
+            self.cgroup = None;
             return Err(CompilerHostError::new(
                 "BCEP_SUPERVISOR_PROCESS_EXITED",
                 format!("compiler provider exited unexpectedly with status {status}"),
@@ -225,9 +233,11 @@ impl CompilerProcessSupervisor {
     /// Restarts the child with bounded exponential backoff. The stable provider
     /// handle remains registered and is atomically rebound to the new channel.
     pub async fn restart(&mut self) -> Result<(), CompilerHostError> {
+        if let Some(cgroup) = self.cgroup.as_mut() { cgroup.kill_all()?; }
         if let Some(mut child) = self.child.take() {
             terminate(&mut child, self.spec.shutdown_timeout).await?;
         }
+        self.cgroup = None;
 
         let policy = self.spec.restart_policy.clone();
         let mut last_error = None;
@@ -239,13 +249,14 @@ impl CompilerProcessSupervisor {
             }
 
             match spawn_and_connect(&self.spec).await {
-                Ok((child, remote)) => {
+                Ok((child, remote, cgroup)) => {
                     if let Err(error) = self.provider.replace(remote) {
                         let mut child = child;
                         let _ = terminate(&mut child, self.spec.shutdown_timeout).await;
                         return Err(error);
                     }
                     self.child = Some(child);
+                    self.cgroup = cgroup;
                     self.restart_count = self.restart_count.saturating_add(1);
                     self.last_exit = None;
                     return Ok(());
@@ -294,9 +305,11 @@ impl CompilerProcessSupervisor {
 
     /// Terminates and reaps the child within the configured shutdown deadline.
     pub async fn shutdown(&mut self) -> Result<(), CompilerHostError> {
+        if let Some(cgroup) = self.cgroup.as_mut() { cgroup.kill_all()?; }
         if let Some(mut child) = self.child.take() {
             terminate(&mut child, self.spec.shutdown_timeout).await?;
         }
+        self.cgroup = None;
         Ok(())
     }
 }
@@ -306,10 +319,12 @@ impl Drop for CompilerProcessSupervisor {
         // kill_on_drop covers the direct child; terminate its process group as
         // well so provider-spawned workers do not survive an abandoned host.
         #[cfg(unix)]
+        if let Some(cgroup) = self.cgroup.as_mut() { let _ = cgroup.kill_all(); }
         if let Some(pid) = self.child.as_ref().and_then(Child::id) {
             let _ = kill_process_group(pid);
         }
         let _ = self.child.take();
+        self.cgroup = None;
     }
 }
 
@@ -358,8 +373,9 @@ fn validate_spec(spec: &ProviderProcessSpec) -> Result<(), CompilerHostError> {
 
 async fn spawn_and_connect(
     spec: &ProviderProcessSpec,
-) -> Result<(Child, RemoteCompilerEngine), CompilerHostError> {
+) -> Result<(Child, RemoteCompilerEngine, Option<PreparedCgroup>), CompilerHostError> {
     let isolation = PreparedIsolation::prepare(&spec.isolation, &spec.executable)?;
+    let cgroup = spec.cgroup_limits.as_ref().map(PreparedCgroup::prepare).transpose()?;
     let mut command = Command::new(&spec.executable);
     if !spec.inherit_environment {
         command.env_clear();
@@ -380,7 +396,7 @@ async fn spawn_and_connect(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .kill_on_drop(true);
-    configure_child_process(&mut command, &spec.resource_limits, isolation.as_ref())?;
+    configure_child_process(&mut command, &spec.resource_limits, isolation.as_ref(), cgroup.as_ref())?;
     let mut child = command.spawn().map_err(|error| {
         CompilerHostError::new(
             "BCEP_SUPERVISOR_SPAWN_FAILED",
@@ -405,7 +421,7 @@ async fn spawn_and_connect(
         ).await {
             Ok(Ok(remote)) => loop {
                 match timeout_at(deadline, remote.health()).await {
-                    Ok(Ok(())) => return Ok((child, remote)),
+                    Ok(Ok(())) => return Ok((child, remote, cgroup)),
                     Ok(Err(error)) if is_retryable_health_error(&error)
                         && Instant::now() < deadline => sleep(Duration::from_millis(100)).await,
                     Ok(Err(error)) => {
@@ -524,7 +540,7 @@ pub(crate) fn configure_child_process_for_test(
     command: &mut Command,
     isolation: &PreparedIsolation,
 ) -> Result<(), CompilerHostError> {
-    configure_child_process(command, &ProcessResourceLimits::default(), Some(isolation))
+    configure_child_process(command, &ProcessResourceLimits::default(), Some(isolation), None)
 }
 
 #[cfg(unix)]
