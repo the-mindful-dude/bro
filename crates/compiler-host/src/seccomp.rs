@@ -89,6 +89,7 @@ fn build_dangerous_syscall_filter() -> Vec<SockFilter> {
     const BPF_LD_W_ABS: u16 = 0x20;
     const BPF_JMP_JEQ_K: u16 = 0x15;
     const BPF_JMP_JGE_K: u16 = 0x35;
+    const BPF_JMP_JSET_K: u16 = 0x45;
     const BPF_RET_K: u16 = 0x06;
     const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
     const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
@@ -114,7 +115,7 @@ fn build_dangerous_syscall_filter() -> Vec<SockFilter> {
         442,
     ];
 
-    let mut filter = Vec::with_capacity(5 + DENIED.len() * 2);
+    let mut filter = Vec::with_capacity(12 + DENIED.len() * 2);
     // Reject a process running under a different syscall ABI. This prevents
     // architecture confusion from bypassing the syscall-number denylist.
     filter.push(SockFilter { code: BPF_LD_W_ABS, jt: 0, jf: 0, k: 4 });
@@ -132,6 +133,36 @@ fn build_dangerous_syscall_filter() -> Vec<SockFilter> {
         filter.push(SockFilter { code: BPF_JMP_JEQ_K, jt: 0, jf: 1, k: *syscall });
         filter.push(SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ERRNO | libc::EPERM as u32 });
     }
+
+    // clone(2) can create new mount/user/PID/network namespaces through its
+    // flags even when unshare(2) and setns(2) are denied. Inspect clone's
+    // first argument and deny only namespace-creation flags so ordinary thread
+    // creation remains available. clone3's pointed-to argument structure
+    // cannot be safely dereferenced by classic seccomp BPF, so return ENOSYS
+    // and allow libc/runtime fallback to clone(2).
+    #[cfg(target_arch = "x86_64")]
+    const CLONE_SYSCALL: u32 = 56;
+    #[cfg(target_arch = "aarch64")]
+    const CLONE_SYSCALL: u32 = 220;
+    const CLONE3_SYSCALL: u32 = 435;
+    const CLONE_NAMESPACE_FLAGS: u32 =
+        0x0000_0080 | // CLONE_NEWTIME
+        0x0002_0000 | // CLONE_NEWNS
+        0x0200_0000 | // CLONE_NEWCGROUP
+        0x0400_0000 | // CLONE_NEWUTS
+        0x0800_0000 | // CLONE_NEWIPC
+        0x1000_0000 | // CLONE_NEWUSER
+        0x2000_0000 | // CLONE_NEWPID
+        0x4000_0000;  // CLONE_NEWNET
+    // seccomp_data.args[0] starts at byte offset 16.
+    filter.push(SockFilter { code: BPF_JMP_JEQ_K, jt: 0, jf: 1, k: CLONE3_SYSCALL });
+    filter.push(SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ERRNO | libc::ENOSYS as u32 });
+    filter.push(SockFilter { code: BPF_JMP_JEQ_K, jt: 0, jf: 4, k: CLONE_SYSCALL });
+    filter.push(SockFilter { code: BPF_LD_W_ABS, jt: 0, jf: 0, k: 16 });
+    filter.push(SockFilter { code: BPF_JMP_JSET_K, jt: 0, jf: 1, k: CLONE_NAMESPACE_FLAGS });
+    filter.push(SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ERRNO | libc::EPERM as u32 });
+    filter.push(SockFilter { code: BPF_LD_W_ABS, jt: 0, jf: 0, k: 0 });
+
     filter.push(SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ALLOW });
     filter
 }
@@ -167,5 +198,36 @@ mod tests {
         let result = unsafe { libc::syscall(PTRACE_SYSCALL, 0, 0, 0, 0) };
         assert_eq!(result, -1);
         assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
+
+        // Namespace creation through clone(2) must also be denied; merely
+        // blocking unshare(2)/setns(2) is insufficient because clone accepts
+        // CLONE_NEW* flags.
+        #[cfg(target_arch = "x86_64")]
+        const CLONE_SYSCALL: libc::c_long = 56;
+        #[cfg(target_arch = "aarch64")]
+        const CLONE_SYSCALL: libc::c_long = 220;
+        let clone_result = unsafe {
+            libc::syscall(
+                CLONE_SYSCALL,
+                (libc::CLONE_NEWUSER | libc::SIGCHLD) as libc::c_ulong,
+                std::ptr::null_mut::<libc::c_void>(),
+                0usize,
+                0usize,
+                0usize,
+            )
+        };
+        if clone_result == 0 {
+            unsafe { libc::_exit(0); }
+        }
+        assert_eq!(clone_result, -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
+
+        // clone3 is intentionally reported as unavailable so runtimes can
+        // fall back to clone(2), where namespace flags are inspected.
+        let clone3_result = unsafe {
+            libc::syscall(435, std::ptr::null::<libc::c_void>(), 0usize)
+        };
+        assert_eq!(clone3_result, -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ENOSYS));
     }
 }
