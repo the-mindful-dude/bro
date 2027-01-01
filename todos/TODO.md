@@ -587,7 +587,7 @@ Full CI passed on code head `0318700d6ef7c820a8c79710d4df8fc0cf078ad0`: [run #53
 - [x] Add policy validation and a process-level namespace identity test that verifies a distinct network namespace when the runner permits it.
 - [x] Add Landlock ABI v4+ TCP bind/connect port allowlists as a separate policy, with deny-by-default behavior for unlisted TCP ports.
 - [x] Reject port zero and reject startup when the required Landlock ABI is unavailable.
-- [x] Add a process-level test proving an explicitly allowed TCP port is reachable while an unlisted TCP port is denied.
+- [x] Add a process-level test proving explicitly allowed TCP connect and bind ports work while unlisted connect and bind ports are denied.
 - [ ] Add destination-IP-aware policy and controlled network attachment for providers requiring a narrow endpoint set; current Landlock rules constrain TCP ports only, not destination IPs, UDP, or raw sockets.
 - [ ] Add tests for outbound network denial under namespace isolation and configured endpoint connectivity once an IP-aware adapter is implemented.
 
