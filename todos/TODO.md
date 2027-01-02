@@ -659,3 +659,13 @@ See [Execution Engines and Host Capabilities](../docs/architecture/execution-eng
 - [x] Add an opt-in kernel integration test that compares worker and supervisor network namespace identities (`BRO_TEST_NETWORK_NAMESPACE=1`).
 - [ ] Add a host-managed network attachment/endpoint policy adapter for workloads that require narrowly scoped network access; do not weaken network-deny mode to emulate allowlisting.
 - [ ] Run namespace integration tests on a privileged CI runner that permits `CLONE_NEWNET`.
+
+
+## Native provider PID namespace isolation
+
+- [x] Add opt-in per-worker Linux PID namespace creation before exec.
+- [x] Preserve host-side process supervision and process-group termination using the host PID.
+- [x] Advertise isolated versus inherited PID namespace mode in provider metadata.
+- [x] Add an opt-in kernel integration test verifying the worker observes PID 1 (`BRO_TEST_PID_NAMESPACE=1`).
+- [ ] Add host-managed mount namespace/procfs setup before claiming a complete container-style namespace boundary.
+- [ ] Run PID namespace integration tests on a CI runner permitting `CLONE_NEWPID`.
