@@ -15,7 +15,7 @@ Construction probes Landlock ABI v1+ and fails closed if unavailable. The provid
 
 ## Explicit limitations
 
-This is not a container or VM. Without `execution_identity`, the worker inherits the supervisor's UID/GID and capability context; use a dedicated Bro service account and do not co-locate sensitive processes under it. With `execution_identity`, the provider drops to the configured non-root UID/GID and clears ambient, bounding, effective, permitted, and inheritable capabilities (supplementary groups are cleared by default). Same-UID signaling and IPC are not isolated between processes sharing that worker identity. Optional cgroup v2 integration applies aggregate memory limits, optional aggregate CPU bandwidth ceilings, and (when requested) aggregate process/thread limits to the complete invocation tree; it requires a delegated parent with the relevant controllers enabled and fails closed if controls or cleanup are unavailable. Without cgroup integration, address-space and CPU-time rlimits are per-process rather than aggregate tree budgets. The provider does not claim network isolation, a general seccomp syscall policy, or aggregate workspace-byte quotas. The narrow seccomp filter only blocks process-group/session escape syscalls. A requested `workspace_bytes` budget and sub-second CPU quota are rejected because this implementation cannot enforce them precisely. Network access remains governed by deployment policy.
+This is not a container or VM. Without `execution_identity`, the worker inherits the supervisor's UID/GID and capability context; use a dedicated Bro service account and do not co-locate sensitive processes under it. With `execution_identity`, the provider drops to the configured non-root UID/GID and clears ambient, bounding, effective, permitted, and inheritable capabilities (supplementary groups are cleared by default). Same-UID signaling and IPC are not isolated between processes sharing that worker identity. Optional cgroup v2 integration applies aggregate memory limits, optional aggregate CPU bandwidth ceilings, and (when requested) aggregate process/thread limits to the complete invocation tree; it requires a delegated parent with the relevant controllers enabled and fails closed if controls or cleanup are unavailable. Without cgroup integration, address-space and CPU-time rlimits are per-process rather than aggregate tree budgets. The provider does not claim a general seccomp syscall policy or aggregate workspace-byte quotas. Optional network-deny isolation is available through a fresh network namespace; it provides no network interfaces, routes, or controlled outbound connectivity. The narrow seccomp filter only blocks process-group/session escape syscalls. A requested `workspace_bytes` budget and sub-second CPU quota are rejected because this implementation cannot enforce them precisely. Network access remains governed by deployment policy.
 
 The worker receives serialized bytes on stdin and returns bytes on stdout. Stderr is diagnostic only. Each invocation starts a new process and shares no process-local state. The workspace is unique to each invocation. The current synchronous session API can observe cancellation only between invocations; it cannot asynchronously interrupt a running call.
 
@@ -67,3 +67,17 @@ let provider = NativeIsolationProvider::new(
 The `cpu.max` limit is aggregate across the worker and all descendants. The existing CPU-time rlimit remains an independent cumulative CPU-time ceiling. CPU bandwidth configuration is rejected unless a delegated cgroup parent with the CPU controller enabled is supplied.
 
 If no cgroup parent is configured, the provider retains its per-process rlimit behavior; it does not claim aggregate process-tree memory enforcement.
+
+
+## Network-deny isolation
+
+Network access can be disabled for each worker by placing it in a fresh Linux network namespace:
+
+```rust
+let provider = NativeIsolationProvider::new(
+    NativeProviderConfig::new("/usr/bin/bro-worker", "/var/lib/bro/isolation")
+        .isolate_network(true),
+)?;
+```
+
+The child calls `unshare(CLONE_NEWNET)` in its pre-exec phase. Namespace creation failure aborts process startup; the provider never silently falls back to the host network namespace. The worker receives no inherited host interfaces or routes. This is intentionally a network-deny policy, not endpoint allowlisting: no veth, loopback activation, DNS, UDP/TCP egress, or host-network bridge is configured. Leave the option disabled only when the host explicitly intends to inherit the supervisor network namespace. The feature descriptor distinguishes the isolated and inherited modes. An opt-in kernel test compares the worker and supervisor network namespace identities; enable it with `BRO_TEST_NETWORK_NAMESPACE=1` on a runner permitted to create network namespaces.
