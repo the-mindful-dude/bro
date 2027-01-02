@@ -233,7 +233,9 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn live_delegated_cgroup_enforces_memory_and_process_limits() {
+    fn live_delegated_cgroup_enforces_memory_process_and_cpu_limits() {
+        use std::{os::unix::process::CommandExt, process::Command};
+
         let Some(parent) = std::env::var_os("BRO_TEST_NATIVE_CGROUP_V2_PARENT") else { return; };
         let cpu = CpuBandwidthLimit { quota_micros: 50_000, period_micros: 100_000 };
         let mut cgroup = PreparedNativeCgroup::prepare(Path::new(&parent), 64 * 1024 * 1024, Some(8), Some(cpu)).unwrap();
@@ -241,6 +243,22 @@ mod tests {
         assert_eq!(fs::read_to_string(cgroup.path.join("memory.swap.max")).unwrap().trim(), "0");
         assert_eq!(fs::read_to_string(cgroup.path.join("pids.max")).unwrap().trim(), "8");
         assert_eq!(fs::read_to_string(cgroup.path.join("cpu.max")).unwrap().trim(), "50000 100000");
+
+        let policy = cgroup.child_policy();
+        let mut worker = Command::new("/bin/sh");
+        worker.args(["-c", "while :; do :; done"]);
+        unsafe { worker.pre_exec(move || policy.join_in_child()); }
+        let mut worker = worker.spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(350));
+        let _ = worker.kill();
+        let _ = worker.wait();
+
+        let cpu_stat = fs::read_to_string(cgroup.path.join("cpu.stat")).unwrap();
+        let throttled = cpu_stat.lines()
+            .find_map(|line| line.strip_prefix("nr_throttled "))
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
         cgroup.cleanup(Duration::from_secs(2)).unwrap();
+        assert!(throttled > 0, "CPU-bound worker was not throttled; cpu.stat: {cpu_stat}");
     }
 }
