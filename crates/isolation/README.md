@@ -16,7 +16,7 @@ This crate defines Bro's host-owned, versioned contract for replaceable isolatio
 
 ## Security ownership
 
-Isolation profiles and concrete provider selection are host policy. A source-level requirement can request a minimum profile but cannot choose a trusted runtime, image, or backend, grant capabilities, supply resource budgets, or weaken the host default. The policy resolver chooses the least-strength configured profile that satisfies both the host default and requested minimum. Capabilities/effects and resource budgets remain independent contracts; this crate does not grant host permissions.
+Isolation profiles and concrete provider selection are host policy. A source-level requirement can request a minimum profile but cannot choose a trusted runtime, image, or backend, grant capabilities, supply resource budgets, or weaken the host default. The policy resolver chooses the least-strength configured profile that satisfies both the host default and requested minimum, including a superset of both profiles' required guarantees. Capabilities/effects and resource budgets remain independent contracts; this crate does not grant host permissions.
 
 Provider descriptors are claims used for negotiation, not cryptographic proof. A provider implementation is part of the host trust boundary. Hosts must install and authorize providers explicitly; production providers need independent conformance and adversarial testing.
 
