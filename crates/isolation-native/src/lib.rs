@@ -516,6 +516,16 @@ fn set_limit(resource: libc::__rlimit_resource_t, value: libc::rlim_t) -> std::i
 }
 
 #[cfg(target_os = "linux")]
+fn effective_capability_mask() -> Result<u64, IsolationError> {
+    let status = fs::read_to_string("/proc/self/status")
+        .map_err(|e| err("BRO_ISOLATION_CAPABILITY_PROBE_FAILED", e.to_string()))?;
+    let value = status.lines().find_map(|line| line.strip_prefix("CapEff:\t"))
+        .ok_or_else(|| err("BRO_ISOLATION_CAPABILITY_PROBE_FAILED", "CapEff is missing from /proc/self/status"))?;
+    u64::from_str_radix(value.trim(), 16)
+        .map_err(|e| err("BRO_ISOLATION_CAPABILITY_PROBE_FAILED", e.to_string()))
+}
+
+#[cfg(target_os = "linux")]
 fn read_cap_last_cap() -> Result<u32, IsolationError> {
     let value = fs::read_to_string("/proc/sys/kernel/cap_last_cap")
         .map_err(|e| err("BRO_ISOLATION_CAPABILITY_PROBE_FAILED", e.to_string()))?;
@@ -657,6 +667,11 @@ fn validate_config(config: &NativeProviderConfig) -> Result<(), IsolationError> 
         }
         if unsafe { libc::geteuid() } != 0 {
             return Err(err("BRO_ISOLATION_IDENTITY_UNAVAILABLE", "distinct worker identities require a privileged root supervisor"));
+        }
+        let effective = effective_capability_mask()?;
+        let required = (1u64 << 6) | (1u64 << 7) | (1u64 << 8);
+        if effective & required != required {
+            return Err(err("BRO_ISOLATION_IDENTITY_UNAVAILABLE", "supervisor requires effective CAP_SETGID, CAP_SETUID, and CAP_SETPCAP to establish and reduce worker identity"));
         }
     }
     #[cfg(target_os = "linux")]
