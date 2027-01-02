@@ -600,6 +600,78 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn landlock_denies_writes_outside_the_invocation_workspace() {
+        let root = workspace();
+        let outside = std::env::temp_dir().join(format!("bro-native-outside-{}", std::process::id()));
+        let command = format!("printf forbidden > {}", outside.display());
+        let provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/sh", &root).arg("-c").arg(command),
+        ).unwrap();
+        let descriptor = provider.descriptor();
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let error = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap_err();
+        assert_eq!(error.code, "BRO_ISOLATION_WORKER_FAILED");
+        assert!(!outside.exists(), "Landlock must prevent writes outside the private workspace");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_provider_executes_through_host_policy_and_registry() {
+        use isolation::{HostIsolationPolicy, HostIsolationProfile, IsolationIntent, IsolationRegistry, ProfileReference};
+
+        let root = workspace();
+        let provider = NativeIsolationProvider::new(NativeProviderConfig::new("/bin/cat", &root)).unwrap();
+        let descriptor = provider.descriptor();
+        let platform_id = descriptor.platforms[0].id.clone();
+        let mut registry = IsolationRegistry::new();
+        registry.register(Box::new(provider)).unwrap();
+
+        let guarantees = [
+            IsolationGuarantee::ProcessBoundary,
+            IsolationGuarantee::FilesystemConfinement,
+            IsolationGuarantee::ResourceLimits,
+        ].into();
+        let policy = HostIsolationPolicy {
+            provider_id: PROVIDER_ID.into(),
+            default_profile: ProfileReference { profile_id: PROFILE_ID.into(), profile_version: 1 },
+            profiles: vec![HostIsolationProfile {
+                profile_id: PROFILE_ID.into(), profile_version: 1, strength: 10,
+                guarantees, budget: ResourceBudget {
+                    cpu_time_millis: Some(5_000),
+                    wall_time_millis: Some(5_000),
+                    memory_bytes: Some(128 * 1024 * 1024),
+                    input_bytes: Some(1024),
+                    output_bytes: Some(1024),
+                    ..ResourceBudget::default()
+                },
+            }],
+        };
+        let intent = IsolationIntent {
+            execution_id: "native-registry-roundtrip".into(),
+            platform_id,
+            requested_profile: None,
+            input: SerializedInput {
+                media_type: "application/octet-stream".into(),
+                schema_version: 1,
+                bytes: b"registry-roundtrip".to_vec(),
+            },
+        };
+        let mut prepared = registry.prepare_with_policy(&policy, intent).unwrap();
+        let output = prepared.session.execute(SerializedInput {
+            media_type: "application/octet-stream".into(),
+            schema_version: 1,
+            bytes: b"registry-roundtrip".to_vec(),
+        }).unwrap();
+        assert_eq!(output.bytes, b"registry-roundtrip");
+        assert!(prepared.guarantees.contains(&IsolationGuarantee::FilesystemConfinement));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn rejects_subsecond_cpu_budget_instead_of_rounding_it_up() {
         let root = workspace();
