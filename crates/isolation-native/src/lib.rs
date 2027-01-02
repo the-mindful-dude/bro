@@ -229,6 +229,14 @@ impl NativeIsolationProvider {
             }
 
             let cap_last_cap = if config.execution_identity.is_some() { read_cap_last_cap()? } else { 0 };
+            let mut profile_guarantees = [
+                IsolationGuarantee::ProcessBoundary,
+                IsolationGuarantee::FilesystemConfinement,
+                IsolationGuarantee::ResourceLimits,
+            ].into_iter().collect::<BTreeSet<_>>();
+            if config.execution_identity.is_some() {
+                profile_guarantees.insert(IsolationGuarantee::NonRootIdentity);
+            }
             let descriptor = IsolationProviderDescriptor {
                 provider_id: NATIVE_PROVIDER_ID.into(),
                 provider_version: env!("CARGO_PKG_VERSION").into(),
@@ -239,11 +247,7 @@ impl NativeIsolationProvider {
                 }],
                 profiles: vec![isolation::IsolationProfileDescriptor {
                     profile_id: NATIVE_PROFILE_ID.into(), profile_version: NATIVE_PROFILE_VERSION,
-                    guarantees: [
-                        IsolationGuarantee::ProcessBoundary,
-                        IsolationGuarantee::FilesystemConfinement,
-                        IsolationGuarantee::ResourceLimits,
-                    ].into(),
+                    guarantees: profile_guarantees.clone(),
                 }],
                 features: [
                     "fresh_process_per_invocation".into(),
@@ -287,12 +291,16 @@ impl IsolationProvider for NativeIsolationProvider {
                 && (request.budget.process_count.is_some() || request.budget.thread_count.is_some())) {
             return Err(err("BRO_ISOLATION_BUDGET_UNSUPPORTED", "workspace quotas, sub-second CPU quotas, and root process-count quotas cannot be enforced precisely"));
         }
+        let mut guarantees = [
+            IsolationGuarantee::ProcessBoundary,
+            IsolationGuarantee::FilesystemConfinement,
+            IsolationGuarantee::ResourceLimits,
+        ].into_iter().collect::<BTreeSet<_>>();
+        if self.inner.execution_identity.is_some() {
+            guarantees.insert(IsolationGuarantee::NonRootIdentity);
+        }
         Ok(PreparedIsolation {
-            guarantees: [
-                IsolationGuarantee::ProcessBoundary,
-                IsolationGuarantee::FilesystemConfinement,
-                IsolationGuarantee::ResourceLimits,
-            ].into(),
+            guarantees,
             session: Box::new(NativeSession {
                 inner: self.inner.clone(), budget: request.budget.clone(),
                 terminated: false, cancelled: false,
@@ -935,7 +943,9 @@ mod tests {
             .execution_identity(ProviderExecutionIdentity::new(65534, 65534));
         let provider = NativeIsolationProvider::new(config).unwrap();
         let descriptor = provider.descriptor();
+        assert!(descriptor.profiles[0].guarantees.contains(&IsolationGuarantee::NonRootIdentity));
         let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        assert!(prepared.guarantees.contains(&IsolationGuarantee::NonRootIdentity));
         let output = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap();
         let output = String::from_utf8(output.bytes).unwrap();
         let lines: Vec<_> = output.lines().collect();
