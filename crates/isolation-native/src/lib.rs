@@ -21,6 +21,19 @@ use std::{
 pub const NATIVE_PROVIDER_ID: &str = "bro.native.linux";
 pub const NATIVE_PROFILE_ID: &str = "native-landlock-v1";
 pub const NATIVE_PROFILE_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderExecutionIdentity {
+    pub uid: u32,
+    pub gid: u32,
+    pub clear_supplementary_groups: bool,
+}
+
+impl ProviderExecutionIdentity {
+    pub fn new(uid: u32, gid: u32) -> Self {
+        Self { uid, gid, clear_supplementary_groups: true }
+    }
+}
 const DEFAULT_CPU: Duration = Duration::from_secs(10);
 const DEFAULT_WALL: Duration = Duration::from_secs(15);
 const DEFAULT_MEMORY: u64 = 256 * 1024 * 1024;
@@ -41,6 +54,8 @@ pub struct NativeProviderConfig {
     pub max_memory_bytes: u64,
     pub max_input_bytes: u64,
     pub max_output_bytes: u64,
+    /// Optional dedicated Unix identity. Requires a privileged Linux supervisor.
+    pub execution_identity: Option<ProviderExecutionIdentity>,
 }
 
 impl NativeProviderConfig {
@@ -56,6 +71,7 @@ impl NativeProviderConfig {
             max_memory_bytes: DEFAULT_MEMORY,
             max_input_bytes: DEFAULT_INPUT,
             max_output_bytes: DEFAULT_OUTPUT,
+            execution_identity: None,
         }
     }
 
@@ -85,6 +101,11 @@ impl NativeProviderConfig {
         self.max_output_bytes = output_bytes;
         self
     }
+
+    pub fn execution_identity(mut self, identity: ProviderExecutionIdentity) -> Self {
+        self.execution_identity = Some(identity);
+        self
+    }
 }
 
 struct ReadOnlyHandle {
@@ -104,6 +125,8 @@ struct NativeInner {
     max_memory_bytes: u64,
     max_input_bytes: u64,
     max_output_bytes: u64,
+    execution_identity: Option<ProviderExecutionIdentity>,
+    cap_last_cap: u32,
 }
 
 pub struct NativeIsolationProvider {
@@ -142,14 +165,35 @@ impl NativeIsolationProvider {
                 return Err(err("BRO_ISOLATION_WORKSPACE_INVALID", "workspace root cannot be /"));
             }
             use std::os::unix::fs::{MetadataExt, PermissionsExt, OpenOptionsExt};
-            let metadata = fs::metadata(&workspace_root)
+            let mut metadata = fs::metadata(&workspace_root)
                 .map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
-            if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
-                return Err(err("BRO_ISOLATION_WORKSPACE_INVALID", "workspace root must be owned by the supervising effective UID"));
+            if !metadata.is_dir() {
+                return Err(err("BRO_ISOLATION_WORKSPACE_INVALID", "workspace root must be a directory"));
             }
-            if metadata.permissions().mode() & 0o077 != 0 {
+            if let Some(identity) = config.execution_identity {
+                if unsafe { libc::geteuid() } != 0 {
+                    return Err(err("BRO_ISOLATION_IDENTITY_UNAVAILABLE", "a root supervisor is required to establish a distinct worker identity"));
+                }
+                let path = std::ffi::CString::new(workspace_root.as_os_str().as_encoded_bytes())
+                    .map_err(|_| err("BRO_ISOLATION_WORKSPACE_INVALID", "workspace path contains NUL"))?;
+                if unsafe { libc::chown(path.as_ptr(), identity.uid, identity.gid) } != 0 {
+                    return Err(err("BRO_ISOLATION_WORKSPACE_INVALID", format!("cannot assign workspace to worker identity: {}", std::io::Error::last_os_error())));
+                }
                 fs::set_permissions(&workspace_root, fs::Permissions::from_mode(0o700))
                     .map_err(|e| err("BRO_ISOLATION_WORKSPACE_INVALID", e.to_string()))?;
+                metadata = fs::metadata(&workspace_root)
+                    .map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+                if metadata.uid() != identity.uid || metadata.gid() != identity.gid {
+                    return Err(err("BRO_ISOLATION_WORKSPACE_INVALID", "workspace ownership does not match the worker identity"));
+                }
+            } else {
+                if metadata.uid() != unsafe { libc::geteuid() } {
+                    return Err(err("BRO_ISOLATION_WORKSPACE_INVALID", "workspace root must be owned by the supervising effective UID"));
+                }
+                if metadata.permissions().mode() & 0o077 != 0 {
+                    fs::set_permissions(&workspace_root, fs::Permissions::from_mode(0o700))
+                        .map_err(|e| err("BRO_ISOLATION_WORKSPACE_INVALID", e.to_string()))?;
+                }
             }
 
             let mut paths = config.read_only_paths.clone();
@@ -184,6 +228,7 @@ impl NativeIsolationProvider {
                 read_only.push(ReadOnlyHandle { fd: file.as_raw_fd(), _file: file, allowed_access });
             }
 
+            let cap_last_cap = read_cap_last_cap()?;
             let descriptor = IsolationProviderDescriptor {
                 provider_id: NATIVE_PROVIDER_ID.into(),
                 provider_version: env!("CARGO_PKG_VERSION").into(),
@@ -210,6 +255,8 @@ impl NativeIsolationProvider {
                     "bounded_stdio".into(),
                     "private_per_invocation_workspace".into(),
                     "process_group_escape_syscalls_blocked".into(),
+                    if config.execution_identity.is_some() { "dedicated_uid_gid_identity".into() } else { "supervisor_uid_gid_inherited".into() },
+                    if config.execution_identity.is_some() { "capability_bounding_set_cleared".into() } else { "capability_bounding_set_inherited".into() },
                 ].into(),
             };
             let inner = Arc::new(NativeInner {
@@ -218,6 +265,8 @@ impl NativeIsolationProvider {
                 max_cpu_time: config.max_cpu_time, max_wall_time: config.max_wall_time,
                 max_memory_bytes: config.max_memory_bytes, max_input_bytes: config.max_input_bytes,
                 max_output_bytes: config.max_output_bytes,
+                execution_identity: config.execution_identity,
+                cap_last_cap,
             });
             Ok(Self { inner, descriptor })
         }
@@ -283,6 +332,15 @@ impl IsolationSession for NativeSession {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&workspace, fs::Permissions::from_mode(0o700))
                 .map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+            #[cfg(target_os = "linux")]
+            if let Some(identity) = self.inner.execution_identity {
+                use std::os::unix::ffi::OsStrExt;
+                let path = std::ffi::CString::new(workspace.as_os_str().as_bytes())
+                    .map_err(|_| err("BRO_ISOLATION_WORKSPACE_INVALID", "invocation workspace path contains NUL"))?;
+                if unsafe { libc::chown(path.as_ptr(), identity.uid, identity.gid) } != 0 {
+                    return Err(err("BRO_ISOLATION_WORKSPACE_FAILED", format!("cannot assign invocation workspace: {}", std::io::Error::last_os_error())));
+                }
+            }
         }
         let _workspace_guard = WorkspaceGuard(workspace.clone());
         #[cfg(target_os = "linux")]
@@ -328,6 +386,8 @@ fn execute_child(
         (None, None) => None,
     };
 
+    let execution_identity = inner.execution_identity;
+    let cap_last_cap = inner.cap_last_cap;
     let executable = inner.executable.clone();
     let args = inner.args.clone();
     let environment = inner.environment.clone();
@@ -356,6 +416,22 @@ fn execute_child(
                 .map_err(|e| std::io::Error::new(e.kind(), format!("Landlock setup: {e}")))?;
             install_process_group_filter()
                 .map_err(|e| std::io::Error::new(e.kind(), format!("process-group seccomp filter: {e}")))?;
+            if let Some(identity) = execution_identity {
+                drop_capability_authority(cap_last_cap)
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("capability reduction: {e}")))?;
+                if identity.clear_supplementary_groups && libc::setgroups(0, std::ptr::null()) != 0 {
+                    let error = std::io::Error::last_os_error();
+                    return Err(std::io::Error::new(error.kind(), format!("clear supplementary groups: {error}")));
+                }
+                if libc::setgid(identity.gid) != 0 {
+                    let error = std::io::Error::last_os_error();
+                    return Err(std::io::Error::new(error.kind(), format!("setgid: {error}")));
+                }
+                if libc::setuid(identity.uid) != 0 {
+                    let error = std::io::Error::last_os_error();
+                    return Err(std::io::Error::new(error.kind(), format!("setuid: {error}")));
+                }
+            }
             Ok(())
         });
     }
@@ -437,6 +513,29 @@ fn set_limit(resource: libc::__rlimit_resource_t, value: libc::rlim_t) -> std::i
     if unsafe { libc::setrlimit(resource, &limit) } != 0 {
         Err(std::io::Error::last_os_error())
     } else { Ok(()) }
+}
+
+#[cfg(target_os = "linux")]
+fn read_cap_last_cap() -> Result<u32, IsolationError> {
+    let value = fs::read_to_string("/proc/sys/kernel/cap_last_cap")
+        .map_err(|e| err("BRO_ISOLATION_CAPABILITY_PROBE_FAILED", e.to_string()))?;
+    value.trim().parse::<u32>()
+        .map_err(|e| err("BRO_ISOLATION_CAPABILITY_PROBE_FAILED", e.to_string()))
+}
+
+#[cfg(target_os = "linux")]
+fn drop_capability_authority(cap_last_cap: u32) -> std::io::Result<()> {
+    const PR_CAP_AMBIENT: libc::c_int = 47;
+    const PR_CAP_AMBIENT_CLEAR_ALL: libc::c_ulong = 4;
+    if unsafe { libc::prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    for capability in 0..=cap_last_cap {
+        if unsafe { libc::prctl(libc::PR_CAPBSET_DROP, capability as libc::c_ulong, 0, 0, 0) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -550,6 +649,15 @@ fn validate_config(config: &NativeProviderConfig) -> Result<(), IsolationError> 
         || config.max_wall_time.is_zero() || config.max_memory_bytes == 0
         || config.max_input_bytes == 0 || config.max_output_bytes == 0 {
         return Err(err("BRO_ISOLATION_CONFIG_INVALID", "limits must be non-zero and CPU time must use whole seconds"));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(identity) = config.execution_identity {
+        if identity.uid == 0 || identity.gid == 0 {
+            return Err(err("BRO_ISOLATION_IDENTITY_INVALID", "worker UID and GID must be non-root"));
+        }
+        if unsafe { libc::geteuid() } != 0 {
+            return Err(err("BRO_ISOLATION_IDENTITY_UNAVAILABLE", "distinct worker identities require a privileged root supervisor"));
+        }
     }
     #[cfg(target_os = "linux")]
     if libc::rlim_t::try_from(config.max_memory_bytes).is_err() {
