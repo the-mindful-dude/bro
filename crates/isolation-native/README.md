@@ -81,3 +81,19 @@ let provider = NativeIsolationProvider::new(
 ```
 
 The child calls `unshare(CLONE_NEWNET)` in its pre-exec phase. Namespace creation failure aborts process startup; the provider never silently falls back to the host network namespace. The worker receives no inherited host interfaces or routes. This is intentionally a network-deny policy, not endpoint allowlisting: no veth, loopback activation, DNS, UDP/TCP egress, or host-network bridge is configured. Leave the option disabled only when the host explicitly intends to inherit the supervisor network namespace. The feature descriptor distinguishes the isolated and inherited modes. An opt-in kernel test compares the worker and supervisor network namespace identities; enable it with `BRO_TEST_NETWORK_NAMESPACE=1` on a runner permitted to create network namespaces.
+
+
+## PID namespace isolation
+
+A host can opt each worker into a fresh Linux PID namespace:
+
+```rust
+let provider = NativeIsolationProvider::new(
+    NativeProviderConfig::new("/usr/bin/bro-worker", "/var/lib/bro/isolation")
+        .isolate_pid(true),
+)?;
+```
+
+The child calls `unshare(CLONE_NEWPID)` before exec, so the worker becomes PID 1 inside its namespace. The host still supervises and terminates the worker through its host PID and dedicated process group. Namespace creation failure aborts startup; the provider never silently falls back to the host PID namespace. The provider does not mount a namespace-specific `/proc`, so applications must not assume that `/proc` reflects the isolated PID view unless the host supplies an appropriate procfs mount. The opt-in kernel test checks that the worker observes PID 1; enable it with `BRO_TEST_PID_NAMESPACE=1` on a runner permitted to create PID namespaces.
+
+PID namespace isolation is independent of network isolation. Neither option implies mount/user namespace isolation or a complete container boundary.
