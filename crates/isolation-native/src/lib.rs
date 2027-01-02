@@ -337,13 +337,18 @@ fn execute_child(
     unsafe {
         command.pre_exec(move || {
             if libc::setsid() != 0 { return Err(std::io::Error::last_os_error()); }
-            set_limit(libc::RLIMIT_CPU, cpu_seconds as libc::rlim_t)?;
-            set_limit(libc::RLIMIT_AS, memory as libc::rlim_t)?;
-            set_limit(libc::RLIMIT_CORE, 0)?;
+            set_limit(libc::RLIMIT_CPU, cpu_seconds as libc::rlim_t)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("RLIMIT_CPU: {e}")))?;
+            set_limit(libc::RLIMIT_AS, memory as libc::rlim_t)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("RLIMIT_AS: {e}")))?;
+            set_limit(libc::RLIMIT_CORE, 0)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("RLIMIT_CORE: {e}")))?;
             if let Some(limit) = process_limit {
-                set_limit(libc::RLIMIT_NPROC, limit as libc::rlim_t)?;
+                set_limit(libc::RLIMIT_NPROC, limit as libc::rlim_t)
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("RLIMIT_NPROC: {e}")))?;
             }
-            apply_landlock(workspace_fd, &readonly)?;
+            apply_landlock(workspace_fd, &readonly)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("Landlock setup: {e}")))?;
             Ok(())
         });
     }
