@@ -1280,6 +1280,26 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn workspace_budget_requires_tmpfs_but_is_accepted_with_tmpfs() {
+        let root = workspace();
+        let provider = NativeIsolationProvider::new(NativeProviderConfig::new("/bin/cat", &root)).unwrap();
+        let descriptor = provider.descriptor();
+        let mut request_without_tmpfs = request(descriptor.platforms[0].id.clone());
+        request_without_tmpfs.budget.workspace_bytes = Some(4096);
+        assert_eq!(provider.prepare(&request_without_tmpfs).err().unwrap().code, "BRO_ISOLATION_BUDGET_UNSUPPORTED");
+
+        let provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/cat", &root).tmpfs_workspace(8192, 16),
+        ).unwrap();
+        let descriptor = provider.descriptor();
+        let mut request_with_tmpfs = request(descriptor.platforms[0].id.clone());
+        request_with_tmpfs.budget.workspace_bytes = Some(4096);
+        assert!(provider.prepare(&request_with_tmpfs).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn bounded_tmpfs_rejects_zero_limits_and_missing_mount_namespace() {
         let root = workspace();
         let mut config = NativeProviderConfig::new("/bin/cat", &root);
@@ -1307,16 +1327,17 @@ mod tests {
             NativeProviderConfig::new("/bin/sh", &root)
                 .arg("-c")
                 .arg("i=0; while [ \"$i\" -lt 10000 ]; do printf '12345678' >> payload 2>/dev/null || break; i=$((i+1)); done; printf '%s' \"$i\"")
-                .tmpfs_workspace(32 * 1024, 32)
-                .allow_read_only_path("/usr/bin"),
+                .tmpfs_workspace(32 * 1024, 32),
         ).unwrap();
         let descriptor = byte_provider.descriptor();
-        let mut prepared = byte_provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
-        let output = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap();
+        let mut byte_request = request(descriptor.platforms[0].id.clone());
+        byte_request.budget.workspace_bytes = Some(16 * 1024);
+        let mut prepared = byte_provider.prepare(&byte_request).unwrap();
+        let output = prepared.session.execute(byte_request.input).unwrap();
         let chunks: u64 = String::from_utf8(output.bytes).unwrap().trim().parse().unwrap();
         let bytes = chunks * 8;
         assert!(bytes <= 32 * 1024, "tmpfs exceeded byte quota: {bytes}");
-        assert!(bytes > 0 && bytes < 32 * 1024, "worker did not hit byte quota: {bytes}");
+        assert!(bytes > 0 && bytes <= 16 * 1024, "worker did not respect request workspace budget: {bytes}");
 
         let inode_provider = NativeIsolationProvider::new(
             NativeProviderConfig::new("/bin/sh", &root)
