@@ -945,10 +945,10 @@ mod tests {
             NativeProviderConfig::new("/bin/cat", &root).cgroup_parent(PathBuf::from(parent)),
         ).unwrap();
         let descriptor = provider.descriptor();
-        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
         let mut input = request(descriptor.platforms[0].id.clone());
         input.budget.process_count = Some(8);
         input.budget.thread_count = Some(8);
+        let mut prepared = provider.prepare(&input).unwrap();
         let output = prepared.session.execute(input.input).unwrap();
         assert_eq!(output.bytes, b"bro-native-test");
         let parent = std::env::var_os("BRO_TEST_NATIVE_CGROUP_V2_PARENT").unwrap();
