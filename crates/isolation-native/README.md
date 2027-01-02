@@ -97,3 +97,30 @@ let provider = NativeIsolationProvider::new(
 The pre-exec child calls `unshare(CLONE_NEWPID)` and forks; Linux applies the new PID namespace to future children, so the forked worker becomes PID 1. The original host-visible child remains the process-group leader and waits for the worker, mirroring its exit status. The host still supervises and terminates the worker through its host PID and dedicated process group. Namespace creation failure aborts startup; the provider never silently falls back to the host PID namespace. The provider does not mount a namespace-specific `/proc`, so applications must not assume that `/proc` reflects the isolated PID view unless the host supplies an appropriate procfs mount. The opt-in kernel test checks that the worker observes PID 1; enable it with `BRO_TEST_PID_NAMESPACE=1` on a runner permitted to create PID namespaces.
 
 PID namespace isolation is independent of network isolation. Neither option implies mount/user namespace isolation or a complete container boundary.
+
+
+## Private mount namespaces and bounded invocation workspaces
+
+A host can place each invocation in a private mount namespace, preventing mount changes from propagating to the host or sibling workloads:
+
+```rust
+let provider = NativeIsolationProvider::new(
+    NativeProviderConfig::new("/usr/bin/bro-worker", "/var/lib/bro/isolation")
+        .isolate_mount_namespace(true),
+)?;
+```
+
+For kernel-enforced workspace quotas, configure a dedicated tmpfs per invocation:
+
+```rust
+let provider = NativeIsolationProvider::new(
+    NativeProviderConfig::new("/usr/bin/bro-worker", "/var/lib/bro/isolation")
+        .tmpfs_workspace(64 * 1024 * 1024, 4096),
+)?;
+```
+
+The tmpfs mount is created only after entering a new mount namespace and making mount propagation recursively private. It uses `nosuid,nodev,noexec`, an explicit byte ceiling (`size`), inode ceiling (`nr_inodes`), and mode 0700. Its owner is set to the configured worker UID/GID, or the supervisor's effective UID/GID when no dedicated identity is configured. Landlock is installed against a descriptor opened from the mounted tmpfs, not the covered host directory. The worker's current directory is switched to the new mount before execution.
+
+Mount namespace creation and tmpfs mounting require kernel permissions (typically `CAP_SYS_ADMIN`); failure aborts the invocation without falling back to the host mount namespace or an unbounded directory. The mount exists only in the invocation's private mount namespace and disappears when its processes exit. The host-side invocation directory remains available for normal workspace cleanup.
+
+The opt-in `BRO_TEST_MOUNT_NAMESPACE=1` test checks namespace identity. `BRO_TEST_TMPFS=1` runs kernel-backed byte and inode exhaustion tests on a runner allowed to create mount namespaces. Standard CI validates configuration and compilation but may not have the privileges needed to execute those tests.
