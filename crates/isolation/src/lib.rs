@@ -448,6 +448,68 @@ mod tests {
         }
     }
 
+    fn host_policy() -> HostIsolationPolicy {
+        HostIsolationPolicy {
+            provider_id: "test.native".into(),
+            default_profile: ProfileReference { profile_id: "restricted".into(), profile_version: 1 },
+            profiles: vec![
+                HostIsolationProfile {
+                    profile_id: "basic".into(), profile_version: 1, strength: 1,
+                    guarantees: [IsolationGuarantee::ProcessBoundary].into(),
+                    budget: ResourceBudget { output_bytes: Some(64), ..ResourceBudget::default() },
+                },
+                HostIsolationProfile {
+                    profile_id: "restricted".into(), profile_version: 1, strength: 2,
+                    guarantees: [IsolationGuarantee::ProcessBoundary, IsolationGuarantee::ResourceLimits].into(),
+                    budget: ResourceBudget { memory_bytes: Some(1024), output_bytes: Some(16), ..ResourceBudget::default() },
+                },
+                HostIsolationProfile {
+                    profile_id: "sealed".into(), profile_version: 1, strength: 3,
+                    guarantees: [IsolationGuarantee::ProcessBoundary, IsolationGuarantee::ResourceLimits, IsolationGuarantee::FilesystemConfinement].into(),
+                    budget: ResourceBudget { memory_bytes: Some(512), output_bytes: Some(8), ..ResourceBudget::default() },
+                },
+            ],
+        }
+    }
+
+    fn intent(requested_profile: Option<&str>) -> IsolationIntent {
+        IsolationIntent {
+            execution_id: "policy-exec".into(),
+            platform_id: "test-host".into(),
+            requested_profile: requested_profile.map(|profile_id| ProfileReference { profile_id: profile_id.into(), profile_version: 1 }),
+            input: SerializedInput { media_type: "application/octet-stream".into(), schema_version: 1, bytes: vec![1, 2] },
+        }
+    }
+
+    #[test]
+    fn host_policy_prevents_source_from_weakening_default_and_owns_budgets() {
+        let resolved = host_policy().resolve(intent(Some("basic"))).unwrap();
+        assert_eq!(resolved.requirement.profile_id, "restricted");
+        assert!(resolved.requirement.required_guarantees.contains(&IsolationGuarantee::ResourceLimits));
+        assert_eq!(resolved.budget.memory_bytes, Some(1024));
+        assert_eq!(resolved.budget.output_bytes, Some(16));
+    }
+
+    #[test]
+    fn host_policy_strengthens_for_a_stricter_source_minimum() {
+        let resolved = host_policy().resolve(intent(Some("sealed"))).unwrap();
+        assert_eq!(resolved.requirement.profile_id, "sealed");
+        assert!(resolved.requirement.required_guarantees.contains(&IsolationGuarantee::FilesystemConfinement));
+        assert_eq!(resolved.budget.output_bytes, Some(8));
+    }
+
+    #[test]
+    fn host_policy_rejects_unconfigured_source_profile() {
+        assert_eq!(host_policy().resolve(intent(Some("arbitrary-runtime"))).unwrap_err().code, "BRO_ISOLATION_PROFILE_UNSUPPORTED");
+    }
+
+    #[test]
+    fn registry_prepare_uses_host_selected_provider_and_profile() {
+        let mut registry = IsolationRegistry::new();
+        registry.register(Box::new(FakeProvider { actual: [IsolationGuarantee::ProcessBoundary, IsolationGuarantee::ResourceLimits].into(), terminated: Arc::new(AtomicBool::new(false)) })).unwrap();
+        let prepared = registry.prepare_with_policy(&host_policy(), intent(None)).unwrap();
+        assert!(prepared.guarantees.contains(&IsolationGuarantee::ResourceLimits));
+    }
     #[test]
     fn registry_negotiates_and_executes_serializable_payload() {
         let mut registry = IsolationRegistry::new();
