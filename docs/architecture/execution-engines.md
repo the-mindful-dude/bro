@@ -120,3 +120,12 @@ The first-party `isolation-native` provider supports an opt-in network-deny mode
 ### Native Linux PID namespace boundary
 
 The native provider can optionally place each worker in a fresh PID namespace using `CLONE_NEWPID`. Because `unshare(CLONE_NEWPID)` affects future children rather than the calling task, the pre-exec supervisor forks a namespace-init worker; that worker becomes PID 1 while the original host-visible child remains the process-group leader and mirrors the worker's exit status. Namespace creation is fail-closed. No namespace-specific procfs is mounted automatically; the feature must not be interpreted as a complete container or mount namespace implementation. The kernel-backed test is opt-in via `BRO_TEST_PID_NAMESPACE=1`.
+
+
+### Native private mount namespaces and bounded workspaces
+
+The native provider optionally enters a new mount namespace and applies recursive private propagation before worker execution. This prevents mount events initiated by the worker from propagating into the host or sibling namespaces. An optional per-invocation tmpfs workspace is mounted inside that namespace with `nosuid,nodev,noexec`, explicit `size` and `nr_inodes` limits, mode 0700, and ownership matching the selected worker identity (or supervisor identity). These are kernel-enforced aggregate byte and inode ceilings across the worker process tree, replacing the previously unsupported workspace-byte budget path for hosts that explicitly configure tmpfs.
+
+Landlock is applied using a descriptor opened after the tmpfs mount, and the child changes directory onto the mounted filesystem before the worker starts. This avoids granting access to the covered host directory instead of the new mount. Namespace and mount failures are fail-closed. The feature descriptor distinguishes private mount namespaces and quota-backed tmpfs from inherited mount namespaces and ordinary host workspaces.
+
+The mount namespace and tmpfs tests are opt-in (`BRO_TEST_MOUNT_NAMESPACE=1`, `BRO_TEST_TMPFS=1`) because CI environments commonly deny `CLONE_NEWNS` or mount privileges. This does not yet provide a private PID-aware procfs mount, a user namespace, or a complete container boundary.
