@@ -536,7 +536,7 @@ fn execute_child(
                     .map_err(|e| std::io::Error::new(e.kind(), format!("create private mount namespace: {e}")))?;
             }
             if let Some(limit) = tmpfs_workspace {
-                mount_bounded_tmpfs(&workspace_path, limit)
+                mount_bounded_tmpfs(&workspace_path, limit, execution_identity)
                     .map_err(|e| std::io::Error::new(e.kind(), format!("mount bounded invocation tmpfs: {e}")))?;
                 let path = std::ffi::CString::new(workspace_path.as_os_str().as_encoded_bytes())
                     .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "workspace path contains NUL"))?;
@@ -653,7 +653,10 @@ fn enter_private_mount_namespace() -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn mount_bounded_tmpfs(workspace: &Path, limit: TmpfsWorkspaceLimit) -> std::io::Result<()> {
+fn mount_bounded_tmpfs(
+    workspace: &Path, limit: TmpfsWorkspaceLimit,
+    identity: Option<ProviderExecutionIdentity>,
+) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     if limit.max_bytes == 0 || limit.max_files == 0 {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "tmpfs limits must be non-zero"));
@@ -661,7 +664,10 @@ fn mount_bounded_tmpfs(workspace: &Path, limit: TmpfsWorkspaceLimit) -> std::io:
     let target = std::ffi::CString::new(workspace.as_os_str().as_bytes())
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "workspace path contains NUL"))?;
     let options = std::ffi::CString::new(format!(
-        "size={},nr_inodes={},mode=0700", limit.max_bytes, limit.max_files
+        "size={},nr_inodes={},mode=0700,uid={},gid={}",
+        limit.max_bytes, limit.max_files,
+        identity.map_or_else(|| unsafe { libc::geteuid() }, |value| value.uid),
+        identity.map_or_else(|| unsafe { libc::getegid() }, |value| value.gid)
     )).expect("numeric tmpfs options contain no NUL");
     if unsafe { libc::mount(c"tmpfs".as_ptr(), target.as_ptr(), c"tmpfs".as_ptr(),
         (libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC) as libc::c_ulong,
@@ -1242,6 +1248,29 @@ mod tests {
             NativeProviderConfig::new("/bin/cat", &root).tmpfs_workspace(64 * 1024, 16),
         ).unwrap();
         assert!(bounded.descriptor().features.contains("per_invocation_tmpfs_byte_inode_quotas"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mount_namespace_worker_observes_a_distinct_kernel_namespace() {
+        if std::env::var_os("BRO_TEST_MOUNT_NAMESPACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
+            return;
+        }
+        let root = workspace();
+        let host_namespace = fs::read_link("/proc/self/ns/mnt").unwrap();
+        let provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/sh", &root)
+                .arg("-c").arg("readlink /proc/self/ns/mnt")
+                .allow_read_only_path("/proc")
+                .isolate_mount_namespace(true),
+        ).unwrap();
+        let descriptor = provider.descriptor();
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let output = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap();
+        let worker_namespace = String::from_utf8(output.bytes).unwrap().trim().to_owned();
+        assert_ne!(worker_namespace, host_namespace.to_string_lossy());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }
 
