@@ -647,7 +647,10 @@ See [Execution Engines and Host Capabilities](../docs/architecture/execution-eng
 - [x] Add ordinary-directory rejection, pre-exec membership tests, and an opt-in live delegated-cgroup integration test using `BRO_TEST_NATIVE_CGROUP_V2_PARENT`.
 - [ ] Run the live native-provider cgroup integration test on a CI runner with delegated memory and pids controllers; standard CI validates cgroup setup and membership primitives but may not expose a delegated parent.
 - [x] Add an optional host-configured cgroup v2 `cpu.max` quota/period ceiling for the complete invocation process tree; retain CPU-time rlimits as a separate cumulative per-process limit and fail closed when the CPU controller is not delegated.
-- [ ] Add per-invocation tmpfs byte/inode quotas; workspace-byte budgets remain rejected until a quota-backed workspace lifecycle is implemented.
+- [x] Add per-invocation tmpfs workspaces with kernel-enforced `size` and `nr_inodes` ceilings inside private mount namespaces; apply Landlock to the mounted filesystem and preserve worker UID/GID ownership.
+- [x] Reject zero quotas and configurations that request tmpfs without a private mount namespace.
+- [x] Add opt-in kernel-backed byte/inode exhaustion coverage (`BRO_TEST_TMPFS=1`) and namespace identity coverage (`BRO_TEST_MOUNT_NAMESPACE=1`).
+- [ ] Run mount namespace and tmpfs exhaustion integration tests on a privileged CI runner with `CAP_SYS_ADMIN`.
 
 
 ## Native provider network-deny isolation
@@ -669,3 +672,15 @@ See [Execution Engines and Host Capabilities](../docs/architecture/execution-eng
 - [x] Add an opt-in kernel integration test verifying the worker observes PID 1 (`BRO_TEST_PID_NAMESPACE=1`).
 - [ ] Add host-managed mount namespace/procfs setup before claiming a complete container-style namespace boundary.
 - [ ] Run PID namespace integration tests on a CI runner permitting `CLONE_NEWPID`.
+
+
+## Native provider mount namespace and bounded tmpfs
+
+- [x] Add opt-in private mount namespaces with recursive private mount propagation.
+- [x] Add a per-invocation tmpfs workspace with kernel-enforced byte and inode quotas.
+- [x] Mount tmpfs with `nosuid,nodev,noexec`, mode 0700, and worker/supervisor ownership.
+- [x] Re-open the mounted workspace before applying Landlock and switch the worker cwd onto the mount.
+- [x] Fail closed on namespace, mount, quota, and ownership setup failures.
+- [x] Add opt-in kernel tests for mount namespace identity and byte/inode exhaustion.
+- [ ] Add a private procfs mount tied to the PID namespace and validate mount ordering.
+- [ ] Run privileged mount namespace/tmpfs integration tests in dedicated CI.
