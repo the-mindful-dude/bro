@@ -22,6 +22,20 @@ The worker receives serialized bytes on stdin and returns bytes on stdout. Stder
 
 ## Dedicated worker identity
 
-A host may opt into `ProviderExecutionIdentity` with a non-root UID/GID. This requires a root supervisor with effective `CAP_SETGID`, `CAP_SETUID`, and `CAP_SETPCAP`; the provider checks these capabilities before modifying its workspace or accepting work. The workspace root and each invocation directory are assigned to the worker identity and kept private. Before the worker executes, the child clears ambient capabilities, drops every capability from its bounding set, clears supplementary groups by default, then applies the configured GID and UID. Any failed transition aborts process startup.
+A host may opt into `ProviderExecutionIdentity` with a non-root UID/GID. This requires a root supervisor with effective `CAP_SETGID`, `CAP_SETUID`, and `CAP_SETPCAP`; the provider checks these capabilities before modifying its workspace or accepting work. The workspace root and each invocation directory are assigned to the worker identity and kept private. Before the worker executes, the child clears ambient capabilities, drops every capability from its bounding set, clears supplementary groups by default, applies the configured GID and UID, then explicitly clears effective, permitted, and inheritable capability sets. The provider advertises `NonRootIdentity` only when this mode is configured. Any failed transition aborts process startup.
 
 Identity isolation is opt-in. Without it, workers inherit the host supervisor's UID/GID and capability context (subject to the existing Landlock, seccomp, and rlimit controls). Do not run sensitive host workloads under the same service identity as Bro. The dedicated-identity mode does not provide user namespaces, mount/PID namespaces, cgroup aggregate quotas, or network isolation. It is not a substitute for a container or microVM boundary.
+
+
+Example host configuration:
+
+```rust
+use isolation_native::{NativeIsolationProvider, NativeProviderConfig, ProviderExecutionIdentity};
+
+let provider = NativeIsolationProvider::new(
+    NativeProviderConfig::new("/usr/bin/bro-worker", "/var/lib/bro/isolation")
+        .execution_identity(ProviderExecutionIdentity::new(65_534, 65_534)),
+)?;
+```
+
+The workspace root must be dedicated to this provider configuration. Do not share it between different worker identities.
