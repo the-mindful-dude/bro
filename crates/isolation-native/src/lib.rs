@@ -121,15 +121,13 @@ impl NativeIsolationProvider {
         }
         #[cfg(target_os = "linux")]
         {
-            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-            return Err(err("BRO_ISOLATION_NATIVE_UNSUPPORTED", "native seccomp process-group guard currently supports x86_64 and aarch64 Linux only"));
-            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+            if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
+                return Err(err("BRO_ISOLATION_NATIVE_UNSUPPORTED", "native seccomp process-group guard currently supports x86_64 and aarch64 Linux only"));
+            }
             validate_config(&config)?;
-            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if landlock_abi_version()? < 1 {
                 return Err(err("BRO_ISOLATION_LANDLOCK_UNAVAILABLE", "Linux Landlock ABI v1 or newer is required"));
             }
-            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             let executable = fs::canonicalize(&config.executable)
                 .map_err(|e| err("BRO_ISOLATION_EXECUTABLE_INVALID", e.to_string()))?;
             if !fs::metadata(&executable).map_err(|e| err("BRO_ISOLATION_EXECUTABLE_INVALID", e.to_string()))?.is_file() {
@@ -186,7 +184,6 @@ impl NativeIsolationProvider {
                 read_only.push(ReadOnlyHandle { fd: file.as_raw_fd(), _file: file, allowed_access });
             }
 
-            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             let descriptor = IsolationProviderDescriptor {
                 provider_id: NATIVE_PROVIDER_ID.into(),
                 provider_version: env!("CARGO_PKG_VERSION").into(),
@@ -215,7 +212,6 @@ impl NativeIsolationProvider {
                     "process_group_escape_syscalls_blocked".into(),
                 ].into(),
             };
-            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             let inner = Arc::new(NativeInner {
                 executable, args: config.args, environment: config.environment,
                 workspace_root, read_only,
@@ -223,7 +219,6 @@ impl NativeIsolationProvider {
                 max_memory_bytes: config.max_memory_bytes, max_input_bytes: config.max_input_bytes,
                 max_output_bytes: config.max_output_bytes,
             });
-            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             Ok(Self { inner, descriptor })
         }
     }
