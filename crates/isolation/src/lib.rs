@@ -319,6 +319,7 @@ impl IsolationSession for BudgetedSession {
         }
         let output = self.inner.execute(input)?;
         if let Err(error) = output.validate(&self.budget) {
+            self.terminated = true;
             let _ = self.inner.terminate();
             return Err(error);
         }
@@ -423,10 +424,16 @@ mod tests {
                 provider_id: "test.native".into(), provider_version: "1.0.0".into(),
                 contract_major: ISOLATION_CONTRACT_MAJOR,
                 platforms: vec![PlatformDescriptor { id: "test-host".into(), minimum_runtime_version: None }],
-                profiles: vec![IsolationProfileDescriptor {
-                    profile_id: "untrusted".into(), profile_version: 1,
-                    guarantees: [IsolationGuarantee::ProcessBoundary, IsolationGuarantee::ResourceLimits].into(),
-                }],
+                profiles: vec![
+                    IsolationProfileDescriptor {
+                        profile_id: "untrusted".into(), profile_version: 1,
+                        guarantees: [IsolationGuarantee::ProcessBoundary, IsolationGuarantee::ResourceLimits].into(),
+                    },
+                    IsolationProfileDescriptor {
+                        profile_id: "restricted".into(), profile_version: 1,
+                        guarantees: [IsolationGuarantee::ProcessBoundary, IsolationGuarantee::ResourceLimits].into(),
+                    },
+                ],
                 features: BTreeSet::new(),
             }
         }
