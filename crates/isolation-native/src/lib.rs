@@ -1156,7 +1156,7 @@ mod tests {
         let root = workspace();
         let provider = NativeIsolationProvider::new(
             NativeProviderConfig::new("/bin/sh", &root)
-                 .arg("-c").arg("printf '%s' \"$\"")
+                 .arg("-c").arg("printf '%s' \"$$\"")
                 .isolate_pid(true),
         ).unwrap();
         let descriptor = provider.descriptor();
