@@ -115,3 +115,8 @@ Without cgroup v2, the native provider's address-space and CPU-time rlimits are 
 ### Native Linux provider network boundary
 
 The first-party `isolation-native` provider supports an opt-in network-deny mode. When enabled, the child enters a fresh Linux network namespace in its pre-exec phase. Namespace creation is fail-closed; the worker does not inherit the supervisor's interfaces or routes and no network attachment is configured. The provider reports the selected mode in its feature descriptor. This is not endpoint allowlisting or controlled network access. The default remains inherited networking for compatibility, so hosts that execute untrusted code must explicitly enable network isolation or enforce an equivalent deployment-level policy. The kernel-backed namespace identity test is opt-in via `BRO_TEST_NETWORK_NAMESPACE=1` because CI runners may prohibit namespace creation.
+
+
+### Native Linux PID namespace boundary
+
+The native provider can optionally place each worker in a fresh PID namespace using `CLONE_NEWPID`. The worker becomes namespace PID 1 while the host retains the real child PID for supervision and process-group cleanup. Namespace creation is fail-closed. No namespace-specific procfs is mounted automatically; the feature must not be interpreted as a complete container or mount namespace implementation. The kernel-backed test is opt-in via `BRO_TEST_PID_NAMESPACE=1`.
