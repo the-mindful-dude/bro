@@ -663,7 +663,7 @@ See [Execution Engines and Host Capabilities](../docs/architecture/execution-eng
 
 ## Native provider PID namespace isolation
 
-- [x] Add opt-in per-worker Linux PID namespace creation before exec.
+- [x] Add opt-in per-worker Linux PID namespace creation before exec, including the required post-unshare fork so the exec'd worker actually enters the new PID namespace as PID 1.
 - [x] Preserve host-side process supervision and process-group termination using the host PID.
 - [x] Advertise isolated versus inherited PID namespace mode in provider metadata.
 - [x] Add an opt-in kernel integration test verifying the worker observes PID 1 (`BRO_TEST_PID_NAMESPACE=1`).
