@@ -891,8 +891,24 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn identity_preflight_rejects_missing_transition_capabilities() {
+        if unsafe { libc::geteuid() } != 0 { return; }
+        let required = (1u64 << 6) | (1u64 << 7) | (1u64 << 8);
+        if effective_capability_mask().map_or(false, |mask| mask & required == required) { return; }
+        let root = workspace();
+        let config = NativeProviderConfig::new("/bin/cat", &root)
+            .execution_identity(ProviderExecutionIdentity::new(65534, 65534));
+        let error = NativeIsolationProvider::new(config).err().unwrap();
+        assert_eq!(error.code, "BRO_ISOLATION_IDENTITY_UNAVAILABLE");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn privileged_worker_runs_with_dedicated_identity_and_empty_capability_authority() {
         if unsafe { libc::geteuid() } != 0 { return; }
+        let required = (1u64 << 6) | (1u64 << 7) | (1u64 << 8);
+        if effective_capability_mask().map_or(true, |mask| mask & required != required) { return; }
         let root = workspace();
         let config = NativeProviderConfig::new("/bin/sh", &root)
             .arg("-c")
