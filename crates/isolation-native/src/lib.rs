@@ -515,7 +515,7 @@ fn execute_child(
     let _ = writer.join();
     let (output, output_overflow) = reader.join().unwrap_or_else(|_| (Vec::new(), true));
     let (stderr, _) = stderr_reader.join().unwrap_or_else(|_| (Vec::new(), false));
-    if let Err(error) = cgroup_cleanup { return Err(error); }
+    cgroup_cleanup?;
     if timed_out { return Err(err("BRO_ISOLATION_WALL_TIMEOUT", "worker exceeded its wall-clock deadline")); }
     if overflowed || output_overflow { return Err(err("BRO_ISOLATION_OUTPUT_LIMIT", "worker exceeded stdout budget and was terminated")); }
     if !status.success() {
