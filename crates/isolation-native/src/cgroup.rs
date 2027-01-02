@@ -13,6 +13,26 @@ use std::{
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuBandwidthLimit {
+    /// Aggregate CPU time available per period, in microseconds.
+    pub quota_micros: u64,
+    /// Enforcement period, in microseconds (Linux accepts 1,000..=1,000,000).
+    pub period_micros: u64,
+}
+
+impl CpuBandwidthLimit {
+    pub fn validate(self) -> Result<(), super::IsolationError> {
+        if self.quota_micros < 1_000 || !(1_000..=1_000_000).contains(&self.period_micros) {
+            return Err(super::err(
+                "BRO_ISOLATION_CPU_BANDWIDTH_INVALID",
+                "CPU quota must be at least 1,000 microseconds and period must be between 1,000 and 1,000,000 microseconds",
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct PreparedNativeCgroup {
     path: PathBuf,
     procs: File,
@@ -25,7 +45,7 @@ pub(crate) struct ChildCgroup {
 }
 
 impl PreparedNativeCgroup {
-    pub(crate) fn validate_parent(parent: &Path, require_pids: bool) -> Result<PathBuf, super::IsolationError> {
+    pub(crate) fn validate_parent(parent: &Path, require_pids: bool, require_cpu: bool) -> Result<PathBuf, super::IsolationError> {
         let parent = fs::canonicalize(parent).map_err(|error| {
             super::err("BRO_ISOLATION_CGROUP_PARENT_INVALID", format!("cannot resolve delegated cgroup parent: {error}"))
         })?;
@@ -48,6 +68,11 @@ impl PreparedNativeCgroup {
         {
             return Err(super::err("BRO_ISOLATION_CGROUP_PIDS_UNAVAILABLE", "pids controller must be available and enabled in the delegated cgroup parent"));
         }
+        if require_cpu && (!available.split_whitespace().any(|entry| entry == "cpu")
+            || !enabled.split_whitespace().any(|entry| entry == "cpu"))
+        {
+            return Err(super::err("BRO_ISOLATION_CGROUP_CPU_UNAVAILABLE", "cpu controller must be available and enabled in the delegated cgroup parent"));
+        }
         Ok(parent)
     }
 
@@ -55,11 +80,13 @@ impl PreparedNativeCgroup {
         parent: &Path,
         memory_max_bytes: u64,
         process_count_max: Option<u64>,
+        cpu_bandwidth: Option<CpuBandwidthLimit>,
     ) -> Result<Self, super::IsolationError> {
         if memory_max_bytes == 0 || process_count_max == Some(0) {
             return Err(super::err("BRO_ISOLATION_CGROUP_LIMIT_INVALID", "cgroup memory and process limits must be non-zero"));
         }
-        let parent = Self::validate_parent(parent, process_count_max.is_some())?;
+        if let Some(limit) = cpu_bandwidth { limit.validate()?; }
+        let parent = Self::validate_parent(parent, process_count_max.is_some(), cpu_bandwidth.is_some())?;
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let path = parent.join(format!("bro-native-{}-{id}", std::process::id()));
         fs::create_dir(&path).map_err(|error| {
@@ -72,6 +99,9 @@ impl PreparedNativeCgroup {
             write_control(&path.join("memory.oom.group"), "1")?;
             if let Some(limit) = process_count_max {
                 write_control(&path.join("pids.max"), &limit.to_string())?;
+            }
+            if let Some(limit) = cpu_bandwidth {
+                write_control(&path.join("cpu.max"), &format!("{} {}", limit.quota_micros, limit.period_micros))?;
             }
             let procs = OpenOptions::new().write(true).open(path.join("cgroup.procs"))
                 .map_err(|error| super::err("BRO_ISOLATION_CGROUP_OPEN_FAILED", error.to_string()))?;
@@ -166,10 +196,18 @@ mod tests {
         let path = std::env::temp_dir().join(format!("bro-native-not-cgroup-{}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         assert_eq!(
-            PreparedNativeCgroup::validate_parent(&path, false).err().unwrap().code,
+            PreparedNativeCgroup::validate_parent(&path, false, false).err().unwrap().code,
             "BRO_ISOLATION_CGROUP_V2_REQUIRED"
         );
         fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_cpu_bandwidth_period_and_quota() {
+        assert!(CpuBandwidthLimit { quota_micros: 999, period_micros: 100_000 }.validate().is_err());
+        assert!(CpuBandwidthLimit { quota_micros: 10_000, period_micros: 999 }.validate().is_err());
+        assert!(CpuBandwidthLimit { quota_micros: 10_000, period_micros: 1_000_001 }.validate().is_err());
+        assert!(CpuBandwidthLimit { quota_micros: 50_000, period_micros: 100_000 }.validate().is_ok());
     }
 
     #[cfg(target_os = "linux")]
@@ -197,10 +235,12 @@ mod tests {
     #[test]
     fn live_delegated_cgroup_enforces_memory_and_process_limits() {
         let Some(parent) = std::env::var_os("BRO_TEST_NATIVE_CGROUP_V2_PARENT") else { return; };
-        let mut cgroup = PreparedNativeCgroup::prepare(Path::new(&parent), 64 * 1024 * 1024, Some(8)).unwrap();
+        let cpu = CpuBandwidthLimit { quota_micros: 50_000, period_micros: 100_000 };
+        let mut cgroup = PreparedNativeCgroup::prepare(Path::new(&parent), 64 * 1024 * 1024, Some(8), Some(cpu)).unwrap();
         assert_eq!(fs::read_to_string(cgroup.path.join("memory.max")).unwrap().trim(), "67108864");
         assert_eq!(fs::read_to_string(cgroup.path.join("memory.swap.max")).unwrap().trim(), "0");
         assert_eq!(fs::read_to_string(cgroup.path.join("pids.max")).unwrap().trim(), "8");
+        assert_eq!(fs::read_to_string(cgroup.path.join("cpu.max")).unwrap().trim(), "50000 100000");
         cgroup.cleanup(Duration::from_secs(2)).unwrap();
     }
 }
