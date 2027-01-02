@@ -1,6 +1,8 @@
 //! First-party Linux process isolation provider.
 //! Each invocation runs in a fresh process group with Landlock and bounded resources.
 
+mod cgroup;
+use cgroup::PreparedNativeCgroup;
 use isolation::{
     ExecutionOutput, IsolationError, IsolationGuarantee, IsolationProvider,
     IsolationProviderDescriptor, IsolationRequest, IsolationSession, PlatformDescriptor,
@@ -56,6 +58,8 @@ pub struct NativeProviderConfig {
     pub max_output_bytes: u64,
     /// Optional dedicated Unix identity. Requires a privileged Linux supervisor.
     pub execution_identity: Option<ProviderExecutionIdentity>,
+    /// Optional delegated cgroup v2 parent for aggregate per-invocation memory and task limits.
+    pub cgroup_parent: Option<PathBuf>,
 }
 
 impl NativeProviderConfig {
@@ -72,6 +76,7 @@ impl NativeProviderConfig {
             max_input_bytes: DEFAULT_INPUT,
             max_output_bytes: DEFAULT_OUTPUT,
             execution_identity: None,
+            cgroup_parent: None,
         }
     }
 
@@ -106,6 +111,11 @@ impl NativeProviderConfig {
         self.execution_identity = Some(identity);
         self
     }
+
+    pub fn cgroup_parent(mut self, parent: impl Into<PathBuf>) -> Self {
+        self.cgroup_parent = Some(parent.into());
+        self
+    }
 }
 
 struct ReadOnlyHandle {
@@ -127,6 +137,7 @@ struct NativeInner {
     max_output_bytes: u64,
     execution_identity: Option<ProviderExecutionIdentity>,
     cap_last_cap: u32,
+    cgroup_parent: Option<PathBuf>,
 }
 
 pub struct NativeIsolationProvider {
@@ -229,6 +240,9 @@ impl NativeIsolationProvider {
             }
 
             let cap_last_cap = if config.execution_identity.is_some() { read_cap_last_cap()? } else { 0 };
+            let cgroup_parent = config.cgroup_parent.as_deref()
+                .map(|parent| PreparedNativeCgroup::validate_parent(parent, false))
+                .transpose()?;
             let mut profile_guarantees = [
                 IsolationGuarantee::ProcessBoundary,
                 IsolationGuarantee::FilesystemConfinement,
@@ -261,6 +275,8 @@ impl NativeIsolationProvider {
                     "process_group_escape_syscalls_blocked".into(),
                     if config.execution_identity.is_some() { "dedicated_uid_gid_identity".into() } else { "supervisor_uid_gid_inherited".into() },
                     if config.execution_identity.is_some() { "capability_bounding_set_cleared".into() } else { "capability_bounding_set_inherited".into() },
+                    if cgroup_parent.is_some() { "cgroup_v2_aggregate_memory_limits".into() } else { "per_process_rlimit_memory".into() },
+                    if cgroup_parent.is_some() { "cgroup_v2_process_tree_cleanup".into() } else { "process_group_cleanup".into() },
                 ].into(),
             };
             let inner = Arc::new(NativeInner {
@@ -271,6 +287,7 @@ impl NativeIsolationProvider {
                 max_output_bytes: config.max_output_bytes,
                 execution_identity: config.execution_identity,
                 cap_last_cap,
+                cgroup_parent,
             });
             Ok(Self { inner, descriptor })
         }
@@ -288,6 +305,7 @@ impl IsolationProvider for NativeIsolationProvider {
         if request.budget.workspace_bytes.is_some()
             || request.budget.cpu_time_millis.is_some_and(|v| v % 1000 != 0)
             || (unsafe { libc::geteuid() } == 0 && self.inner.execution_identity.is_none()
+                && self.inner.cgroup_parent.is_none()
                 && (request.budget.process_count.is_some() || request.budget.thread_count.is_some())) {
             return Err(err("BRO_ISOLATION_BUDGET_UNSUPPORTED", "workspace quotas, sub-second CPU quotas, and root process-count quotas cannot be enforced precisely"));
         }
@@ -298,6 +316,10 @@ impl IsolationProvider for NativeIsolationProvider {
         ].into_iter().collect::<BTreeSet<_>>();
         if self.inner.execution_identity.is_some() {
             guarantees.insert(IsolationGuarantee::NonRootIdentity);
+        }
+        if let Some(parent) = self.inner.cgroup_parent.as_deref() {
+            PreparedNativeCgroup::validate_parent(parent,
+                request.budget.process_count.is_some() || request.budget.thread_count.is_some())?;
         }
         Ok(PreparedIsolation {
             guarantees,
@@ -394,6 +416,10 @@ fn execute_child(
         (None, None) => None,
     };
 
+    let mut cgroup = inner.cgroup_parent.as_deref()
+        .map(|parent| PreparedNativeCgroup::prepare(parent, memory, process_limit))
+        .transpose()?;
+    let cgroup_policy = cgroup.as_ref().map(PreparedNativeCgroup::child_policy);
     let execution_identity = inner.execution_identity;
     let cap_last_cap = inner.cap_last_cap;
     let executable = inner.executable.clone();
@@ -410,6 +436,10 @@ fn execute_child(
     // remain owned by the parent until spawn returns.
     unsafe {
         command.pre_exec(move || {
+            if let Some(policy) = cgroup_policy {
+                policy.join_in_child()
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("join invocation cgroup: {e}")))?;
+            }
             set_limit(libc::RLIMIT_CPU, cpu_seconds as libc::rlim_t)
                 .map_err(|e| std::io::Error::new(e.kind(), format!("RLIMIT_CPU: {e}")))?;
             set_limit(libc::RLIMIT_AS, memory as libc::rlim_t)
@@ -479,9 +509,13 @@ fn execute_child(
         }
         thread::sleep(Duration::from_millis(5));
     };
+    let cgroup_cleanup = cgroup.as_mut()
+        .map(|group| group.cleanup(Duration::from_secs(2)))
+        .transpose();
     let _ = writer.join();
     let (output, output_overflow) = reader.join().unwrap_or_else(|_| (Vec::new(), true));
     let (stderr, _) = stderr_reader.join().unwrap_or_else(|_| (Vec::new(), false));
+    if let Err(error) = cgroup_cleanup { return Err(error); }
     if timed_out { return Err(err("BRO_ISOLATION_WALL_TIMEOUT", "worker exceeded its wall-clock deadline")); }
     if overflowed || output_overflow { return Err(err("BRO_ISOLATION_OUTPUT_LIMIT", "worker exceeded stdout budget and was terminated")); }
     if !status.success() {
