@@ -18,8 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PROVIDER_ID: &str = "bro.native.linux";
-const PROFILE_ID: &str = "native-landlock-v1";
+pub const NATIVE_NATIVE_PROVIDER_ID: &str = "bro.native.linux";
+pub const NATIVE_NATIVE_PROFILE_ID: &str = "native-landlock-v1";
+pub const NATIVE_PROFILE_VERSION: u32 = 1;
 const DEFAULT_CPU: Duration = Duration::from_secs(10);
 const DEFAULT_WALL: Duration = Duration::from_secs(15);
 const DEFAULT_MEMORY: u64 = 256 * 1024 * 1024;
@@ -120,10 +121,15 @@ impl NativeIsolationProvider {
         }
         #[cfg(target_os = "linux")]
         {
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            return Err(err("BRO_ISOLATION_NATIVE_UNSUPPORTED", "native seccomp process-group guard currently supports x86_64 and aarch64 Linux only"));
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             validate_config(&config)?;
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if landlock_abi_version()? < 1 {
                 return Err(err("BRO_ISOLATION_LANDLOCK_UNAVAILABLE", "Linux Landlock ABI v1 or newer is required"));
             }
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             let executable = fs::canonicalize(&config.executable)
                 .map_err(|e| err("BRO_ISOLATION_EXECUTABLE_INVALID", e.to_string()))?;
             if !fs::metadata(&executable).map_err(|e| err("BRO_ISOLATION_EXECUTABLE_INVALID", e.to_string()))?.is_file() {
@@ -180,8 +186,9 @@ impl NativeIsolationProvider {
                 read_only.push(ReadOnlyHandle { fd: file.as_raw_fd(), _file: file, allowed_access });
             }
 
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             let descriptor = IsolationProviderDescriptor {
-                provider_id: PROVIDER_ID.into(),
+                provider_id: NATIVE_PROVIDER_ID.into(),
                 provider_version: env!("CARGO_PKG_VERSION").into(),
                 contract_major: ISOLATION_CONTRACT_MAJOR,
                 platforms: vec![PlatformDescriptor {
@@ -189,7 +196,7 @@ impl NativeIsolationProvider {
                     minimum_runtime_version: Some("Linux with Landlock ABI v1+".into()),
                 }],
                 profiles: vec![isolation::IsolationProfileDescriptor {
-                    profile_id: PROFILE_ID.into(), profile_version: 1,
+                    profile_id: NATIVE_PROFILE_ID.into(), profile_version: NATIVE_PROFILE_VERSION,
                     guarantees: [
                         IsolationGuarantee::ProcessBoundary,
                         IsolationGuarantee::FilesystemConfinement,
@@ -208,6 +215,7 @@ impl NativeIsolationProvider {
                     "process_group_escape_syscalls_blocked".into(),
                 ].into(),
             };
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             let inner = Arc::new(NativeInner {
                 executable, args: config.args, environment: config.environment,
                 workspace_root, read_only,
@@ -215,6 +223,7 @@ impl NativeIsolationProvider {
                 max_memory_bytes: config.max_memory_bytes, max_input_bytes: config.max_input_bytes,
                 max_output_bytes: config.max_output_bytes,
             });
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             Ok(Self { inner, descriptor })
         }
     }
@@ -225,7 +234,7 @@ impl IsolationProvider for NativeIsolationProvider {
 
     fn prepare(&self, request: &IsolationRequest) -> Result<PreparedIsolation, IsolationError> {
         request.validate()?;
-        if request.requirement.profile_id != PROFILE_ID || request.requirement.profile_version != 1 {
+        if request.requirement.profile_id != NATIVE_PROFILE_ID || request.requirement.profile_version != NATIVE_PROFILE_VERSION {
             return Err(err("BRO_ISOLATION_PROFILE_UNSUPPORTED", "native provider supports native-landlock-v1 profile version 1"));
         }
         if request.budget.workspace_bytes.is_some()
@@ -583,7 +592,7 @@ mod tests {
         IsolationRequest {
             execution_id: "native-test".into(), platform_id: platform,
             requirement: IsolationRequirement {
-                profile_id: PROFILE_ID.into(), profile_version: 1,
+                profile_id: NATIVE_PROFILE_ID.into(), profile_version: NATIVE_PROFILE_VERSION,
                 required_guarantees: [
                     IsolationGuarantee::ProcessBoundary,
                     IsolationGuarantee::FilesystemConfinement,
@@ -604,7 +613,7 @@ mod tests {
         let root = workspace();
         let provider = NativeIsolationProvider::new(NativeProviderConfig::new("/bin/cat", &root)).unwrap();
         let descriptor = provider.descriptor();
-        assert_eq!(descriptor.provider_id, PROVIDER_ID);
+        assert_eq!(descriptor.provider_id, NATIVE_PROVIDER_ID);
         assert!(descriptor.profiles[0].guarantees.contains(&IsolationGuarantee::FilesystemConfinement));
         let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
         let input = request(descriptor.platforms[0].id.clone()).input;
@@ -700,10 +709,10 @@ mod tests {
             IsolationGuarantee::ResourceLimits,
         ].into();
         let policy = HostIsolationPolicy {
-            provider_id: PROVIDER_ID.into(),
-            default_profile: ProfileReference { profile_id: PROFILE_ID.into(), profile_version: 1 },
+            provider_id: NATIVE_PROVIDER_ID.into(),
+            default_profile: ProfileReference { profile_id: NATIVE_PROFILE_ID.into(), profile_version: 1 },
             profiles: vec![HostIsolationProfile {
-                profile_id: PROFILE_ID.into(), profile_version: 1, strength: 10,
+                profile_id: NATIVE_PROFILE_ID.into(), profile_version: NATIVE_PROFILE_VERSION, strength: 10,
                 guarantees, budget: ResourceBudget {
                     cpu_time_millis: Some(5_000),
                     wall_time_millis: Some(5_000),
