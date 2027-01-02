@@ -46,6 +46,12 @@ const STDERR_LIMIT: usize = 16 * 1024;
 static NEXT_WORKSPACE_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TmpfsWorkspaceLimit {
+    pub max_bytes: u64,
+    pub max_files: u64,
+}
+
 pub struct NativeProviderConfig {
     pub executable: PathBuf,
     pub args: Vec<OsString>,
@@ -67,6 +73,10 @@ pub struct NativeProviderConfig {
     pub isolate_network: bool,
     /// Optional Linux PID namespace; the worker becomes PID 1 in its namespace.
     pub isolate_pid: bool,
+    /// Optional private mount namespace for each invocation.
+    pub isolate_mount_namespace: bool,
+    /// Optional per-invocation tmpfs workspace with kernel-enforced byte/inode ceilings.
+    pub tmpfs_workspace: Option<TmpfsWorkspaceLimit>,
 }
 
 impl NativeProviderConfig {
@@ -87,6 +97,8 @@ impl NativeProviderConfig {
             cpu_bandwidth: None,
             isolate_network: false,
             isolate_pid: false,
+            isolate_mount_namespace: false,
+            tmpfs_workspace: None,
         }
     }
 
@@ -139,6 +151,21 @@ impl NativeProviderConfig {
         self
     }
 
+    /// Give each invocation a private tmpfs workspace with kernel-enforced byte and inode quotas.
+    /// This also enables a private mount namespace and requires mount namespace privileges.
+    pub fn tmpfs_workspace(mut self, max_bytes: u64, max_files: u64) -> Self {
+        self.tmpfs_workspace = Some(TmpfsWorkspaceLimit { max_bytes, max_files });
+        self.isolate_mount_namespace = true;
+        self
+    }
+
+    /// Place each invocation in a private mount namespace with private propagation.
+    /// Requires permission to create Linux mount namespaces; startup fails closed otherwise.
+    pub fn isolate_mount_namespace(mut self, enabled: bool) -> Self {
+        self.isolate_mount_namespace = enabled;
+        self
+    }
+
     /// Place each worker in a fresh PID namespace. The worker becomes namespace PID 1.
     /// Requires permission to create Linux namespaces; startup fails closed otherwise.
     pub fn isolate_pid(mut self, enabled: bool) -> Self {
@@ -170,6 +197,8 @@ struct NativeInner {
     cpu_bandwidth: Option<CpuBandwidthLimit>,
     isolate_network: bool,
     isolate_pid: bool,
+    isolate_mount_namespace: bool,
+    tmpfs_workspace: Option<TmpfsWorkspaceLimit>,
 }
 
 pub struct NativeIsolationProvider {
@@ -320,6 +349,8 @@ impl NativeIsolationProvider {
                     if config.cpu_bandwidth.is_some() { "cgroup_v2_cpu_bandwidth_limit".into() } else { "rlimit_cpu_time_only".into() },
                     if config.isolate_network { "fresh_network_namespace_network_denied".into() } else { "supervisor_network_namespace_inherited".into() },
                     if config.isolate_pid { "fresh_pid_namespace".into() } else { "supervisor_pid_namespace_inherited".into() },
+                    if config.isolate_mount_namespace { "private_mount_namespace".into() } else { "supervisor_mount_namespace_inherited".into() },
+                    if config.tmpfs_workspace.is_some() { "per_invocation_tmpfs_byte_inode_quotas".into() } else { "host_filesystem_workspace".into() },
                 ].into(),
             };
             let inner = Arc::new(NativeInner {
@@ -334,6 +365,8 @@ impl NativeIsolationProvider {
                 cpu_bandwidth: config.cpu_bandwidth,
                 isolate_network: config.isolate_network,
                 isolate_pid: config.isolate_pid,
+                isolate_mount_namespace: config.isolate_mount_namespace,
+                tmpfs_workspace: config.tmpfs_workspace,
             });
             Ok(Self { inner, descriptor })
         }
@@ -473,6 +506,9 @@ fn execute_child(
     let cap_last_cap = inner.cap_last_cap;
     let isolate_network = inner.isolate_network;
     let isolate_pid = inner.isolate_pid;
+    let isolate_mount_namespace = inner.isolate_mount_namespace;
+    let tmpfs_workspace = inner.tmpfs_workspace;
+    let workspace_path = workspace.to_path_buf();
     let executable = inner.executable.clone();
     let args = inner.args.clone();
     let environment = inner.environment.clone();
@@ -495,6 +531,27 @@ fn execute_child(
                 enter_pid_namespace()
                     .map_err(|e| std::io::Error::new(e.kind(), format!("create isolated PID namespace: {e}")))?;
             }
+            if isolate_mount_namespace {
+                enter_private_mount_namespace()
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("create private mount namespace: {e}")))?;
+            }
+            if let Some(limit) = tmpfs_workspace {
+                mount_bounded_tmpfs(&workspace_path, limit)
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("mount bounded invocation tmpfs: {e}")))?;
+                let path = std::ffi::CString::new(workspace_path.as_os_str().as_encoded_bytes())
+                    .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "workspace path contains NUL"))?;
+                if libc::chdir(path.as_ptr()) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let fd = libc::open(path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC);
+                if fd < 0 { return Err(std::io::Error::last_os_error()); }
+                let result = apply_landlock(fd, &readonly);
+                libc::close(fd);
+                result.map_err(|e| std::io::Error::new(e.kind(), format!("Landlock setup on tmpfs: {e}")))?;
+            } else {
+                apply_landlock(workspace_fd, &readonly)
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("Landlock setup: {e}")))?;
+            }
             if isolate_network && libc::unshare(libc::CLONE_NEWNET) != 0 {
                 let error = std::io::Error::last_os_error();
                 return Err(std::io::Error::new(error.kind(), format!("create isolated network namespace: {error}")));
@@ -509,8 +566,6 @@ fn execute_child(
                 set_limit(libc::RLIMIT_NPROC, limit as libc::rlim_t)
                     .map_err(|e| std::io::Error::new(e.kind(), format!("RLIMIT_NPROC: {e}")))?;
             }
-            apply_landlock(workspace_fd, &readonly)
-                .map_err(|e| std::io::Error::new(e.kind(), format!("Landlock setup: {e}")))?;
             install_process_group_filter()
                 .map_err(|e| std::io::Error::new(e.kind(), format!("process-group seccomp filter: {e}")))?;
             if let Some(identity) = execution_identity {
@@ -581,6 +636,39 @@ fn execute_child(
         return Err(err("BRO_ISOLATION_WORKER_FAILED", format!("worker exited with {status}: {}", String::from_utf8_lossy(&stderr))));
     }
     Ok(ExecutionOutput { media_type: "application/octet-stream".into(), schema_version: 1, bytes: output })
+}
+
+#[cfg(target_os = "linux")]
+fn enter_private_mount_namespace() -> std::io::Result<()> {
+    if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // Prevent mount/unmount events in this invocation from propagating to
+    // the host or sibling namespaces.
+    if unsafe { libc::mount(std::ptr::null(), c"/".as_ptr(), std::ptr::null(),
+        (libc::MS_REC | libc::MS_PRIVATE) as libc::c_ulong, std::ptr::null()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn mount_bounded_tmpfs(workspace: &Path, limit: TmpfsWorkspaceLimit) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    if limit.max_bytes == 0 || limit.max_files == 0 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "tmpfs limits must be non-zero"));
+    }
+    let target = std::ffi::CString::new(workspace.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "workspace path contains NUL"))?;
+    let options = std::ffi::CString::new(format!(
+        "size={},nr_inodes={},mode=0700", limit.max_bytes, limit.max_files
+    )).expect("numeric tmpfs options contain no NUL");
+    if unsafe { libc::mount(c"tmpfs".as_ptr(), target.as_ptr(), c"tmpfs".as_ptr(),
+        (libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC) as libc::c_ulong,
+        options.as_ptr().cast()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -811,6 +899,9 @@ fn validate_config(config: &NativeProviderConfig) -> Result<(), IsolationError> 
     }
     #[cfg(target_os = "linux")]
     if let Some(limit) = config.cpu_bandwidth { limit.validate()?; }
+    if config.tmpfs_workspace.is_some_and(|limit| limit.max_bytes == 0 || limit.max_files == 0) {
+        return Err(err("BRO_ISOLATION_TMPFS_LIMIT_INVALID", "tmpfs byte and inode limits must both be non-zero"));
+    }
     #[cfg(target_os = "linux")]
     if config.cpu_bandwidth.is_some() && config.cgroup_parent.is_none() {
         return Err(err("BRO_ISOLATION_CGROUP_REQUIRED", "CPU bandwidth limits require a delegated cgroup v2 parent"));
