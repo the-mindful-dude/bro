@@ -928,6 +928,39 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn native_provider_rejects_non_cgroup_parent() {
+        let root = workspace();
+        let config = NativeProviderConfig::new("/bin/cat", &root).cgroup_parent(&root);
+        let error = NativeIsolationProvider::new(config).err().unwrap();
+        assert_eq!(error.code, "BRO_ISOLATION_CGROUP_V2_REQUIRED");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_provider_joins_and_cleans_live_delegated_cgroup() {
+        let Some(parent) = std::env::var_os("BRO_TEST_NATIVE_CGROUP_V2_PARENT") else { return; };
+        let root = workspace();
+        let provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/cat", &root).cgroup_parent(PathBuf::from(parent)),
+        ).unwrap();
+        let descriptor = provider.descriptor();
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let mut input = request(descriptor.platforms[0].id.clone());
+        input.budget.process_count = Some(8);
+        input.budget.thread_count = Some(8);
+        let output = prepared.session.execute(input.input).unwrap();
+        assert_eq!(output.bytes, b"bro-native-test");
+        let parent = std::env::var_os("BRO_TEST_NATIVE_CGROUP_V2_PARENT").unwrap();
+        let parent = fs::canonicalize(parent).unwrap();
+        assert!(!fs::read_dir(parent).unwrap().filter_map(Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().starts_with("bro-native-")));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn rejects_root_worker_identity() {
         let root = workspace();
         let config = NativeProviderConfig::new("/bin/cat", &root)
