@@ -13,6 +13,8 @@ members = [
     "crates/language",
     "crates/ir",
     "crates/isolation",
+    "crates/isolation-native",
+    "crates/isolation-native",
     "crates/provider",
     "crates/resource",
     "crates/sqlite-provider",

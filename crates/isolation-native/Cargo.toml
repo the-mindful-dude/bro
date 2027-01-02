@@ -1,0 +1,13 @@
+[package]
+name = "isolation-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "First-party Linux process isolation provider for Bro."
+repository = "https://github.com/the-mindful-dude/bro"
+keywords = ["isolation", "sandbox", "landlock", "linux"]
+categories = ["development-tools"]
+
+[dependencies]
+isolation = { path = "../isolation" }
+libc = "0.2"

@@ -91,3 +91,10 @@ Bro should not implement a mandatory scheduler, deployment system, durable workf
 A provider implements operations against one resource system. An engine chooses and applies execution policy. A provider is not an engine, and an engine is not required to use Bro's built-in provider registry.
 
 The filesystem provider adapter remains in the CLI application because it delegates to CLI command managers and report semantics. Low-level filesystem operations are isolated in bro-filesystem.
+
+
+## First-party native isolation provider
+
+The `isolation-native` crate implements the v1 provider contract on Linux. It starts a fresh process group for each invocation, installs Landlock before executing the configured worker, gives the worker a private per-invocation workspace, applies CPU/address-space limits and a monotonic wall deadline, bounds stdin/stdout/stderr handling, and kills the full process group on timeout or output overflow. The environment is cleared and rebuilt from host configuration.
+
+The provider requires Landlock ABI v1+ at construction and advertises only `ProcessBoundary`, `FilesystemConfinement`, and `ResourceLimits`. It does not claim network isolation, non-root identity, seccomp filtering, aggregate workspace quotas, or container/VM isolation. Workspace-byte budgets and sub-second CPU budgets are rejected rather than approximated. The worker protocol is serialized stdin/stdout; each invocation starts a new process and shares no process-local state.

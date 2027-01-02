@@ -1,0 +1,599 @@
+//! First-party Linux process isolation provider.
+//! Each invocation runs in a fresh process group with Landlock and bounded resources.
+
+use isolation::{
+    ExecutionOutput, IsolationError, IsolationGuarantee, IsolationProvider,
+    IsolationProviderDescriptor, IsolationRequest, IsolationSession, PlatformDescriptor,
+    PreparedIsolation, ResourceBudget, SerializedInput, ISOLATION_CONTRACT_MAJOR,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{Arc, atomic::{AtomicU64, Ordering}, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+const PROVIDER_ID: &str = "bro.native.linux";
+const PROFILE_ID: &str = "native-landlock-v1";
+const DEFAULT_CPU: Duration = Duration::from_secs(10);
+const DEFAULT_WALL: Duration = Duration::from_secs(15);
+const DEFAULT_MEMORY: u64 = 256 * 1024 * 1024;
+const DEFAULT_INPUT: u64 = 4 * 1024 * 1024;
+const DEFAULT_OUTPUT: u64 = 4 * 1024 * 1024;
+const STDERR_LIMIT: usize = 16 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct NativeProviderConfig {
+    pub executable: PathBuf,
+    pub args: Vec<OsString>,
+    pub environment: BTreeMap<OsString, OsString>,
+    pub workspace_root: PathBuf,
+    pub read_only_paths: Vec<PathBuf>,
+    pub max_cpu_time: Duration,
+    pub max_wall_time: Duration,
+    pub max_memory_bytes: u64,
+    pub max_input_bytes: u64,
+    pub max_output_bytes: u64,
+}
+
+impl NativeProviderConfig {
+    pub fn new(executable: impl Into<PathBuf>, workspace_root: impl Into<PathBuf>) -> Self {
+        Self {
+            executable: executable.into(),
+            args: Vec::new(),
+            environment: BTreeMap::new(),
+            workspace_root: workspace_root.into(),
+            read_only_paths: default_runtime_paths(),
+            max_cpu_time: DEFAULT_CPU,
+            max_wall_time: DEFAULT_WALL,
+            max_memory_bytes: DEFAULT_MEMORY,
+            max_input_bytes: DEFAULT_INPUT,
+            max_output_bytes: DEFAULT_OUTPUT,
+        }
+    }
+
+    pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
+        self.args.push(arg.into());
+        self
+    }
+
+    pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.environment.insert(key.into(), value.into());
+        self
+    }
+
+    pub fn allow_read_only_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.read_only_paths.push(path.into());
+        self
+    }
+
+    pub fn limits(
+        mut self, cpu_time: Duration, wall_time: Duration,
+        memory_bytes: u64, input_bytes: u64, output_bytes: u64,
+    ) -> Self {
+        self.max_cpu_time = cpu_time;
+        self.max_wall_time = wall_time;
+        self.max_memory_bytes = memory_bytes;
+        self.max_input_bytes = input_bytes;
+        self.max_output_bytes = output_bytes;
+        self
+    }
+}
+
+struct ReadOnlyHandle {
+    _file: File,
+    fd: i32,
+    allowed_access: u64,
+}
+
+struct NativeInner {
+    executable: PathBuf,
+    args: Vec<OsString>,
+    environment: BTreeMap<OsString, OsString>,
+    workspace_root: PathBuf,
+    read_only: Vec<ReadOnlyHandle>,
+    max_cpu_time: Duration,
+    max_wall_time: Duration,
+    max_memory_bytes: u64,
+    max_input_bytes: u64,
+    max_output_bytes: u64,
+    sequence: AtomicU64,
+}
+
+pub struct NativeIsolationProvider {
+    inner: Arc<NativeInner>,
+    descriptor: IsolationProviderDescriptor,
+}
+
+impl NativeIsolationProvider {
+    /// Probes Landlock and validates all host-owned paths before registration.
+    pub fn new(config: NativeProviderConfig) -> Result<Self, IsolationError> {
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = config;
+            return Err(err("BRO_ISOLATION_NATIVE_UNSUPPORTED", "native provider currently supports Linux only"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            validate_config(&config)?;
+            if landlock_abi_version()? < 1 {
+                return Err(err("BRO_ISOLATION_LANDLOCK_UNAVAILABLE", "Linux Landlock ABI v1 or newer is required"));
+            }
+            let executable = fs::canonicalize(&config.executable)
+                .map_err(|e| err("BRO_ISOLATION_EXECUTABLE_INVALID", e.to_string()))?;
+            if !fs::metadata(&executable).map_err(|e| err("BRO_ISOLATION_EXECUTABLE_INVALID", e.to_string()))?.is_file() {
+                return Err(err("BRO_ISOLATION_EXECUTABLE_INVALID", "worker executable must be a regular file"));
+            }
+
+            fs::create_dir_all(&config.workspace_root)
+                .map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+            let workspace_root = fs::canonicalize(&config.workspace_root)
+                .map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+            if workspace_root == Path::new("/") {
+                return Err(err("BRO_ISOLATION_WORKSPACE_INVALID", "workspace root cannot be /"));
+            }
+            use std::os::unix::fs::{MetadataExt, PermissionsExt, OpenOptionsExt};
+            let metadata = fs::metadata(&workspace_root)
+                .map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+            if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
+                return Err(err("BRO_ISOLATION_WORKSPACE_INVALID", "workspace root must be owned by the supervising effective UID"));
+            }
+            if metadata.permissions().mode() & 0o077 != 0 {
+                fs::set_permissions(&workspace_root, fs::Permissions::from_mode(0o700))
+                    .map_err(|e| err("BRO_ISOLATION_WORKSPACE_INVALID", e.to_string()))?;
+            }
+
+            let mut paths = config.read_only_paths.clone();
+            if let Some(parent) = executable.parent() { paths.push(parent.to_path_buf()); }
+            let mut seen = BTreeSet::new();
+            let mut read_only = Vec::new();
+            for path in paths {
+                if !path.exists() { continue; }
+                let canonical = fs::canonicalize(&path)
+                    .map_err(|e| err("BRO_ISOLATION_READ_PATH_INVALID", format!("{}: {e}", path.display())))?;
+                if canonical == Path::new("/") || !seen.insert(canonical.clone()) { continue; }
+                let metadata = fs::metadata(&canonical)
+                    .map_err(|e| err("BRO_ISOLATION_READ_PATH_INVALID", e.to_string()))?;
+                let allowed_access = if metadata.is_dir() {
+                    LANDLOCK_EXECUTE | LANDLOCK_READ_FILE | LANDLOCK_READ_DIR
+                } else if canonical == Path::new("/dev/null") {
+                    LANDLOCK_READ_FILE | LANDLOCK_WRITE_FILE
+                } else {
+                    LANDLOCK_READ_FILE
+                };
+                let file = OpenOptions::new().read(true)
+                    .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
+                    .open(&canonical)
+                    .map_err(|e| err("BRO_ISOLATION_READ_PATH_INVALID", e.to_string()))?;
+                use std::os::fd::AsRawFd;
+                read_only.push(ReadOnlyHandle { fd: file.as_raw_fd(), _file: file, allowed_access });
+            }
+
+            let descriptor = IsolationProviderDescriptor {
+                provider_id: PROVIDER_ID.into(),
+                provider_version: env!("CARGO_PKG_VERSION").into(),
+                contract_major: ISOLATION_CONTRACT_MAJOR,
+                platforms: vec![PlatformDescriptor {
+                    id: format!("linux-{}", std::env::consts::ARCH),
+                    minimum_runtime_version: Some("Linux with Landlock ABI v1+".into()),
+                }],
+                profiles: vec![isolation::IsolationProfileDescriptor {
+                    profile_id: PROFILE_ID.into(), profile_version: 1,
+                    guarantees: [
+                        IsolationGuarantee::ProcessBoundary,
+                        IsolationGuarantee::FilesystemConfinement,
+                        IsolationGuarantee::ResourceLimits,
+                    ].into(),
+                }],
+                features: [
+                    "fresh_process_per_invocation".into(),
+                    "process_group_cleanup".into(),
+                    "landlock_filesystem_confinement".into(),
+                    "rlimit_cpu".into(),
+                    "rlimit_address_space".into(),
+                    "monotonic_wall_deadline".into(),
+                    "bounded_stdio".into(),
+                    "private_per_invocation_workspace".into(),
+                ].into(),
+            };
+            let inner = Arc::new(NativeInner {
+                executable, args: config.args, environment: config.environment,
+                workspace_root, read_only,
+                max_cpu_time: config.max_cpu_time, max_wall_time: config.max_wall_time,
+                max_memory_bytes: config.max_memory_bytes, max_input_bytes: config.max_input_bytes,
+                max_output_bytes: config.max_output_bytes, sequence: AtomicU64::new(1),
+            });
+            Ok(Self { inner, descriptor })
+        }
+    }
+}
+
+impl IsolationProvider for NativeIsolationProvider {
+    fn descriptor(&self) -> IsolationProviderDescriptor { self.descriptor.clone() }
+
+    fn prepare(&self, request: &IsolationRequest) -> Result<PreparedIsolation, IsolationError> {
+        request.validate()?;
+        if request.requirement.profile_id != PROFILE_ID || request.requirement.profile_version != 1 {
+            return Err(err("BRO_ISOLATION_PROFILE_UNSUPPORTED", "native provider supports native-landlock-v1 profile version 1"));
+        }
+        if request.budget.workspace_bytes.is_some()
+            || request.budget.cpu_time_millis.is_some_and(|v| v % 1000 != 0)
+            || (unsafe { libc::geteuid() } == 0
+                && (request.budget.process_count.is_some() || request.budget.thread_count.is_some())) {
+            return Err(err("BRO_ISOLATION_BUDGET_UNSUPPORTED", "workspace quotas, sub-second CPU quotas, and root process-count quotas cannot be enforced precisely"));
+        }
+        Ok(PreparedIsolation {
+            guarantees: [
+                IsolationGuarantee::ProcessBoundary,
+                IsolationGuarantee::FilesystemConfinement,
+                IsolationGuarantee::ResourceLimits,
+            ].into(),
+            session: Box::new(NativeSession {
+                inner: self.inner.clone(), budget: request.budget.clone(),
+                terminated: false, cancelled: false,
+            }),
+        })
+    }
+}
+
+struct NativeSession {
+    inner: Arc<NativeInner>,
+    budget: ResourceBudget,
+    terminated: bool,
+    cancelled: bool,
+}
+
+impl IsolationSession for NativeSession {
+    fn execute(&mut self, input: SerializedInput) -> Result<ExecutionOutput, IsolationError> {
+        if self.terminated { return Err(err("BRO_ISOLATION_SESSION_TERMINATED", "session has been terminated")); }
+        if self.cancelled { return Err(err("BRO_ISOLATION_SESSION_CANCELLED", "session has been cancelled")); }
+        input.validate()?;
+        let input_limit = effective_limit(self.inner.max_input_bytes, self.budget.input_bytes);
+        if input.bytes.len() as u64 > input_limit {
+            return Err(err("BRO_ISOLATION_INPUT_LIMIT", "input exceeds the configured native provider limit"));
+        }
+        let id = self.inner.sequence.fetch_add(1, Ordering::Relaxed);
+        let workspace = self.inner.workspace_root.join(format!("run-{id}"));
+        fs::create_dir(&workspace).map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+        #[cfg(target_os = "linux")]
+        let result = execute_child(&self.inner, &self.budget, &workspace, input);
+        #[cfg(not(target_os = "linux"))]
+        let result: Result<ExecutionOutput, IsolationError> = Err(err("BRO_ISOLATION_NATIVE_UNSUPPORTED", "Linux only"));
+        let cleanup = fs::remove_dir_all(&workspace)
+            .map_err(|e| err("BRO_ISOLATION_WORKSPACE_CLEANUP_FAILED", e.to_string()));
+        match (result, cleanup) {
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+            (Ok(output), Ok(())) => Ok(output),
+        }
+    }
+
+    fn cancel(&mut self) -> Result<(), IsolationError> {
+        if !self.terminated { self.cancelled = true; }
+        Ok(())
+    }
+
+    fn terminate(&mut self) -> Result<(), IsolationError> {
+        self.terminated = true;
+        self.cancelled = true;
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn execute_child(
+    inner: &NativeInner, budget: &ResourceBudget, workspace: &Path, input: SerializedInput,
+) -> Result<ExecutionOutput, IsolationError> {
+    use std::{os::fd::AsRawFd, os::unix::process::CommandExt};
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let workspace_file = OpenOptions::new().read(true)
+        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
+        .open(workspace).map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+    let workspace_fd = workspace_file.as_raw_fd();
+    let readonly: Vec<(i32, u64)> = inner.read_only.iter().map(|r| (r.fd, r.allowed_access)).collect();
+
+    let cpu_seconds = budget.cpu_time_millis.map(|v| v / 1000)
+        .unwrap_or(inner.max_cpu_time.as_secs()).min(inner.max_cpu_time.as_secs()).max(1);
+    let memory = budget.memory_bytes.map_or(inner.max_memory_bytes, |v| v.min(inner.max_memory_bytes));
+    let wall_time = budget.wall_time_millis.map_or(inner.max_wall_time, |v| inner.max_wall_time.min(Duration::from_millis(v)));
+    let output_limit = effective_limit(inner.max_output_bytes, budget.output_bytes);
+    let process_limit = match (budget.process_count, budget.thread_count) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => None,
+    };
+
+    let executable = inner.executable.clone();
+    let args = inner.args.clone();
+    let environment = inner.environment.clone();
+    let mut command = Command::new(&executable);
+    command.args(&args).env_clear().current_dir(workspace)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for (key, value) in environment { command.env(key, value); }
+    command.env("HOME", workspace).env("TMPDIR", workspace).env("TMP", workspace);
+
+    // SAFETY: pre_exec only performs libc/syscall operations; all path handles
+    // remain owned by the parent until spawn returns.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setsid() != 0 { return Err(std::io::Error::last_os_error()); }
+            set_limit(libc::RLIMIT_CPU, cpu_seconds as libc::rlim_t)?;
+            set_limit(libc::RLIMIT_AS, memory as libc::rlim_t)?;
+            set_limit(libc::RLIMIT_CORE, 0)?;
+            if let Some(limit) = process_limit {
+                set_limit(libc::RLIMIT_NPROC, limit as libc::rlim_t)?;
+            }
+            apply_landlock(workspace_fd, &readonly)?;
+            Ok(())
+        });
+    }
+
+    let mut child = command.spawn().map_err(|e| err("BRO_ISOLATION_PROCESS_START_FAILED", e.to_string()))?;
+    let pid = child.id() as i32;
+    let stdin = child.stdin.take().ok_or_else(|| err("BRO_ISOLATION_IO_FAILED", "child stdin unavailable"))?;
+    let stdout = child.stdout.take().ok_or_else(|| err("BRO_ISOLATION_IO_FAILED", "child stdout unavailable"))?;
+    let stderr = child.stderr.take().ok_or_else(|| err("BRO_ISOLATION_IO_FAILED", "child stderr unavailable"))?;
+
+    let input_bytes = input.bytes;
+    let writer = thread::spawn(move || { let mut stdin = stdin; let _ = stdin.write_all(&input_bytes); });
+    let (overflow_tx, overflow_rx) = mpsc::channel();
+    let reader = thread::spawn(move || read_capped(stdout, output_limit as usize, Some(overflow_tx)));
+    let stderr_reader = thread::spawn(move || read_capped(stderr, STDERR_LIMIT, None));
+
+    let started = Instant::now();
+    let mut timed_out = false;
+    let mut overflowed = false;
+    let status = loop {
+        if started.elapsed() >= wall_time {
+            timed_out = true;
+            kill_group(&mut child, pid);
+            break child.wait().map_err(|e| err("BRO_ISOLATION_WAIT_FAILED", e.to_string()))?;
+        }
+        if overflow_rx.try_recv().is_ok() {
+            overflowed = true;
+            kill_group(&mut child, pid);
+            break child.wait().map_err(|e| err("BRO_ISOLATION_WAIT_FAILED", e.to_string()))?;
+        }
+        if let Some(status) = child.try_wait().map_err(|e| err("BRO_ISOLATION_WAIT_FAILED", e.to_string()))? {
+            // Kill any descendants that outlive the worker; they share its session group.
+            unsafe { libc::kill(-pid, libc::SIGKILL); }
+            break status;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    let _ = writer.join();
+    let (output, output_overflow) = reader.join().unwrap_or_else(|_| (Vec::new(), true));
+    let (stderr, _) = stderr_reader.join().unwrap_or_else(|_| (Vec::new(), false));
+    if timed_out { return Err(err("BRO_ISOLATION_WALL_TIMEOUT", "worker exceeded its wall-clock deadline")); }
+    if overflowed || output_overflow { return Err(err("BRO_ISOLATION_OUTPUT_LIMIT", "worker exceeded stdout budget and was terminated")); }
+    if !status.success() {
+        return Err(err("BRO_ISOLATION_WORKER_FAILED", format!("worker exited with {status}: {}", String::from_utf8_lossy(&stderr))));
+    }
+    Ok(ExecutionOutput { media_type: "application/octet-stream".into(), schema_version: 1, bytes: output })
+}
+
+#[cfg(target_os = "linux")]
+fn read_capped<R: Read>(mut reader: R, limit: usize, overflow_tx: Option<mpsc::Sender<()>>) -> (Vec<u8>, bool) {
+    let mut output = Vec::with_capacity(limit.min(64 * 1024));
+    let mut buffer = [0u8; 8192];
+    let mut overflow = false;
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => {
+                let remaining = limit.saturating_sub(output.len());
+                output.extend_from_slice(&buffer[..count.min(remaining)]);
+                if count > remaining && !overflow {
+                    overflow = true;
+                    if let Some(tx) = &overflow_tx { let _ = tx.send(()); }
+                }
+            }
+        }
+    }
+    (output, overflow)
+}
+
+#[cfg(target_os = "linux")]
+fn kill_group(child: &mut Child, pid: i32) {
+    unsafe { libc::kill(-pid, libc::SIGKILL); }
+    let _ = child.kill();
+}
+
+#[cfg(target_os = "linux")]
+fn set_limit(resource: libc::__rlimit_resource_t, value: libc::rlim_t) -> std::io::Result<()> {
+    let limit = libc::rlimit { rlim_cur: value, rlim_max: value };
+    if unsafe { libc::setrlimit(resource, &limit) } != 0 {
+        Err(std::io::Error::last_os_error())
+    } else { Ok(()) }
+}
+
+#[cfg(target_os = "linux")]
+fn apply_landlock(workspace_fd: i32, readonly: &[(i32, u64)]) -> std::io::Result<()> {
+    use std::mem::size_of;
+    #[repr(C)] struct RulesetAttr { handled_access_fs: u64 }
+    #[repr(C)] struct PathBeneathAttr { allowed_access: u64, parent_fd: i32 }
+    let abi = unsafe { libc::syscall(444, std::ptr::null::<u8>(), 0usize, 1u32) };
+    if abi < 1 { return Err(std::io::Error::last_os_error()); }
+    let mut handled = (1u64 << 13) - 1;
+    if abi >= 2 { handled |= 1u64 << 13; }
+    if abi >= 3 { handled |= 1u64 << 14; }
+    if abi >= 5 { handled |= 1u64 << 15; }
+    let attr = RulesetAttr { handled_access_fs: handled };
+    let ruleset = unsafe { libc::syscall(444, &attr as *const RulesetAttr, size_of::<RulesetAttr>(), 0u32) as i32 };
+    if ruleset < 0 { return Err(std::io::Error::last_os_error()); }
+    let result = (|| {
+        for (fd, allowed_access) in readonly {
+            let rule = PathBeneathAttr { allowed_access: *allowed_access, parent_fd: *fd };
+            if unsafe { libc::syscall(445, ruleset, 1u32, &rule as *const PathBeneathAttr, 0u32) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        let rule = PathBeneathAttr { allowed_access: handled, parent_fd: workspace_fd };
+        if unsafe { libc::syscall(445, ruleset, 1u32, &rule as *const PathBeneathAttr, 0u32) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if unsafe { libc::syscall(446, ruleset, 0u32) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    })();
+    unsafe { libc::close(ruleset); }
+    result
+}
+
+#[cfg(target_os = "linux")]
+fn landlock_abi_version() -> Result<i32, IsolationError> {
+    let result = unsafe { libc::syscall(444, std::ptr::null::<u8>(), 0usize, 1u32) };
+    if result < 0 { Err(err("BRO_ISOLATION_LANDLOCK_UNAVAILABLE", std::io::Error::last_os_error().to_string())) }
+    else { Ok(result as i32) }
+}
+
+#[cfg(target_os = "linux")]
+const LANDLOCK_EXECUTE: u64 = 1 << 0;
+#[cfg(target_os = "linux")]
+const LANDLOCK_WRITE_FILE: u64 = 1 << 1;
+#[cfg(target_os = "linux")]
+const LANDLOCK_READ_FILE: u64 = 1 << 2;
+#[cfg(target_os = "linux")]
+const LANDLOCK_READ_DIR: u64 = 1 << 3;
+
+fn default_runtime_paths() -> Vec<PathBuf> {
+    [
+        "/usr", "/bin", "/sbin", "/lib", "/lib64",
+        "/etc/ld.so.cache", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group",
+        "/etc/hosts", "/etc/resolv.conf", "/etc/ssl/certs",
+        "/dev/null", "/dev/urandom", "/dev/random",
+    ].into_iter().map(PathBuf::from).collect()
+}
+
+fn validate_config(config: &NativeProviderConfig) -> Result<(), IsolationError> {
+    if !config.executable.is_absolute() {
+        return Err(err("BRO_ISOLATION_EXECUTABLE_INVALID", "worker executable must be an absolute path"));
+    }
+    if config.max_cpu_time.is_zero() || config.max_cpu_time.subsec_nanos() != 0
+        || config.max_wall_time.is_zero() || config.max_memory_bytes == 0
+        || config.max_input_bytes == 0 || config.max_output_bytes == 0 {
+        return Err(err("BRO_ISOLATION_CONFIG_INVALID", "limits must be non-zero and CPU time must use whole seconds"));
+    }
+    for (key, value) in &config.environment {
+        if key.is_empty() || key.to_string_lossy().contains('=')
+            || key.as_os_str().as_encoded_bytes().contains(&0)
+            || value.as_os_str().as_encoded_bytes().contains(&0) {
+            return Err(err("BRO_ISOLATION_ENV_INVALID", "environment entries must not contain NUL; keys cannot contain '='"));
+        }
+    }
+    Ok(())
+}
+
+fn effective_limit(provider: u64, request: Option<u64>) -> u64 {
+    request.map_or(provider, |limit| limit.min(provider))
+}
+
+fn err(code: &str, message: impl Into<String>) -> IsolationError {
+    IsolationError::new(code, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use isolation::{IsolationRequirement, ResourceBudget};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn workspace() -> PathBuf {
+        let id = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("bro-native-isolation-{}-{id}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn request(platform: String) -> IsolationRequest {
+        IsolationRequest {
+            execution_id: "native-test".into(), platform_id: platform,
+            requirement: IsolationRequirement {
+                profile_id: PROFILE_ID.into(), profile_version: 1,
+                required_guarantees: [
+                    IsolationGuarantee::ProcessBoundary,
+                    IsolationGuarantee::FilesystemConfinement,
+                    IsolationGuarantee::ResourceLimits,
+                ].into(),
+            },
+            budget: ResourceBudget::default(),
+            input: SerializedInput {
+                media_type: "application/octet-stream".into(), schema_version: 1,
+                bytes: b"bro-native-test".to_vec(),
+            },
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_provider_executes_real_child_with_landlock_and_cleans_workspace() {
+        let root = workspace();
+        let provider = NativeIsolationProvider::new(NativeProviderConfig::new("/bin/cat", &root)).unwrap();
+        let descriptor = provider.descriptor();
+        assert_eq!(descriptor.provider_id, PROVIDER_ID);
+        assert!(descriptor.profiles[0].guarantees.contains(&IsolationGuarantee::FilesystemConfinement));
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let input = request(descriptor.platforms[0].id.clone()).input;
+        let output = prepared.session.execute(input).unwrap();
+        assert_eq!(output.bytes, b"bro-native-test");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_provider_kills_worker_on_output_overflow() {
+        let root = workspace();
+        let provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/usr/bin/printf", &root).arg("0123456789")
+                .limits(DEFAULT_CPU, DEFAULT_WALL, DEFAULT_MEMORY, DEFAULT_INPUT, 4),
+        ).unwrap();
+        let descriptor = provider.descriptor();
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let error = prepared.session.execute(request(descriptor.platforms[0].id).input).unwrap_err();
+        assert_eq!(error.code, "BRO_ISOLATION_OUTPUT_LIMIT");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_provider_enforces_wall_deadline_and_cleans_workspace() {
+        let root = workspace();
+        let provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/sleep", &root).arg("2")
+                .limits(DEFAULT_CPU, Duration::from_millis(100), DEFAULT_MEMORY, DEFAULT_INPUT, DEFAULT_OUTPUT),
+        ).unwrap();
+        let descriptor = provider.descriptor();
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let error = prepared.session.execute(request(descriptor.platforms[0].id).input).unwrap_err();
+        assert_eq!(error.code, "BRO_ISOLATION_WALL_TIMEOUT");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_subsecond_cpu_budget_instead_of_rounding_it_up() {
+        let root = workspace();
+        let config = NativeProviderConfig::new("/bin/cat", &root);
+        #[cfg(target_os = "linux")]
+        {
+            let provider = NativeIsolationProvider::new(config).unwrap();
+            let descriptor = provider.descriptor();
+            let mut req = request(descriptor.platforms[0].id.clone());
+            req.budget.cpu_time_millis = Some(500);
+            assert_eq!(provider.prepare(&req).unwrap_err().code, "BRO_ISOLATION_BUDGET_UNSUPPORTED");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+}
