@@ -228,7 +228,7 @@ impl NativeIsolationProvider {
                 read_only.push(ReadOnlyHandle { fd: file.as_raw_fd(), _file: file, allowed_access });
             }
 
-            let cap_last_cap = read_cap_last_cap()?;
+            let cap_last_cap = if config.execution_identity.is_some() { read_cap_last_cap()? } else { 0 };
             let descriptor = IsolationProviderDescriptor {
                 provider_id: NATIVE_PROVIDER_ID.into(),
                 provider_version: env!("CARGO_PKG_VERSION").into(),
@@ -283,7 +283,7 @@ impl IsolationProvider for NativeIsolationProvider {
         }
         if request.budget.workspace_bytes.is_some()
             || request.budget.cpu_time_millis.is_some_and(|v| v % 1000 != 0)
-            || (unsafe { libc::geteuid() } == 0
+            || (unsafe { libc::geteuid() } == 0 && self.inner.execution_identity.is_none()
                 && (request.budget.process_count.is_some() || request.budget.thread_count.is_some())) {
             return Err(err("BRO_ISOLATION_BUDGET_UNSUPPORTED", "workspace quotas, sub-second CPU quotas, and root process-count quotas cannot be enforced precisely"));
         }
@@ -327,6 +327,7 @@ impl IsolationSession for NativeSession {
         let id = NEXT_WORKSPACE_ID.fetch_add(1, Ordering::Relaxed);
         let workspace = self.inner.workspace_root.join(format!("run-{}-{id}", std::process::id()));
         fs::create_dir(&workspace).map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+        let _workspace_guard = WorkspaceGuard(workspace.clone());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -342,7 +343,6 @@ impl IsolationSession for NativeSession {
                 }
             }
         }
-        let _workspace_guard = WorkspaceGuard(workspace.clone());
         #[cfg(target_os = "linux")]
         let result = execute_child(&self.inner, &self.budget, &workspace, input);
         #[cfg(not(target_os = "linux"))]
@@ -847,6 +847,53 @@ mod tests {
         }).unwrap();
         assert_eq!(output.bytes, b"registry-roundtrip");
         assert!(prepared.guarantees.contains(&IsolationGuarantee::FilesystemConfinement));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rejects_root_worker_identity() {
+        let root = workspace();
+        let config = NativeProviderConfig::new("/bin/cat", &root)
+            .execution_identity(ProviderExecutionIdentity::new(0, 1000));
+        let error = NativeIsolationProvider::new(config).err().unwrap();
+        assert_eq!(error.code, "BRO_ISOLATION_IDENTITY_INVALID");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn distinct_identity_requires_root_supervisor() {
+        if unsafe { libc::geteuid() } == 0 { return; }
+        let root = workspace();
+        let config = NativeProviderConfig::new("/bin/cat", &root)
+            .execution_identity(ProviderExecutionIdentity::new(65534, 65534));
+        let error = NativeIsolationProvider::new(config).err().unwrap();
+        assert_eq!(error.code, "BRO_ISOLATION_IDENTITY_UNAVAILABLE");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn privileged_worker_runs_with_dedicated_identity_and_empty_capability_authority() {
+        if unsafe { libc::geteuid() } != 0 { return; }
+        let root = workspace();
+        let config = NativeProviderConfig::new("/bin/sh", &root)
+            .arg("-c")
+            .arg("id -u; id -g; grep '^CapBnd:' /proc/self/status; grep '^CapEff:' /proc/self/status")
+            .allow_read_only_path("/proc")
+            .execution_identity(ProviderExecutionIdentity::new(65534, 65534));
+        let provider = NativeIsolationProvider::new(config).unwrap();
+        let descriptor = provider.descriptor();
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let output = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap();
+        let output = String::from_utf8(output.bytes).unwrap();
+        let lines: Vec<_> = output.lines().collect();
+        assert_eq!(lines[0], "65534");
+        assert_eq!(lines[1], "65534");
+        assert!(lines[2].ends_with("0000000000000000"), "CapBnd was not cleared: {output}");
+        assert!(lines[3].ends_with("0000000000000000"), "CapEff was not cleared: {output}");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }
