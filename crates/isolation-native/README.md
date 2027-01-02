@@ -7,7 +7,7 @@ This crate implements Bro's isolation contract with a fresh Linux process group 
 - Linux Landlock filesystem policy, installed before the worker executes.
 - Read/execute access to an explicit runtime allowlist; full access only to a private per-invocation workspace.
 - `no_new_privs`, CPU-time and address-space rlimits, and a monotonic wall-clock deadline.
-- Bounded stdin/stdout/stderr handling; stdout overflow and timeout kill the complete process group.
+- Bounded stdin/stdout/stderr handling; stdout overflow and timeout kill the complete process group, and kill the cgroup when cgroup v2 is configured.
 - Cleared environment with only host-configured variables plus per-invocation HOME/TMPDIR.
 - Per-invocation workspace cleanup after success or failure.
 
@@ -24,7 +24,7 @@ The worker receives serialized bytes on stdin and returns bytes on stdout. Stder
 
 A host may opt into `ProviderExecutionIdentity` with a non-root UID/GID. This requires a root supervisor with effective `CAP_SETGID`, `CAP_SETUID`, and `CAP_SETPCAP`; the provider checks these capabilities before modifying its workspace or accepting work. The workspace root and each invocation directory are assigned to the worker identity and kept private. Before the worker executes, the child clears ambient capabilities, drops every capability from its bounding set, clears supplementary groups by default, applies the configured GID and UID, then explicitly clears effective, permitted, and inheritable capability sets. The provider advertises `NonRootIdentity` only when this mode is configured. Any failed transition aborts process startup.
 
-Identity isolation is opt-in. Without it, workers inherit the host supervisor's UID/GID and capability context (subject to the existing Landlock, seccomp, and rlimit controls). Do not run sensitive host workloads under the same service identity as Bro. The dedicated-identity mode does not provide user namespaces, mount/PID namespaces, cgroup aggregate quotas, or network isolation. It is not a substitute for a container or microVM boundary.
+Identity isolation is opt-in. Without it, workers inherit the host supervisor's UID/GID and capability context (subject to the existing Landlock, seccomp, and rlimit controls). Do not run sensitive host workloads under the same service identity as Bro. The dedicated-identity mode does not provide user namespaces, mount/PID namespaces, or network isolation. Aggregate memory and task limits are a separate optional cgroup v2 policy configured with `cgroup_parent`; identity dropping alone is not a substitute for a container or microVM boundary.
 
 
 Example host configuration:
@@ -52,6 +52,6 @@ let provider = NativeIsolationProvider::new(
 )?;
 ```
 
-The parent must be a cgroup v2 directory with the memory controller enabled in `cgroup.subtree_control`. The provider creates a fresh cgroup for every invocation, sets `memory.max`, disables swap for that cgroup, enables group OOM handling, and joins the child before exec. If the request includes `process_count` or `thread_count`, the pids controller must also be enabled and `pids.max` is set to the stricter requested limit. The provider kills and waits for the entire cgroup to become unpopulated before removing it. It never enables controllers or changes the delegated parent on the host's behalf.
+The parent must be a cgroup v2 directory with the memory controller enabled in `cgroup.subtree_control`. The provider creates a fresh cgroup for every invocation, sets `memory.max`, disables swap for that cgroup, enables group OOM handling, and joins the child before exec. If the request includes `process_count` or `thread_count`, the pids controller must also be enabled and `pids.max` is set to the stricter requested limit. The provider kills and waits for the entire cgroup to become unpopulated before removing it. It never enables controllers or changes the delegated parent on the host's behalf. The live kernel integration test is opt-in through `BRO_TEST_NATIVE_CGROUP_V2_PARENT`; ordinary CI without a delegated parent tests controller preflight and pre-exec membership primitives, not kernel quota exhaustion.
 
 If no cgroup parent is configured, the provider retains its per-process rlimit behavior; it does not claim aggregate process-tree memory enforcement.
