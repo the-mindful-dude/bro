@@ -431,6 +431,8 @@ fn execute_child(
                     let error = std::io::Error::last_os_error();
                     return Err(std::io::Error::new(error.kind(), format!("setuid: {error}")));
                 }
+                clear_process_capabilities()
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("clear effective/permitted/inheritable capabilities: {e}")))?;
             }
             Ok(())
         });
@@ -531,6 +533,21 @@ fn read_cap_last_cap() -> Result<u32, IsolationError> {
         .map_err(|e| err("BRO_ISOLATION_CAPABILITY_PROBE_FAILED", e.to_string()))?;
     value.trim().parse::<u32>()
         .map_err(|e| err("BRO_ISOLATION_CAPABILITY_PROBE_FAILED", e.to_string()))
+}
+
+#[cfg(target_os = "linux")]
+fn clear_process_capabilities() -> std::io::Result<()> {
+    #[repr(C)]
+    struct CapHeader { version: u32, pid: i32 }
+    #[repr(C)]
+    struct CapData { effective: u32, permitted: u32, inheritable: u32 }
+    const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+    let header = CapHeader { version: LINUX_CAPABILITY_VERSION_3, pid: 0 };
+    let data = [CapData { effective: 0, permitted: 0, inheritable: 0 }; 2];
+    if unsafe { libc::syscall(libc::SYS_capset, &header as *const CapHeader, data.as_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -912,7 +929,7 @@ mod tests {
         let root = workspace();
         let config = NativeProviderConfig::new("/bin/sh", &root)
             .arg("-c")
-            .arg("id -u; id -g; grep '^CapBnd:' /proc/self/status; grep '^CapEff:' /proc/self/status")
+            .arg("id -u; id -g; grep '^CapBnd:' /proc/self/status; grep '^CapEff:' /proc/self/status; grep '^CapPrm:' /proc/self/status; grep '^CapInh:' /proc/self/status")
             .allow_read_only_path("/proc")
             .execution_identity(ProviderExecutionIdentity::new(65534, 65534));
         let provider = NativeIsolationProvider::new(config).unwrap();
@@ -925,6 +942,8 @@ mod tests {
         assert_eq!(lines[1], "65534");
         assert!(lines[2].ends_with("0000000000000000"), "CapBnd was not cleared: {output}");
         assert!(lines[3].ends_with("0000000000000000"), "CapEff was not cleared: {output}");
+        assert!(lines[4].ends_with("0000000000000000"), "CapPrm was not cleared: {output}");
+        assert!(lines[5].ends_with("0000000000000000"), "CapInh was not cleared: {output}");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }
