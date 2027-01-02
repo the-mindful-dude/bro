@@ -578,7 +578,7 @@ mod tests {
         ).unwrap();
         let descriptor = provider.descriptor();
         let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
-        let error = prepared.session.execute(request(descriptor.platforms[0].id).input).unwrap_err();
+        let error = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap_err();
         assert_eq!(error.code, "BRO_ISOLATION_OUTPUT_LIMIT");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
