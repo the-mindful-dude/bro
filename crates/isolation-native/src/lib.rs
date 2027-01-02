@@ -491,6 +491,7 @@ fn install_process_group_filter() -> std::io::Result<()> {
     {
         const BPF_LD_W_ABS: u16 = 0x20;
         const BPF_JMP_JEQ_K: u16 = 0x15;
+        const BPF_ALU_AND_K: u16 = 0x54;
         const BPF_RET_K: u16 = 0x06;
         const RET_KILL_PROCESS: u32 = 0x8000_0000;
         const RET_ERRNO: u32 = 0x0005_0000;
@@ -500,6 +501,8 @@ fn install_process_group_filter() -> std::io::Result<()> {
             libc::sock_filter { code: BPF_JMP_JEQ_K, jt: 1, jf: 0, k: AUDIT_ARCH },
             libc::sock_filter { code: BPF_RET_K, jt: 0, jf: 0, k: RET_KILL_PROCESS },
             libc::sock_filter { code: BPF_LD_W_ABS, jt: 0, jf: 0, k: 0 },
+            // Strip the x32 syscall-number bit so compatibility ABI calls cannot bypass the deny rules.
+            libc::sock_filter { code: BPF_ALU_AND_K, jt: 0, jf: 0, k: 0x3fff_ffff },
             libc::sock_filter { code: BPF_JMP_JEQ_K, jt: 0, jf: 1, k: libc::SYS_setpgid as u32 },
             libc::sock_filter { code: BPF_RET_K, jt: 0, jf: 0, k: RET_ERRNO | libc::EPERM as u32 },
             libc::sock_filter { code: BPF_JMP_JEQ_K, jt: 0, jf: 1, k: libc::SYS_setsid as u32 },
