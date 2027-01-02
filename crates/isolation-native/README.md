@@ -1,6 +1,6 @@
 # Native Linux Isolation Provider
 
-This crate implements Bro's isolation contract with a fresh Linux process group per invocation.
+This crate implements Bro's isolation contract with a fresh Linux process group per invocation. A narrow seccomp filter blocks `setpgid` and `setsid` so workers cannot move out of the group used for cleanup.
 
 ## Enforced boundary
 
@@ -15,6 +15,6 @@ Construction probes Landlock ABI v1+ and fails closed if unavailable. The provid
 
 ## Explicit limitations
 
-This is not a container or VM. It does not claim network isolation, non-root identity, seccomp filtering, aggregate workspace-byte quotas, or process-count enforcement. A requested `workspace_bytes` budget and sub-second CPU quota are rejected because this implementation cannot enforce them precisely. Network access remains governed by deployment policy.
+This is not a container or VM. It does not claim network isolation, a distinct non-root execution identity, a general seccomp syscall policy, aggregate workspace-byte quotas, or process-count enforcement. The narrow seccomp filter only blocks process-group/session escape syscalls. A requested `workspace_bytes` budget and sub-second CPU quota are rejected because this implementation cannot enforce them precisely. Network access remains governed by deployment policy.
 
-The worker receives serialized bytes on stdin and returns bytes on stdout. Stderr is diagnostic only. Each invocation starts a new process and shares no process-local state. The workspace is unique to each invocation.
+The worker receives serialized bytes on stdin and returns bytes on stdout. Stderr is diagnostic only. Each invocation starts a new process and shares no process-local state. The workspace is unique to each invocation. The current synchronous session API can observe cancellation only between invocations; it cannot asynchronously interrupt a running call.
