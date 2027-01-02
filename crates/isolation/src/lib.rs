@@ -79,6 +79,101 @@ pub struct IsolationRequirement {
     pub required_guarantees: BTreeSet<IsolationGuarantee>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileReference {
+    pub profile_id: String,
+    pub profile_version: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IsolationIntent {
+    pub execution_id: String,
+    pub platform_id: String,
+    /// Optional source-level minimum. It cannot select a provider or weaken host defaults.
+    pub requested_profile: Option<ProfileReference>,
+    pub input: SerializedInput,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostIsolationProfile {
+    pub profile_id: String,
+    pub profile_version: u32,
+    /// Host-defined ordering. Larger values represent stronger policy profiles.
+    pub strength: u32,
+    pub guarantees: BTreeSet<IsolationGuarantee>,
+    pub budget: ResourceBudget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostIsolationPolicy {
+    /// Trusted host configuration; never accepted from source code.
+    pub provider_id: String,
+    pub default_profile: ProfileReference,
+    pub profiles: Vec<HostIsolationProfile>,
+}
+
+impl HostIsolationPolicy {
+    pub fn validate(&self) -> Result<(), IsolationError> {
+        if self.provider_id.trim().is_empty() {
+            return Err(IsolationError::new("BRO_ISOLATION_POLICY_PROVIDER_EMPTY", "host policy must select a provider"));
+        }
+        let mut keys = BTreeSet::new();
+        for profile in &self.profiles {
+            if profile.profile_id.trim().is_empty() || profile.profile_version == 0
+                || !keys.insert((&profile.profile_id, profile.profile_version)) {
+                return Err(IsolationError::new("BRO_ISOLATION_POLICY_PROFILE_INVALID", "host policy profiles must have unique non-empty identifiers and non-zero versions"));
+            }
+            profile.budget.validate()?;
+        }
+        if self.profile(&self.default_profile).is_none() {
+            return Err(IsolationError::new("BRO_ISOLATION_POLICY_DEFAULT_MISSING", "host policy default profile is not configured"));
+        }
+        Ok(())
+    }
+
+    fn profile(&self, reference: &ProfileReference) -> Option<&HostIsolationProfile> {
+        self.profiles.iter().find(|profile| profile.profile_id == reference.profile_id && profile.profile_version == reference.profile_version)
+    }
+
+    /// Resolves source intent to a host-owned provider/profile/budget. The
+    /// selected profile is at least as strong as both the requested minimum
+    /// and the host default; resource budgets always come from host policy.
+    pub fn resolve(&self, intent: IsolationIntent) -> Result<IsolationRequest, IsolationError> {
+        self.validate()?;
+        if intent.execution_id.trim().is_empty() {
+            return Err(IsolationError::new("BRO_ISOLATION_EXECUTION_ID_EMPTY", "execution id cannot be empty"));
+        }
+        if intent.platform_id.trim().is_empty() {
+            return Err(IsolationError::new("BRO_ISOLATION_PLATFORM_INVALID", "host platform identifier cannot be empty"));
+        }
+        intent.input.validate()?;
+        let default = self.profile(&self.default_profile).expect("validated default profile");
+        let minimum_strength = if let Some(requested) = &intent.requested_profile {
+            let requested = self.profile(requested).ok_or_else(|| IsolationError::new("BRO_ISOLATION_PROFILE_UNSUPPORTED", "requested profile is not configured by host policy"))?;
+            default.strength.max(requested.strength)
+        } else {
+            default.strength
+        };
+        let selected = self.profiles.iter()
+            .filter(|profile| profile.strength >= minimum_strength)
+            .min_by_key(|profile| (profile.strength, profile.profile_id.as_str(), profile.profile_version))
+            .ok_or_else(|| IsolationError::new("BRO_ISOLATION_POLICY_UNSATISFIABLE", "host policy has no profile strong enough to satisfy the request"))?;
+        let request = IsolationRequest {
+            execution_id: intent.execution_id,
+            platform_id: intent.platform_id,
+            requirement: IsolationRequirement {
+                profile_id: selected.profile_id.clone(),
+                profile_version: selected.profile_version,
+                required_guarantees: selected.guarantees.clone(),
+            },
+            budget: selected.budget.clone(),
+            input: intent.input,
+        };
+        request.validate()?;
+        Ok(request)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceBudget {
     pub cpu_time_millis: Option<u64>,
@@ -267,6 +362,12 @@ impl IsolationRegistry {
 
     pub fn descriptors(&self) -> Vec<IsolationProviderDescriptor> {
         self.providers.values().map(|entry| entry.descriptor.clone()).collect()
+    }
+
+    /// Resolve source intent through trusted host policy before provider selection.
+    pub fn prepare_with_policy(&self, policy: &HostIsolationPolicy, intent: IsolationIntent) -> Result<PreparedIsolation, IsolationError> {
+        let request = policy.resolve(intent)?;
+        self.prepare(&policy.provider_id, &request)
     }
 
     /// Provider selection is host policy. Source requirements cannot select a
