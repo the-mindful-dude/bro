@@ -26,6 +26,7 @@ const DEFAULT_MEMORY: u64 = 256 * 1024 * 1024;
 const DEFAULT_INPUT: u64 = 4 * 1024 * 1024;
 const DEFAULT_OUTPUT: u64 = 4 * 1024 * 1024;
 const STDERR_LIMIT: usize = 16 * 1024;
+static NEXT_WORKSPACE_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
 pub struct NativeProviderConfig {
@@ -102,7 +103,6 @@ struct NativeInner {
     max_memory_bytes: u64,
     max_input_bytes: u64,
     max_output_bytes: u64,
-    sequence: AtomicU64,
 }
 
 pub struct NativeIsolationProvider {
@@ -156,7 +156,13 @@ impl NativeIsolationProvider {
                 if !path.exists() { continue; }
                 let canonical = fs::canonicalize(&path)
                     .map_err(|e| err("BRO_ISOLATION_READ_PATH_INVALID", format!("{}: {e}", path.display())))?;
-                if canonical == Path::new("/") || !seen.insert(canonical.clone()) { continue; }
+                if canonical == Path::new("/") {
+                    return Err(err("BRO_ISOLATION_READ_PATH_INVALID", "filesystem root cannot be added to the read-only allowlist"));
+                }
+                if !seen.insert(canonical.clone()) { continue; }
+                if canonical.starts_with(&workspace_root) || workspace_root.starts_with(&canonical) {
+                    return Err(err("BRO_ISOLATION_READ_PATH_INVALID", "read-only paths cannot overlap the writable workspace root"));
+                }
                 let metadata = fs::metadata(&canonical)
                     .map_err(|e| err("BRO_ISOLATION_READ_PATH_INVALID", e.to_string()))?;
                 let allowed_access = if metadata.is_dir() {
@@ -206,7 +212,7 @@ impl NativeIsolationProvider {
                 workspace_root, read_only,
                 max_cpu_time: config.max_cpu_time, max_wall_time: config.max_wall_time,
                 max_memory_bytes: config.max_memory_bytes, max_input_bytes: config.max_input_bytes,
-                max_output_bytes: config.max_output_bytes, sequence: AtomicU64::new(1),
+                max_output_bytes: config.max_output_bytes,
             });
             Ok(Self { inner, descriptor })
         }
@@ -248,6 +254,13 @@ struct NativeSession {
     cancelled: bool,
 }
 
+struct WorkspaceGuard(PathBuf);
+impl Drop for WorkspaceGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 impl IsolationSession for NativeSession {
     fn execute(&mut self, input: SerializedInput) -> Result<ExecutionOutput, IsolationError> {
         if self.terminated { return Err(err("BRO_ISOLATION_SESSION_TERMINATED", "session has been terminated")); }
@@ -257,20 +270,21 @@ impl IsolationSession for NativeSession {
         if input.bytes.len() as u64 > input_limit {
             return Err(err("BRO_ISOLATION_INPUT_LIMIT", "input exceeds the configured native provider limit"));
         }
-        let id = self.inner.sequence.fetch_add(1, Ordering::Relaxed);
-        let workspace = self.inner.workspace_root.join(format!("run-{id}"));
+        let id = NEXT_WORKSPACE_ID.fetch_add(1, Ordering::Relaxed);
+        let workspace = self.inner.workspace_root.join(format!("run-{}-{id}", std::process::id()));
         fs::create_dir(&workspace).map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&workspace, fs::Permissions::from_mode(0o700))
+                .map_err(|e| err("BRO_ISOLATION_WORKSPACE_FAILED", e.to_string()))?;
+        }
+        let _workspace_guard = WorkspaceGuard(workspace.clone());
         #[cfg(target_os = "linux")]
         let result = execute_child(&self.inner, &self.budget, &workspace, input);
         #[cfg(not(target_os = "linux"))]
         let result: Result<ExecutionOutput, IsolationError> = Err(err("BRO_ISOLATION_NATIVE_UNSUPPORTED", "Linux only"));
-        let cleanup = fs::remove_dir_all(&workspace)
-            .map_err(|e| err("BRO_ISOLATION_WORKSPACE_CLEANUP_FAILED", e.to_string()));
-        match (result, cleanup) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(output), Ok(())) => Ok(output),
-        }
+        result
     }
 
     fn cancel(&mut self) -> Result<(), IsolationError> {
@@ -302,7 +316,7 @@ fn execute_child(
         .unwrap_or(inner.max_cpu_time.as_secs()).min(inner.max_cpu_time.as_secs()).max(1);
     let memory = budget.memory_bytes.map_or(inner.max_memory_bytes, |v| v.min(inner.max_memory_bytes));
     let wall_time = budget.wall_time_millis.map_or(inner.max_wall_time, |v| inner.max_wall_time.min(Duration::from_millis(v)));
-    let output_limit = effective_limit(inner.max_output_bytes, budget.output_bytes);
+    let output_limit = usize::try_from(effective_limit(inner.max_output_bytes, budget.output_bytes)).unwrap_or(usize::MAX);
     let process_limit = match (budget.process_count, budget.thread_count) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (Some(a), None) | (None, Some(a)) => Some(a),
@@ -343,7 +357,7 @@ fn execute_child(
     let input_bytes = input.bytes;
     let writer = thread::spawn(move || { let mut stdin = stdin; let _ = stdin.write_all(&input_bytes); });
     let (overflow_tx, overflow_rx) = mpsc::channel();
-    let reader = thread::spawn(move || read_capped(stdout, output_limit as usize, Some(overflow_tx)));
+    let reader = thread::spawn(move || read_capped(stdout, output_limit, Some(overflow_tx)));
     let stderr_reader = thread::spawn(move || read_capped(stderr, STDERR_LIMIT, None));
 
     let started = Instant::now();
@@ -484,6 +498,10 @@ fn validate_config(config: &NativeProviderConfig) -> Result<(), IsolationError> 
         || config.max_input_bytes == 0 || config.max_output_bytes == 0 {
         return Err(err("BRO_ISOLATION_CONFIG_INVALID", "limits must be non-zero and CPU time must use whole seconds"));
     }
+    #[cfg(target_os = "linux")]
+    if libc::rlim_t::try_from(config.max_memory_bytes).is_err() {
+        return Err(err("BRO_ISOLATION_CONFIG_INVALID", "memory limit exceeds the platform rlimit range"));
+    }
     for (key, value) in &config.environment {
         if key.is_empty() || key.to_string_lossy().contains('=')
             || key.as_os_str().as_encoded_bytes().contains(&0)
@@ -592,7 +610,7 @@ mod tests {
             let descriptor = provider.descriptor();
             let mut req = request(descriptor.platforms[0].id.clone());
             req.budget.cpu_time_millis = Some(500);
-            assert_eq!(provider.prepare(&req).unwrap_err().code, "BRO_ISOLATION_BUDGET_UNSUPPORTED");
+            assert_eq!(provider.prepare(&req).err().unwrap().code, "BRO_ISOLATION_BUDGET_UNSUPPORTED");
         }
         let _ = fs::remove_dir_all(root);
     }
