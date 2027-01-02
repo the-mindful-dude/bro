@@ -1071,6 +1071,42 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_provider_reports_network_namespace_policy_and_defaults_to_inherited_network() {
+        let root = workspace();
+        let ordinary = NativeIsolationProvider::new(NativeProviderConfig::new("/bin/cat", &root)).unwrap();
+        assert!(ordinary.descriptor().features.contains("supervisor_network_namespace_inherited"));
+        let isolated = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/cat", &root).isolate_network(true),
+        ).unwrap();
+        assert!(isolated.descriptor().features.contains("fresh_network_namespace_network_denied"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn network_namespace_isolation_uses_a_distinct_kernel_namespace() {
+        if std::env::var_os("BRO_TEST_NETWORK_NAMESPACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
+            return;
+        }
+        let root = workspace();
+        let host_namespace = fs::read_link("/proc/self/ns/net").unwrap();
+        let provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/sh", &root)
+                .arg("-c").arg("readlink /proc/self/ns/net")
+                .allow_read_only_path("/proc")
+                .isolate_network(true),
+        ).unwrap();
+        let descriptor = provider.descriptor();
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let output = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap();
+        let worker_namespace = String::from_utf8(output.bytes).unwrap().trim().to_owned();
+        assert_ne!(worker_namespace, host_namespace.to_string_lossy());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn rejects_subsecond_cpu_budget_instead_of_rounding_it_up() {
         let root = workspace();
