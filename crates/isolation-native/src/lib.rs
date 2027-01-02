@@ -18,8 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const NATIVE_NATIVE_PROVIDER_ID: &str = "bro.native.linux";
-pub const NATIVE_NATIVE_PROFILE_ID: &str = "native-landlock-v1";
+pub const NATIVE_PROVIDER_ID: &str = "bro.native.linux";
+pub const NATIVE_PROFILE_ID: &str = "native-landlock-v1";
 pub const NATIVE_PROFILE_VERSION: u32 = 1;
 const DEFAULT_CPU: Duration = Duration::from_secs(10);
 const DEFAULT_WALL: Duration = Duration::from_secs(15);
