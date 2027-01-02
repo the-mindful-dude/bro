@@ -148,14 +148,18 @@ impl HostIsolationPolicy {
         }
         intent.input.validate()?;
         let default = self.profile(&self.default_profile).expect("validated default profile");
-        let minimum_strength = if let Some(requested) = &intent.requested_profile {
+        let (minimum_strength, requested_guarantees) = if let Some(requested) = &intent.requested_profile {
             let requested = self.profile(requested).ok_or_else(|| IsolationError::new("BRO_ISOLATION_PROFILE_UNSUPPORTED", "requested profile is not configured by host policy"))?;
-            default.strength.max(requested.strength)
+            (default.strength.max(requested.strength), Some(&requested.guarantees))
         } else {
-            default.strength
+            (default.strength, None)
         };
         let selected = self.profiles.iter()
-            .filter(|profile| profile.strength >= minimum_strength)
+            .filter(|profile| {
+                profile.strength >= minimum_strength
+                    && profile.guarantees.is_superset(&default.guarantees)
+                    && requested_guarantees.is_none_or(|required| profile.guarantees.is_superset(required))
+            })
             .min_by_key(|profile| (profile.strength, profile.profile_id.as_str(), profile.profile_version))
             .ok_or_else(|| IsolationError::new("BRO_ISOLATION_POLICY_UNSATISFIABLE", "host policy has no profile strong enough to satisfy the request"))?;
         let request = IsolationRequest {
@@ -505,6 +509,18 @@ mod tests {
         assert_eq!(resolved.budget.output_bytes, Some(8));
     }
 
+    #[test]
+    fn host_policy_rejects_strength_ranking_that_cannot_preserve_required_guarantees() {
+        let mut policy = host_policy();
+        policy.profiles.push(HostIsolationProfile {
+            profile_id: "misconfigured-strong".into(), profile_version: 1, strength: 4,
+            guarantees: [IsolationGuarantee::FilesystemConfinement].into(),
+            budget: ResourceBudget::default(),
+        });
+        let mut request = intent(None);
+        request.requested_profile = Some(ProfileReference { profile_id: "misconfigured-strong".into(), profile_version: 1 });
+        assert_eq!(policy.resolve(request).unwrap_err().code, "BRO_ISOLATION_POLICY_UNSATISFIABLE");
+    }
     #[test]
     fn host_policy_rejects_unconfigured_source_profile() {
         assert_eq!(host_policy().resolve(intent(Some("arbitrary-runtime"))).unwrap_err().code, "BRO_ISOLATION_PROFILE_UNSUPPORTED");
