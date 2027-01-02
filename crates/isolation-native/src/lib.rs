@@ -65,6 +65,8 @@ pub struct NativeProviderConfig {
     pub cpu_bandwidth: Option<CpuBandwidthLimit>,
     /// Optional network-deny isolation using a fresh Linux network namespace.
     pub isolate_network: bool,
+    /// Optional Linux PID namespace; the worker becomes PID 1 in its namespace.
+    pub isolate_pid: bool,
 }
 
 impl NativeProviderConfig {
@@ -84,6 +86,7 @@ impl NativeProviderConfig {
             cgroup_parent: None,
             cpu_bandwidth: None,
             isolate_network: false,
+            isolate_pid: false,
         }
     }
 
@@ -135,6 +138,13 @@ impl NativeProviderConfig {
         self.isolate_network = enabled;
         self
     }
+
+    /// Place each worker in a fresh PID namespace. The worker becomes namespace PID 1.
+    /// Requires permission to create Linux namespaces; startup fails closed otherwise.
+    pub fn isolate_pid(mut self, enabled: bool) -> Self {
+        self.isolate_pid = enabled;
+        self
+    }
 }
 
 struct ReadOnlyHandle {
@@ -159,6 +169,7 @@ struct NativeInner {
     cgroup_parent: Option<PathBuf>,
     cpu_bandwidth: Option<CpuBandwidthLimit>,
     isolate_network: bool,
+    isolate_pid: bool,
 }
 
 pub struct NativeIsolationProvider {
@@ -261,7 +272,8 @@ impl NativeIsolationProvider {
             }
 
             let cap_last_cap = if config.execution_identity.is_some() { read_cap_last_cap()? } else { 0 };
-            if config.isolate_network && !Path::new("/proc/self/ns/net").exists() {
+            if (config.isolate_network && !Path::new("/proc/self/ns/net").exists())
+                || (config.isolate_pid && !Path::new("/proc/self/ns/pid").exists()) {
                 return Err(err("BRO_ISOLATION_NETWORK_NAMESPACE_UNAVAILABLE", "Linux network namespace support is unavailable"));
             }
             if config.cpu_bandwidth.is_some() && config.cgroup_parent.is_none() {
@@ -307,6 +319,7 @@ impl NativeIsolationProvider {
                     if cgroup_parent.is_some() { "cgroup_v2_process_tree_cleanup".into() } else { "process_group_cleanup".into() },
                     if config.cpu_bandwidth.is_some() { "cgroup_v2_cpu_bandwidth_limit".into() } else { "rlimit_cpu_time_only".into() },
                     if config.isolate_network { "fresh_network_namespace_network_denied".into() } else { "supervisor_network_namespace_inherited".into() },
+                    if config.isolate_pid { "fresh_pid_namespace".into() } else { "supervisor_pid_namespace_inherited".into() },
                 ].into(),
             };
             let inner = Arc::new(NativeInner {
@@ -320,6 +333,7 @@ impl NativeIsolationProvider {
                 cgroup_parent,
                 cpu_bandwidth: config.cpu_bandwidth,
                 isolate_network: config.isolate_network,
+                isolate_pid: config.isolate_pid,
             });
             Ok(Self { inner, descriptor })
         }
@@ -458,6 +472,7 @@ fn execute_child(
     let execution_identity = inner.execution_identity;
     let cap_last_cap = inner.cap_last_cap;
     let isolate_network = inner.isolate_network;
+    let isolate_pid = inner.isolate_pid;
     let executable = inner.executable.clone();
     let args = inner.args.clone();
     let environment = inner.environment.clone();
@@ -475,6 +490,10 @@ fn execute_child(
             if let Some(policy) = cgroup_policy {
                 policy.join_in_child()
                     .map_err(|e| std::io::Error::new(e.kind(), format!("join invocation cgroup: {e}")))?;
+            }
+            if isolate_pid && libc::unshare(libc::CLONE_NEWPID) != 0 {
+                let error = std::io::Error::last_os_error();
+                return Err(std::io::Error::new(error.kind(), format!("create isolated PID namespace: {error}")));
             }
             if isolate_network && libc::unshare(libc::CLONE_NEWNET) != 0 {
                 let error = std::io::Error::last_os_error();
@@ -1082,6 +1101,39 @@ mod tests {
             NativeProviderConfig::new("/bin/cat", &root).isolate_network(true),
         ).unwrap();
         assert!(isolated.descriptor().features.contains("fresh_network_namespace_network_denied"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_provider_reports_pid_namespace_policy_and_defaults_to_inherited_pid_namespace() {
+        let root = workspace();
+        let ordinary = NativeIsolationProvider::new(NativeProviderConfig::new("/bin/cat", &root)).unwrap();
+        assert!(ordinary.descriptor().features.contains("supervisor_pid_namespace_inherited"));
+        let isolated = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/cat", &root).isolate_pid(true),
+        ).unwrap();
+        assert!(isolated.descriptor().features.contains("fresh_pid_namespace"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pid_namespace_worker_observes_pid_one_when_kernel_allows_namespace_creation() {
+        if std::env::var_os("BRO_TEST_PID_NAMESPACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
+            return;
+        }
+        let root = workspace();
+        let provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/sh", &root)
+                .arg("-c").arg("printf '%s' \"$\"")
+                .isolate_pid(true),
+        ).unwrap();
+        let descriptor = provider.descriptor();
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let output = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap();
+        assert_eq!(String::from_utf8(output.bytes).unwrap(), "1");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }
 
