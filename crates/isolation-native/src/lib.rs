@@ -491,9 +491,9 @@ fn execute_child(
                 policy.join_in_child()
                     .map_err(|e| std::io::Error::new(e.kind(), format!("join invocation cgroup: {e}")))?;
             }
-            if isolate_pid && libc::unshare(libc::CLONE_NEWPID) != 0 {
-                let error = std::io::Error::last_os_error();
-                return Err(std::io::Error::new(error.kind(), format!("create isolated PID namespace: {error}")));
+            if isolate_pid {
+                enter_pid_namespace()
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("create isolated PID namespace: {e}")))?;
             }
             if isolate_network && libc::unshare(libc::CLONE_NEWNET) != 0 {
                 let error = std::io::Error::last_os_error();
@@ -581,6 +581,36 @@ fn execute_child(
         return Err(err("BRO_ISOLATION_WORKER_FAILED", format!("worker exited with {status}: {}", String::from_utf8_lossy(&stderr))));
     }
     Ok(ExecutionOutput { media_type: "application/octet-stream".into(), schema_version: 1, bytes: output })
+}
+
+#[cfg(target_os = "linux")]
+fn enter_pid_namespace() -> std::io::Result<()> {
+    // unshare(CLONE_NEWPID) affects future children, not the caller. Fork so
+    // the exec'd worker becomes PID 1 while the parent remains host-visible.
+    if unsafe { libc::unshare(libc::CLONE_NEWPID) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let child = unsafe { libc::fork() };
+    if child < 0 { return Err(std::io::Error::last_os_error()); }
+    if child == 0 { return Ok(()); }
+
+    let mut status: libc::c_int = 0;
+    loop {
+        let waited = unsafe { libc::waitpid(child, &mut status, 0) };
+        if waited == child {
+            let code = if libc::WIFEXITED(status) {
+                libc::WEXITSTATUS(status)
+            } else if libc::WIFSIGNALED(status) {
+                128 + libc::WTERMSIG(status)
+            } else { 1 };
+            unsafe { libc::_exit(code); }
+        }
+        if waited < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted { continue; }
+            unsafe { libc::_exit(127); }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1126,7 +1156,7 @@ mod tests {
         let root = workspace();
         let provider = NativeIsolationProvider::new(
             NativeProviderConfig::new("/bin/sh", &root)
-                .arg("-c").arg("printf '%s' \"$\"")
+                 .arg("-c").arg("printf '%s' \"$\"")
                 .isolate_pid(true),
         ).unwrap();
         let descriptor = provider.descriptor();
