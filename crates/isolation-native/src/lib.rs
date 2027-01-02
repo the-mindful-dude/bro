@@ -902,6 +902,9 @@ fn validate_config(config: &NativeProviderConfig) -> Result<(), IsolationError> 
     if config.tmpfs_workspace.is_some_and(|limit| limit.max_bytes == 0 || limit.max_files == 0) {
         return Err(err("BRO_ISOLATION_TMPFS_LIMIT_INVALID", "tmpfs byte and inode limits must both be non-zero"));
     }
+    if config.tmpfs_workspace.is_some() && !config.isolate_mount_namespace {
+        return Err(err("BRO_ISOLATION_MOUNT_NAMESPACE_REQUIRED", "bounded tmpfs workspaces require a private mount namespace"));
+    }
     #[cfg(target_os = "linux")]
     if config.cpu_bandwidth.is_some() && config.cgroup_parent.is_none() {
         return Err(err("BRO_ISOLATION_CGROUP_REQUIRED", "CPU bandwidth limits require a delegated cgroup v2 parent"));
@@ -1222,6 +1225,76 @@ mod tests {
             NativeProviderConfig::new("/bin/cat", &root).isolate_network(true),
         ).unwrap();
         assert!(isolated.descriptor().features.contains("fresh_network_namespace_network_denied"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_provider_reports_mount_namespace_and_tmpfs_features() {
+        let root = workspace();
+        let plain = NativeIsolationProvider::new(NativeProviderConfig::new("/bin/cat", &root)).unwrap();
+        assert!(plain.descriptor().features.contains("supervisor_mount_namespace_inherited"));
+        let mounted = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/cat", &root).isolate_mount_namespace(true),
+        ).unwrap();
+        assert!(mounted.descriptor().features.contains("private_mount_namespace"));
+        let bounded = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/cat", &root).tmpfs_workspace(64 * 1024, 16),
+        ).unwrap();
+        assert!(bounded.descriptor().features.contains("per_invocation_tmpfs_byte_inode_quotas"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bounded_tmpfs_rejects_zero_limits_and_missing_mount_namespace() {
+        let root = workspace();
+        let mut config = NativeProviderConfig::new("/bin/cat", &root);
+        config.tmpfs_workspace = Some(TmpfsWorkspaceLimit { max_bytes: 0, max_files: 4 });
+        config.isolate_mount_namespace = true;
+        assert_eq!(NativeIsolationProvider::new(config).err().unwrap().code, "BRO_ISOLATION_TMPFS_LIMIT_INVALID");
+
+        let mut config = NativeProviderConfig::new("/bin/cat", &root);
+        config.tmpfs_workspace = Some(TmpfsWorkspaceLimit { max_bytes: 4096, max_files: 4 });
+        let error = NativeIsolationProvider::new(config).err().unwrap();
+        assert_eq!(error.code, "BRO_ISOLATION_MOUNT_NAMESPACE_REQUIRED");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bounded_tmpfs_enforces_kernel_byte_and_inode_quotas() {
+        if std::env::var_os("BRO_TEST_TMPFS").as_deref() != Some(std::ffi::OsStr::new("1")) {
+            return;
+        }
+        let root = workspace();
+        // Exercise both quotas in one invocation: the first phase exhausts
+        // bytes; the second uses a fresh invocation to exhaust inodes.
+        let byte_provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/sh", &root)
+                .arg("-c")
+                .arg("dd if=/dev/zero of=payload bs=4096 count=64 2>/dev/null; code=$?; test $code -ne 0; wc -c < payload")
+                .tmpfs_workspace(32 * 1024, 32)
+                .allow_read_only_path("/usr/bin"),
+        ).unwrap();
+        let descriptor = byte_provider.descriptor();
+        let mut prepared = byte_provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let output = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap();
+        let bytes: u64 = String::from_utf8(output.bytes).unwrap().trim().parse().unwrap();
+        assert!(bytes <= 32 * 1024, "tmpfs exceeded byte quota: {bytes}");
+
+        let inode_provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new("/bin/sh", &root)
+                .arg("-c")
+                .arg("i=0; while :; do : > \"f$i\" 2>/dev/null || break; i=$((i+1)); done; printf '%s' \"$i\"")
+                .tmpfs_workspace(1024 * 1024, 8),
+        ).unwrap();
+        let descriptor = inode_provider.descriptor();
+        let mut prepared = inode_provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let output = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap();
+        let files: u64 = String::from_utf8(output.bytes).unwrap().trim().parse().unwrap();
+        assert!(files <= 8, "tmpfs exceeded inode quota: {files}");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }
 
