@@ -103,3 +103,10 @@ The provider requires Landlock ABI v1+ at construction and advertises only `Proc
 ### Native worker execution identity
 
 `isolation-native` now supports an optional host-owned `ProviderExecutionIdentity`. It preflights a root supervisor and effective `CAP_SETGID`, `CAP_SETUID`, and `CAP_SETPCAP`; assigns the private workspace to the target UID/GID; clears ambient capabilities and the capability bounding set; clears supplementary groups by default; applies GID/UID; and explicitly clears effective, permitted, and inheritable capability sets before executing the worker. The provider advertises the contract's `NonRootIdentity` guarantee only when this mode is active. A failed capability probe or transition fails closed. This mode is opt-in and does not claim user/mount/PID namespaces, cgroup aggregate quotas, or network isolation.
+
+
+### Native aggregate resource budgets
+
+The native provider can optionally use a host-delegated cgroup v2 parent. Each invocation gets its own cgroup; the provider writes the effective memory budget to `memory.max`, disables swap, enables group OOM handling, and writes the effective process/thread ceiling to `pids.max` when requested. The child joins through a pre-opened `cgroup.procs` descriptor in `pre_exec`, before Landlock, seccomp, identity reduction, or untrusted execution. Completion, timeout, and output-overflow paths kill the cgroup and wait for `populated 0` before removal. Controller availability and delegation are preflighted; there is no silent fallback to per-process rlimits when a configured cgroup cannot be used.
+
+Without cgroup v2, the native provider's address-space and CPU rlimits are per-process. They must not be described as aggregate process-tree budgets. Workspace-byte quotas and network isolation remain separate, unimplemented controls in this provider.

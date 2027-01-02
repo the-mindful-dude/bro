@@ -635,3 +635,15 @@ This work is separate from compiler-provider process containment tracked in [iss
 - [ ] Define the Xiron adapter seam so Xiron can orchestrate isolated workloads without owning Bro isolation semantics or becoming a mandatory runtime dependency.
 
 See [Execution Engines and Host Capabilities](../docs/architecture/execution-engines.md), [language specification §8.4](../docs/language-specification.md#84-isolated-execution-boundaries), and [issue #17](https://github.com/the-mindful-dude/bro/issues/17).
+
+
+## Native provider aggregate resource enforcement
+
+- [x] Add an optional host-configured delegated cgroup v2 parent to the native provider; validate the cgroup v2 filesystem and required controller availability without changing host delegation.
+- [x] Create a dedicated cgroup per invocation and configure aggregate `memory.max`, `memory.swap.max=0`, and `memory.oom.group=1`.
+- [x] Apply request process/thread ceilings through aggregate `pids.max` when the pids controller is delegated; reject unsupported controller requests before worker launch.
+- [x] Join the cgroup through a pre-opened `cgroup.procs` descriptor in the child pre-exec phase, before executing the worker.
+- [x] Kill the complete invocation cgroup and wait for `cgroup.events` to report `populated 0` before removing it; fail closed if cgroup controls or cleanup are unavailable.
+- [x] Add ordinary-directory rejection, pre-exec membership tests, and an opt-in live delegated-cgroup integration test using `BRO_TEST_NATIVE_CGROUP_V2_PARENT`.
+- [ ] Run the live native-provider cgroup integration test on a CI runner with delegated memory and pids controllers; standard CI validates cgroup setup and membership primitives but may not expose a delegated parent.
+- [ ] Add aggregate CPU bandwidth quotas and per-invocation tmpfs byte/inode quotas; current CPU-time remains an rlimit and workspace-byte budgets are rejected.

@@ -15,7 +15,7 @@ Construction probes Landlock ABI v1+ and fails closed if unavailable. The provid
 
 ## Explicit limitations
 
-This is not a container or VM. The worker inherits the supervisor's UID/GID; it is not a separate Unix identity. Run the Bro host under a dedicated service account and do not co-locate sensitive processes under that same account. Same-UID signaling and IPC are not isolated. The provider does not claim network isolation, a distinct non-root execution identity, a general seccomp syscall policy, aggregate workspace-byte quotas, or process-count enforcement. The narrow seccomp filter only blocks process-group/session escape syscalls. A requested `workspace_bytes` budget and sub-second CPU quota are rejected because this implementation cannot enforce them precisely. Network access remains governed by deployment policy.
+This is not a container or VM. Without `execution_identity`, the worker inherits the supervisor's UID/GID and capability context; use a dedicated Bro service account and do not co-locate sensitive processes under it. With `execution_identity`, the provider drops to the configured non-root UID/GID and clears ambient, bounding, effective, permitted, and inheritable capabilities (supplementary groups are cleared by default). Same-UID signaling and IPC are not isolated between processes sharing that worker identity. Optional cgroup v2 integration applies aggregate memory limits and, when requested, aggregate process/thread limits to the complete invocation tree; it requires a delegated parent with the relevant controllers enabled and fails closed if controls or cleanup are unavailable. Without cgroup integration, address-space and CPU rlimits are per-process rather than aggregate tree budgets. The provider does not claim network isolation, a general seccomp syscall policy, or aggregate workspace-byte quotas. The narrow seccomp filter only blocks process-group/session escape syscalls. A requested `workspace_bytes` budget and sub-second CPU quota are rejected because this implementation cannot enforce them precisely. Network access remains governed by deployment policy.
 
 The worker receives serialized bytes on stdin and returns bytes on stdout. Stderr is diagnostic only. Each invocation starts a new process and shares no process-local state. The workspace is unique to each invocation. The current synchronous session API can observe cancellation only between invocations; it cannot asynchronously interrupt a running call.
 
@@ -39,3 +39,19 @@ let provider = NativeIsolationProvider::new(
 ```
 
 The workspace root must be dedicated to this provider configuration. Do not share it between different worker identities.
+
+
+## Aggregate resource enforcement
+
+To enable per-invocation cgroup v2 enforcement, configure a delegated cgroup parent:
+
+```rust
+let provider = NativeIsolationProvider::new(
+    NativeProviderConfig::new("/usr/bin/bro-worker", "/var/lib/bro/isolation")
+        .cgroup_parent("/sys/fs/cgroup/bro"),
+)?;
+```
+
+The parent must be a cgroup v2 directory with the memory controller enabled in `cgroup.subtree_control`. The provider creates a fresh cgroup for every invocation, sets `memory.max`, disables swap for that cgroup, enables group OOM handling, and joins the child before exec. If the request includes `process_count` or `thread_count`, the pids controller must also be enabled and `pids.max` is set to the stricter requested limit. The provider kills and waits for the entire cgroup to become unpopulated before removing it. It never enables controllers or changes the delegated parent on the host's behalf.
+
+If no cgroup parent is configured, the provider retains its per-process rlimit behavior; it does not claim aggregate process-tree memory enforcement.
