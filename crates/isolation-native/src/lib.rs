@@ -431,7 +431,7 @@ fn set_limit(resource: libc::__rlimit_resource_t, value: libc::rlim_t) -> std::i
 fn apply_landlock(workspace_fd: i32, readonly: &[(i32, u64)]) -> std::io::Result<()> {
     use std::mem::size_of;
     #[repr(C)] struct RulesetAttr { handled_access_fs: u64 }
-    #[repr(C)] struct PathBeneathAttr { allowed_access: u64, parent_fd: i32 }
+    #[repr(C)] struct PathBeneathAttr { allowed_access: u64, parent_fd: i32, reserved: u32 }
     let abi = unsafe { libc::syscall(444, std::ptr::null::<u8>(), 0usize, 1u32) };
     if abi < 1 { return Err(std::io::Error::last_os_error()); }
     let mut handled = (1u64 << 13) - 1;
@@ -443,12 +443,12 @@ fn apply_landlock(workspace_fd: i32, readonly: &[(i32, u64)]) -> std::io::Result
     if ruleset < 0 { return Err(std::io::Error::last_os_error()); }
     let result = (|| {
         for (fd, allowed_access) in readonly {
-            let rule = PathBeneathAttr { allowed_access: *allowed_access, parent_fd: *fd };
+            let rule = PathBeneathAttr { allowed_access: *allowed_access, parent_fd: *fd, reserved: 0 };
             if unsafe { libc::syscall(445, ruleset, 1u32, &rule as *const PathBeneathAttr, 0u32) } < 0 {
                 return Err(std::io::Error::last_os_error());
             }
         }
-        let rule = PathBeneathAttr { allowed_access: handled, parent_fd: workspace_fd };
+        let rule = PathBeneathAttr { allowed_access: handled, parent_fd: workspace_fd, reserved: 0 };
         if unsafe { libc::syscall(445, ruleset, 1u32, &rule as *const PathBeneathAttr, 0u32) } < 0 {
             return Err(std::io::Error::last_os_error());
         }
