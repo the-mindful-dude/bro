@@ -63,6 +63,8 @@ pub struct NativeProviderConfig {
     pub cgroup_parent: Option<PathBuf>,
     /// Optional aggregate CPU bandwidth ceiling. Requires a delegated cgroup v2 cpu controller.
     pub cpu_bandwidth: Option<CpuBandwidthLimit>,
+    /// Optional network-deny isolation using a fresh Linux network namespace.
+    pub isolate_network: bool,
 }
 
 impl NativeProviderConfig {
@@ -81,6 +83,7 @@ impl NativeProviderConfig {
             execution_identity: None,
             cgroup_parent: None,
             cpu_bandwidth: None,
+            isolate_network: false,
         }
     }
 
@@ -125,6 +128,13 @@ impl NativeProviderConfig {
         self.cpu_bandwidth = Some(CpuBandwidthLimit { quota_micros, period_micros });
         self
     }
+
+    /// Place each worker in a fresh network namespace with no inherited interfaces or routes.
+    /// This is network-deny isolation; it does not provide controlled outbound connectivity.
+    pub fn isolate_network(mut self, enabled: bool) -> Self {
+        self.isolate_network = enabled;
+        self
+    }
 }
 
 struct ReadOnlyHandle {
@@ -148,6 +158,7 @@ struct NativeInner {
     cap_last_cap: u32,
     cgroup_parent: Option<PathBuf>,
     cpu_bandwidth: Option<CpuBandwidthLimit>,
+    isolate_network: bool,
 }
 
 pub struct NativeIsolationProvider {
@@ -250,6 +261,9 @@ impl NativeIsolationProvider {
             }
 
             let cap_last_cap = if config.execution_identity.is_some() { read_cap_last_cap()? } else { 0 };
+            if config.isolate_network && !Path::new("/proc/self/ns/net").exists() {
+                return Err(err("BRO_ISOLATION_NETWORK_NAMESPACE_UNAVAILABLE", "Linux network namespace support is unavailable"));
+            }
             if config.cpu_bandwidth.is_some() && config.cgroup_parent.is_none() {
                 return Err(err("BRO_ISOLATION_CGROUP_REQUIRED", "CPU bandwidth limits require a delegated cgroup v2 parent"));
             }
@@ -292,6 +306,7 @@ impl NativeIsolationProvider {
                     if cgroup_parent.is_some() { "cgroup_v2_aggregate_memory_limits".into() } else { "per_process_rlimit_memory".into() },
                     if cgroup_parent.is_some() { "cgroup_v2_process_tree_cleanup".into() } else { "process_group_cleanup".into() },
                     if config.cpu_bandwidth.is_some() { "cgroup_v2_cpu_bandwidth_limit".into() } else { "rlimit_cpu_time_only".into() },
+                    if config.isolate_network { "fresh_network_namespace_network_denied".into() } else { "supervisor_network_namespace_inherited".into() },
                 ].into(),
             };
             let inner = Arc::new(NativeInner {
@@ -304,6 +319,7 @@ impl NativeIsolationProvider {
                 cap_last_cap,
                 cgroup_parent,
                 cpu_bandwidth: config.cpu_bandwidth,
+                isolate_network: config.isolate_network,
             });
             Ok(Self { inner, descriptor })
         }
@@ -458,6 +474,10 @@ fn execute_child(
             if let Some(policy) = cgroup_policy {
                 policy.join_in_child()
                     .map_err(|e| std::io::Error::new(e.kind(), format!("join invocation cgroup: {e}")))?;
+            }
+            if inner.isolate_network && libc::unshare(libc::CLONE_NEWNET) != 0 {
+                let error = std::io::Error::last_os_error();
+                return Err(std::io::Error::new(error.kind(), format!("create isolated network namespace: {error}")));
             }
             set_limit(libc::RLIMIT_CPU, cpu_seconds as libc::rlim_t)
                 .map_err(|e| std::io::Error::new(e.kind(), format!("RLIMIT_CPU: {e}")))?;
