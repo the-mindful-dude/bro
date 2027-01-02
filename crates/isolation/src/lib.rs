@@ -87,12 +87,13 @@ pub struct ResourceBudget {
     pub process_count: Option<u32>,
     pub thread_count: Option<u32>,
     pub workspace_bytes: Option<u64>,
+    pub input_bytes: Option<u64>,
     pub output_bytes: Option<u64>,
 }
 
 impl ResourceBudget {
     pub fn validate(&self) -> Result<(), IsolationError> {
-        if [self.cpu_time_millis, self.wall_time_millis, self.memory_bytes, self.workspace_bytes, self.output_bytes]
+        if [self.cpu_time_millis, self.wall_time_millis, self.memory_bytes, self.workspace_bytes, self.input_bytes, self.output_bytes]
             .into_iter().flatten().any(|value| value == 0)
             || [self.process_count, self.thread_count].into_iter().flatten().any(|value| value == 0) {
             return Err(IsolationError::new("BRO_ISOLATION_BUDGET_INVALID", "configured resource limits must be greater than zero"));
@@ -139,7 +140,10 @@ impl IsolationRequest {
             return Err(IsolationError::new("BRO_ISOLATION_REQUIREMENT_INVALID", "isolation profile and version must be specified"));
         }
         self.budget.validate()?;
-        self.input.validate()
+        self.input.validate()?;
+        if self.budget.input_bytes.is_some_and(|limit| u64::try_from(self.input.bytes.len()).unwrap_or(u64::MAX) > limit) {
+            return Err(IsolationError::new("BRO_ISOLATION_INPUT_LIMIT", "execution input exceeds the host-configured input budget"));
+        }
     }
 }
 
@@ -202,10 +206,22 @@ struct RegisteredProvider {
 struct BudgetedSession {
     inner: Box<dyn IsolationSession>,
     budget: ResourceBudget,
+    terminated: bool,
+    cancelled: bool,
 }
 
 impl IsolationSession for BudgetedSession {
     fn execute(&mut self, input: SerializedInput) -> Result<ExecutionOutput, IsolationError> {
+        if self.terminated {
+            return Err(IsolationError::new("BRO_ISOLATION_SESSION_TERMINATED", "cannot execute on a terminated isolation session"));
+        }
+        if self.cancelled {
+            return Err(IsolationError::new("BRO_ISOLATION_SESSION_CANCELLED", "cannot execute on a cancelled isolation session"));
+        }
+        input.validate()?;
+        if self.budget.input_bytes.is_some_and(|limit| u64::try_from(input.bytes.len()).unwrap_or(u64::MAX) > limit) {
+            return Err(IsolationError::new("BRO_ISOLATION_INPUT_LIMIT", "execution input exceeds the host-configured input budget"));
+        }
         let output = self.inner.execute(input)?;
         if let Err(error) = output.validate(&self.budget) {
             let _ = self.inner.terminate();
@@ -213,8 +229,24 @@ impl IsolationSession for BudgetedSession {
         }
         Ok(output)
     }
-    fn cancel(&mut self) -> Result<(), IsolationError> { self.inner.cancel() }
-    fn terminate(&mut self) -> Result<(), IsolationError> { self.inner.terminate() }
+    fn cancel(&mut self) -> Result<(), IsolationError> {
+        if self.terminated || self.cancelled { return Ok(()); }
+        self.inner.cancel()?;
+        self.cancelled = true;
+        Ok(())
+    }
+    fn terminate(&mut self) -> Result<(), IsolationError> {
+        if self.terminated { return Ok(()); }
+        self.inner.terminate()?;
+        self.terminated = true;
+        Ok(())
+    }
+}
+
+impl Drop for BudgetedSession {
+    fn drop(&mut self) {
+        if !self.terminated { let _ = self.inner.terminate(); }
+    }
 }
 
 #[derive(Default)]
@@ -261,7 +293,7 @@ impl IsolationRegistry {
         }
         Ok(PreparedIsolation {
             guarantees: prepared.guarantees,
-            session: Box::new(BudgetedSession { inner: prepared.session, budget: request.budget.clone() }),
+            session: Box::new(BudgetedSession { inner: prepared.session, budget: request.budget.clone(), terminated: false, cancelled: false }),
         })
     }
 }
@@ -380,13 +412,47 @@ mod tests {
     }
 
     #[test]
+    fn rejects_oversized_initial_input_before_provider_prepare() {
+        let mut registry = IsolationRegistry::new();
+        registry.register(Box::new(FakeProvider { actual: [IsolationGuarantee::ProcessBoundary].into(), terminated: Arc::new(AtomicBool::new(false)) })).unwrap();
+        let mut req = request();
+        req.budget.input_bytes = Some(2);
+        assert_eq!(registry.prepare("test.native", &req).err().unwrap().code, "BRO_ISOLATION_INPUT_LIMIT");
+    }
+
+    #[test]
+    fn session_enforces_input_budget_and_drop_terminates_provider() {
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut registry = IsolationRegistry::new();
+        registry.register(Box::new(FakeProvider { actual: [IsolationGuarantee::ProcessBoundary].into(), terminated: terminated.clone() })).unwrap();
+        let mut req = request();
+        req.budget.input_bytes = Some(3);
+        let mut prepared = registry.prepare("test.native", &req).unwrap();
+        let oversized = SerializedInput { media_type: "application/octet-stream".into(), schema_version: 1, bytes: vec![0; 4] };
+        assert_eq!(prepared.session.execute(oversized).err().unwrap().code, "BRO_ISOLATION_INPUT_LIMIT");
+        drop(prepared);
+        assert!(terminated.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn terminated_session_rejects_reuse_and_termination_is_idempotent() {
+        let terminated = Arc::new(AtomicBool::new(false));
+        let mut registry = IsolationRegistry::new();
+        registry.register(Box::new(FakeProvider { actual: [IsolationGuarantee::ProcessBoundary].into(), terminated: terminated.clone() })).unwrap();
+        let mut prepared = registry.prepare("test.native", &request()).unwrap();
+        prepared.session.terminate().unwrap();
+        prepared.session.terminate().unwrap();
+        assert_eq!(prepared.session.execute(request().input).err().unwrap().code, "BRO_ISOLATION_SESSION_TERMINATED");
+        assert!(terminated.load(Ordering::SeqCst));
+    }
+    #[test]
     fn rejects_duplicate_provider_registration() {
         let mut registry = IsolationRegistry::new();
         for _ in 0..2 {
             let result = registry.register(Box::new(FakeProvider {
                 actual: [IsolationGuarantee::ProcessBoundary].into(), terminated: Arc::new(AtomicBool::new(false)),
             }));
-            if result.is_err() { assert_eq!(result.unwrap_err().code, "BRO_ISOLATION_PROVIDER_DUPLICATE"); }
+            if let Err(error) = result { assert_eq!(error.code, "BRO_ISOLATION_PROVIDER_DUPLICATE"); }
         }
     }
 }
