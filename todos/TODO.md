@@ -626,7 +626,9 @@ This work is separate from compiler-provider process containment tracked in [iss
 - [ ] Define the first execution boundary for explicit asynchronous functions/task units; require versioned serializable inputs/outputs and reject borrowed references, stack addresses, implicit shared state, and unsupported captures across the boundary.
 - [ ] Define capability transfer/attenuation, typed failure mapping, cancellation/deadline propagation, child-task joining, resource-budget inheritance, cleanup, and nested isolation semantics.
 - [ ] Implement the isolation contract in the separate ProgramEngine after verified general-purpose ProgramIR and artifact execution exist; do not extend provider-plan ExecutionEngine to run programs.
-- [ ] Add a first-party native OS sandbox provider for supported platforms with explicit capability probes and fail-closed guarantees.
+- [x] Add a first-party Linux native process provider with Landlock filesystem confinement, bounded stdio, CPU/address-space/wall-clock limits, process-group cleanup, and a narrow seccomp guard against process-group escape.
+- [x] Add opt-in dedicated non-root UID/GID execution with capability preflight, supplementary-group clearing, ambient/bounding capability reduction, and private workspace ownership.
+- [ ] Add user/mount/PID namespaces or a supported sandbox-runtime adapter, cgroup v2 aggregate budgets and byte/inode workspace quotas, network isolation, and adversarial escape tests before treating this as a hostile-code boundary.
 - [ ] Add optional WASM and OCI-runtime adapters; keep Docker/Podman and other runtime integrations replaceable and do not embed a mandatory container daemon or implement an OCI engine in Bro core.
 - [ ] Define a microVM/remote isolation provider seam for deployments requiring stronger boundaries than local process/container isolation.
 - [ ] Add adversarial boundary, resource-exhaustion, cancellation, cleanup, serialization, and cross-provider conformance tests.
