@@ -646,4 +646,5 @@ See [Execution Engines and Host Capabilities](../docs/architecture/execution-eng
 - [x] Kill the complete invocation cgroup and wait for `cgroup.events` to report `populated 0` before removing it; fail closed if cgroup controls or cleanup are unavailable.
 - [x] Add ordinary-directory rejection, pre-exec membership tests, and an opt-in live delegated-cgroup integration test using `BRO_TEST_NATIVE_CGROUP_V2_PARENT`.
 - [ ] Run the live native-provider cgroup integration test on a CI runner with delegated memory and pids controllers; standard CI validates cgroup setup and membership primitives but may not expose a delegated parent.
-- [ ] Add aggregate CPU bandwidth quotas and per-invocation tmpfs byte/inode quotas; current CPU-time remains an rlimit and workspace-byte budgets are rejected.
+- [x] Add an optional host-configured cgroup v2 `cpu.max` quota/period ceiling for the complete invocation process tree; retain CPU-time rlimits as a separate cumulative per-process limit and fail closed when the CPU controller is not delegated.
+- [ ] Add per-invocation tmpfs byte/inode quotas; workspace-byte budgets remain rejected until a quota-backed workspace lifecycle is implemented.
