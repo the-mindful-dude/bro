@@ -648,3 +648,14 @@ See [Execution Engines and Host Capabilities](../docs/architecture/execution-eng
 - [ ] Run the live native-provider cgroup integration test on a CI runner with delegated memory and pids controllers; standard CI validates cgroup setup and membership primitives but may not expose a delegated parent.
 - [x] Add an optional host-configured cgroup v2 `cpu.max` quota/period ceiling for the complete invocation process tree; retain CPU-time rlimits as a separate cumulative per-process limit and fail closed when the CPU controller is not delegated.
 - [ ] Add per-invocation tmpfs byte/inode quotas; workspace-byte budgets remain rejected until a quota-backed workspace lifecycle is implemented.
+
+
+## Native provider network-deny isolation
+
+- [x] Add an opt-in per-worker Linux network namespace policy to the native provider.
+- [x] Enter the namespace in the child pre-exec phase before worker code; fail closed if the kernel or supervisor denies namespace creation.
+- [x] Advertise isolated versus inherited network mode in the provider feature descriptor.
+- [x] Document that this mode provides network denial only, without veth attachment, endpoint allowlisting, DNS, or controlled egress.
+- [x] Add an opt-in kernel integration test that compares worker and supervisor network namespace identities (`BRO_TEST_NETWORK_NAMESPACE=1`).
+- [ ] Add a host-managed network attachment/endpoint policy adapter for workloads that require narrowly scoped network access; do not weaken network-deny mode to emulate allowlisting.
+- [ ] Run namespace integration tests on a privileged CI runner that permits `CLONE_NEWNET`.
