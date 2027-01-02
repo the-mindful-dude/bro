@@ -205,6 +205,7 @@ impl NativeIsolationProvider {
                     "monotonic_wall_deadline".into(),
                     "bounded_stdio".into(),
                     "private_per_invocation_workspace".into(),
+                    "process_group_escape_syscalls_blocked".into(),
                 ].into(),
             };
             let inner = Arc::new(NativeInner {
@@ -349,6 +350,8 @@ fn execute_child(
             }
             apply_landlock(workspace_fd, &readonly)
                 .map_err(|e| std::io::Error::new(e.kind(), format!("Landlock setup: {e}")))?;
+            install_process_group_filter()
+                .map_err(|e| std::io::Error::new(e.kind(), format!("process-group seccomp filter: {e}")))?;
             Ok(())
         });
     }
@@ -467,6 +470,44 @@ fn apply_landlock(workspace_fd: i32, readonly: &[(i32, u64)]) -> std::io::Result
     })();
     unsafe { libc::close(ruleset); }
     result
+}
+
+#[cfg(target_os = "linux")]
+fn install_process_group_filter() -> std::io::Result<()> {
+    // The child already has a dedicated process group. Prevent it from joining
+    // the host group or creating a new session that would evade group cleanup.
+    #[cfg(target_arch = "x86_64")]
+    const AUDIT_ARCH: u32 = 0xc000_003e;
+    #[cfg(target_arch = "aarch64")]
+    const AUDIT_ARCH: u32 = 0xc000_00b7;
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "process-group seccomp filter is not defined for this Linux architecture"));
+
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    {
+        const BPF_LD_W_ABS: u16 = 0x20;
+        const BPF_JMP_JEQ_K: u16 = 0x15;
+        const BPF_RET_K: u16 = 0x06;
+        const RET_KILL_PROCESS: u32 = 0x8000_0000;
+        const RET_ERRNO: u32 = 0x0005_0000;
+        const RET_ALLOW: u32 = 0x7fff_0000;
+        let mut filter = [
+            libc::sock_filter { code: BPF_LD_W_ABS, jt: 0, jf: 0, k: 4 },
+            libc::sock_filter { code: BPF_JMP_JEQ_K, jt: 1, jf: 0, k: AUDIT_ARCH },
+            libc::sock_filter { code: BPF_RET_K, jt: 0, jf: 0, k: RET_KILL_PROCESS },
+            libc::sock_filter { code: BPF_LD_W_ABS, jt: 0, jf: 0, k: 0 },
+            libc::sock_filter { code: BPF_JMP_JEQ_K, jt: 0, jf: 1, k: libc::SYS_setpgid as u32 },
+            libc::sock_filter { code: BPF_RET_K, jt: 0, jf: 0, k: RET_ERRNO | libc::EPERM as u32 },
+            libc::sock_filter { code: BPF_JMP_JEQ_K, jt: 0, jf: 1, k: libc::SYS_setsid as u32 },
+            libc::sock_filter { code: BPF_RET_K, jt: 0, jf: 0, k: RET_ERRNO | libc::EPERM as u32 },
+            libc::sock_filter { code: BPF_RET_K, jt: 0, jf: 0, k: RET_ALLOW },
+        ];
+        let program = libc::sock_fprog { len: filter.len() as u16, filter: filter.as_mut_ptr() };
+        if unsafe { libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &program as *const libc::sock_fprog) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -619,6 +660,24 @@ mod tests {
         let error = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap_err();
         assert_eq!(error.code, "BRO_ISOLATION_WORKER_FAILED");
         assert!(!outside.exists(), "Landlock must prevent writes outside the private workspace");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[test]
+    fn worker_cannot_escape_its_process_group_with_setpgid() {
+        let python = Path::new("/usr/bin/python3");
+        if !python.exists() { return; }
+        let root = workspace();
+        let script = "import os; os.setpgid(0, os.getpgid(os.getppid()))";
+        let provider = NativeIsolationProvider::new(
+            NativeProviderConfig::new(python, &root).arg("-c").arg(script),
+        ).unwrap();
+        let descriptor = provider.descriptor();
+        let mut prepared = provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
+        let error = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap_err();
+        assert_eq!(error.code, "BRO_ISOLATION_WORKER_FAILED");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }
