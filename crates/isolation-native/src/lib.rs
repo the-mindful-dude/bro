@@ -381,12 +381,12 @@ impl IsolationProvider for NativeIsolationProvider {
         if request.requirement.profile_id != NATIVE_PROFILE_ID || request.requirement.profile_version != NATIVE_PROFILE_VERSION {
             return Err(err("BRO_ISOLATION_PROFILE_UNSUPPORTED", "native provider supports native-landlock-v1 profile version 1"));
         }
-        if request.budget.workspace_bytes.is_some()
+        if (request.budget.workspace_bytes.is_some() && self.inner.tmpfs_workspace.is_none())
             || request.budget.cpu_time_millis.is_some_and(|v| v % 1000 != 0)
             || (unsafe { libc::geteuid() } == 0 && self.inner.execution_identity.is_none()
                 && self.inner.cgroup_parent.is_none()
                 && (request.budget.process_count.is_some() || request.budget.thread_count.is_some())) {
-            return Err(err("BRO_ISOLATION_BUDGET_UNSUPPORTED", "workspace quotas, sub-second CPU quotas, and root process-count quotas cannot be enforced precisely"));
+            return Err(err("BRO_ISOLATION_BUDGET_UNSUPPORTED", "workspace quotas require a configured tmpfs workspace; sub-second CPU quotas and root process-count quotas cannot be enforced precisely"));
         }
         let mut guarantees = [
             IsolationGuarantee::ProcessBoundary,
@@ -536,7 +536,7 @@ fn execute_child(
                     .map_err(|e| std::io::Error::new(e.kind(), format!("create private mount namespace: {e}")))?;
             }
             if let Some(limit) = tmpfs_workspace {
-                mount_bounded_tmpfs(&workspace_path, limit, execution_identity)
+                mount_bounded_tmpfs(&workspace_path, limit, budget.workspace_bytes, execution_identity)
                     .map_err(|e| std::io::Error::new(e.kind(), format!("mount bounded invocation tmpfs: {e}")))?;
                 let path = std::ffi::CString::new(workspace_path.as_os_str().as_encoded_bytes())
                     .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "workspace path contains NUL"))?;
@@ -654,7 +654,7 @@ fn enter_private_mount_namespace() -> std::io::Result<()> {
 
 #[cfg(target_os = "linux")]
 fn mount_bounded_tmpfs(
-    workspace: &Path, limit: TmpfsWorkspaceLimit,
+    workspace: &Path, limit: TmpfsWorkspaceLimit, requested_bytes: Option<u64>,
     identity: Option<ProviderExecutionIdentity>,
 ) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
@@ -663,9 +663,13 @@ fn mount_bounded_tmpfs(
     }
     let target = std::ffi::CString::new(workspace.as_os_str().as_bytes())
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "workspace path contains NUL"))?;
+    let effective_bytes = requested_bytes.map_or(limit.max_bytes, |requested| requested.min(limit.max_bytes));
+    if effective_bytes == 0 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "requested tmpfs byte limit must be non-zero"));
+    }
     let options = std::ffi::CString::new(format!(
         "size={},nr_inodes={},mode=0700,uid={},gid={}",
-        limit.max_bytes, limit.max_files,
+        effective_bytes, limit.max_files,
         identity.map_or_else(|| unsafe { libc::geteuid() }, |value| value.uid),
         identity.map_or_else(|| unsafe { libc::getegid() }, |value| value.gid)
     )).expect("numeric tmpfs options contain no NUL");
