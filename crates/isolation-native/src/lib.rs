@@ -417,7 +417,7 @@ fn execute_child(
     };
 
     let mut cgroup = inner.cgroup_parent.as_deref()
-        .map(|parent| PreparedNativeCgroup::prepare(parent, memory, process_limit))
+        .map(|parent| PreparedNativeCgroup::prepare(parent, memory, process_limit.map(u64::from)))
         .transpose()?;
     let cgroup_policy = cgroup.as_ref().map(PreparedNativeCgroup::child_policy);
     let execution_identity = inner.execution_identity;
