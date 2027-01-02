@@ -243,6 +243,7 @@ impl IsolationRequest {
         if self.budget.input_bytes.is_some_and(|limit| u64::try_from(self.input.bytes.len()).unwrap_or(u64::MAX) > limit) {
             return Err(IsolationError::new("BRO_ISOLATION_INPUT_LIMIT", "execution input exceeds the host-configured input budget"));
         }
+        Ok(())
     }
 }
 
