@@ -1302,15 +1302,17 @@ mod tests {
         let byte_provider = NativeIsolationProvider::new(
             NativeProviderConfig::new("/bin/sh", &root)
                 .arg("-c")
-                .arg("dd if=/dev/zero of=payload bs=4096 count=64 2>/dev/null; code=$?; test $code -ne 0; wc -c < payload")
+                .arg("i=0; while [ \"$i\" -lt 10000 ]; do printf '12345678' >> payload 2>/dev/null || break; i=$((i+1)); done; printf '%s' \"$i\"")
                 .tmpfs_workspace(32 * 1024, 32)
                 .allow_read_only_path("/usr/bin"),
         ).unwrap();
         let descriptor = byte_provider.descriptor();
         let mut prepared = byte_provider.prepare(&request(descriptor.platforms[0].id.clone())).unwrap();
         let output = prepared.session.execute(request(descriptor.platforms[0].id.clone()).input).unwrap();
-        let bytes: u64 = String::from_utf8(output.bytes).unwrap().trim().parse().unwrap();
+        let chunks: u64 = String::from_utf8(output.bytes).unwrap().trim().parse().unwrap();
+        let bytes = chunks * 8;
         assert!(bytes <= 32 * 1024, "tmpfs exceeded byte quota: {bytes}");
+        assert!(bytes > 0 && bytes < 32 * 1024, "worker did not hit byte quota: {bytes}");
 
         let inode_provider = NativeIsolationProvider::new(
             NativeProviderConfig::new("/bin/sh", &root)
