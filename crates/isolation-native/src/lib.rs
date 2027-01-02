@@ -540,6 +540,7 @@ fn clear_process_capabilities() -> std::io::Result<()> {
     #[repr(C)]
     struct CapHeader { version: u32, pid: i32 }
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct CapData { effective: u32, permitted: u32, inheritable: u32 }
     const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
     let header = CapHeader { version: LINUX_CAPABILITY_VERSION_3, pid: 0 };
