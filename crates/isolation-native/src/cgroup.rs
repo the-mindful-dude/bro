@@ -25,7 +25,7 @@ pub(crate) struct ChildCgroup {
 }
 
 impl PreparedNativeCgroup {
-    pub(crate) fn validate_parent(parent: &Path) -> Result<PathBuf, super::IsolationError> {
+    pub(crate) fn validate_parent(parent: &Path, require_pids: bool) -> Result<PathBuf, super::IsolationError> {
         let parent = fs::canonicalize(parent).map_err(|error| {
             super::err("BRO_ISOLATION_CGROUP_PARENT_INVALID", format!("cannot resolve delegated cgroup parent: {error}"))
         })?;
@@ -43,6 +43,11 @@ impl PreparedNativeCgroup {
         {
             return Err(super::err("BRO_ISOLATION_CGROUP_MEMORY_UNAVAILABLE", "memory controller must be available and enabled in the delegated cgroup parent"));
         }
+        if require_pids && (!available.split_whitespace().any(|entry| entry == "pids")
+            || !enabled.split_whitespace().any(|entry| entry == "pids"))
+        {
+            return Err(super::err("BRO_ISOLATION_CGROUP_PIDS_UNAVAILABLE", "pids controller must be available and enabled in the delegated cgroup parent"));
+        }
         Ok(parent)
     }
 
@@ -54,19 +59,7 @@ impl PreparedNativeCgroup {
         if memory_max_bytes == 0 || process_count_max == Some(0) {
             return Err(super::err("BRO_ISOLATION_CGROUP_LIMIT_INVALID", "cgroup memory and process limits must be non-zero"));
         }
-        let parent = Self::validate_parent(parent)?;
-        if process_count_max.is_some() {
-            let available = fs::read_to_string(parent.join("cgroup.controllers"))
-                .map_err(|error| super::err("BRO_ISOLATION_CGROUP_PROBE_FAILED", error.to_string()))?;
-            let enabled = fs::read_to_string(parent.join("cgroup.subtree_control"))
-                .map_err(|error| super::err("BRO_ISOLATION_CGROUP_PROBE_FAILED", error.to_string()))?;
-            if !available.split_whitespace().any(|entry| entry == "pids")
-                || !enabled.split_whitespace().any(|entry| entry == "pids")
-            {
-                return Err(super::err("BRO_ISOLATION_CGROUP_PIDS_UNAVAILABLE", "pids controller must be available and enabled to enforce process/thread budgets"));
-            }
-        }
-
+        let parent = Self::validate_parent(parent, process_count_max.is_some())?;
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let path = parent.join(format!("bro-native-{}-{id}", std::process::id()));
         fs::create_dir(&path).map_err(|error| {
@@ -173,7 +166,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("bro-native-not-cgroup-{}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         assert_eq!(
-            PreparedNativeCgroup::validate_parent(&path).err().unwrap().code,
+            PreparedNativeCgroup::validate_parent(&path, false).err().unwrap().code,
             "BRO_ISOLATION_CGROUP_V2_REQUIRED"
         );
         fs::remove_dir_all(path).unwrap();
