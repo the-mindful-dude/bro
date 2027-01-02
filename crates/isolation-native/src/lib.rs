@@ -457,6 +457,7 @@ fn execute_child(
     let cgroup_policy = cgroup.as_ref().map(PreparedNativeCgroup::child_policy);
     let execution_identity = inner.execution_identity;
     let cap_last_cap = inner.cap_last_cap;
+    let isolate_network = inner.isolate_network;
     let executable = inner.executable.clone();
     let args = inner.args.clone();
     let environment = inner.environment.clone();
@@ -475,7 +476,7 @@ fn execute_child(
                 policy.join_in_child()
                     .map_err(|e| std::io::Error::new(e.kind(), format!("join invocation cgroup: {e}")))?;
             }
-            if inner.isolate_network && libc::unshare(libc::CLONE_NEWNET) != 0 {
+            if isolate_network && libc::unshare(libc::CLONE_NEWNET) != 0 {
                 let error = std::io::Error::last_os_error();
                 return Err(std::io::Error::new(error.kind(), format!("create isolated network namespace: {error}")));
             }
