@@ -2,6 +2,7 @@
 //! Each invocation runs in a fresh process group with Landlock and bounded resources.
 
 mod cgroup;
+pub use cgroup::CpuBandwidthLimit;
 use cgroup::PreparedNativeCgroup;
 use isolation::{
     ExecutionOutput, IsolationError, IsolationGuarantee, IsolationProvider,
@@ -58,8 +59,10 @@ pub struct NativeProviderConfig {
     pub max_output_bytes: u64,
     /// Optional dedicated Unix identity. Requires a privileged Linux supervisor.
     pub execution_identity: Option<ProviderExecutionIdentity>,
-    /// Optional delegated cgroup v2 parent for aggregate per-invocation memory and task limits.
+    /// Optional delegated cgroup v2 parent for aggregate per-invocation memory, CPU bandwidth, and task limits.
     pub cgroup_parent: Option<PathBuf>,
+    /// Optional aggregate CPU bandwidth ceiling. Requires a delegated cgroup v2 cpu controller.
+    pub cpu_bandwidth: Option<CpuBandwidthLimit>,
 }
 
 impl NativeProviderConfig {
@@ -77,6 +80,7 @@ impl NativeProviderConfig {
             max_output_bytes: DEFAULT_OUTPUT,
             execution_identity: None,
             cgroup_parent: None,
+            cpu_bandwidth: None,
         }
     }
 
@@ -116,6 +120,11 @@ impl NativeProviderConfig {
         self.cgroup_parent = Some(parent.into());
         self
     }
+
+    pub fn cpu_bandwidth(mut self, quota_micros: u64, period_micros: u64) -> Self {
+        self.cpu_bandwidth = Some(CpuBandwidthLimit { quota_micros, period_micros });
+        self
+    }
 }
 
 struct ReadOnlyHandle {
@@ -138,6 +147,7 @@ struct NativeInner {
     execution_identity: Option<ProviderExecutionIdentity>,
     cap_last_cap: u32,
     cgroup_parent: Option<PathBuf>,
+    cpu_bandwidth: Option<CpuBandwidthLimit>,
 }
 
 pub struct NativeIsolationProvider {
@@ -240,8 +250,12 @@ impl NativeIsolationProvider {
             }
 
             let cap_last_cap = if config.execution_identity.is_some() { read_cap_last_cap()? } else { 0 };
+            if config.cpu_bandwidth.is_some() && config.cgroup_parent.is_none() {
+                return Err(err("BRO_ISOLATION_CGROUP_REQUIRED", "CPU bandwidth limits require a delegated cgroup v2 parent"));
+            }
+            if let Some(limit) = config.cpu_bandwidth { limit.validate()?; }
             let cgroup_parent = config.cgroup_parent.as_deref()
-                .map(|parent| PreparedNativeCgroup::validate_parent(parent, false))
+                .map(|parent| PreparedNativeCgroup::validate_parent(parent, false, config.cpu_bandwidth.is_some()))
                 .transpose()?;
             let mut profile_guarantees = [
                 IsolationGuarantee::ProcessBoundary,
@@ -277,6 +291,7 @@ impl NativeIsolationProvider {
                     if config.execution_identity.is_some() { "capability_bounding_set_cleared".into() } else { "capability_bounding_set_inherited".into() },
                     if cgroup_parent.is_some() { "cgroup_v2_aggregate_memory_limits".into() } else { "per_process_rlimit_memory".into() },
                     if cgroup_parent.is_some() { "cgroup_v2_process_tree_cleanup".into() } else { "process_group_cleanup".into() },
+                    if config.cpu_bandwidth.is_some() { "cgroup_v2_cpu_bandwidth_limit".into() } else { "rlimit_cpu_time_only".into() },
                 ].into(),
             };
             let inner = Arc::new(NativeInner {
@@ -288,6 +303,7 @@ impl NativeIsolationProvider {
                 execution_identity: config.execution_identity,
                 cap_last_cap,
                 cgroup_parent,
+                cpu_bandwidth: config.cpu_bandwidth,
             });
             Ok(Self { inner, descriptor })
         }
@@ -319,7 +335,8 @@ impl IsolationProvider for NativeIsolationProvider {
         }
         if let Some(parent) = self.inner.cgroup_parent.as_deref() {
             PreparedNativeCgroup::validate_parent(parent,
-                request.budget.process_count.is_some() || request.budget.thread_count.is_some())?;
+                request.budget.process_count.is_some() || request.budget.thread_count.is_some(),
+                self.inner.cpu_bandwidth.is_some())?;
         }
         Ok(PreparedIsolation {
             guarantees,
@@ -417,7 +434,9 @@ fn execute_child(
     };
 
     let mut cgroup = inner.cgroup_parent.as_deref()
-        .map(|parent| PreparedNativeCgroup::prepare(parent, memory, process_limit.map(u64::from)))
+        .map(|parent| PreparedNativeCgroup::prepare(
+            parent, memory, process_limit.map(u64::from), inner.cpu_bandwidth,
+        ))
         .transpose()?;
     let cgroup_policy = cgroup.as_ref().map(PreparedNativeCgroup::child_policy);
     let execution_identity = inner.execution_identity;
@@ -719,6 +738,12 @@ fn validate_config(config: &NativeProviderConfig) -> Result<(), IsolationError> 
         || config.max_wall_time.is_zero() || config.max_memory_bytes == 0
         || config.max_input_bytes == 0 || config.max_output_bytes == 0 {
         return Err(err("BRO_ISOLATION_CONFIG_INVALID", "limits must be non-zero and CPU time must use whole seconds"));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(limit) = config.cpu_bandwidth { limit.validate()?; }
+    #[cfg(target_os = "linux")]
+    if config.cpu_bandwidth.is_some() && config.cgroup_parent.is_none() {
+        return Err(err("BRO_ISOLATION_CGROUP_REQUIRED", "CPU bandwidth limits require a delegated cgroup v2 parent"));
     }
     #[cfg(target_os = "linux")]
     if let Some(identity) = config.execution_identity {
