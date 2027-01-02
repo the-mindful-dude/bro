@@ -329,6 +329,7 @@ fn execute_child(
     let mut command = Command::new(&executable);
     command.args(&args).env_clear().current_dir(workspace)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.process_group(0);
     for (key, value) in environment { command.env(key, value); }
     command.env("HOME", workspace).env("TMPDIR", workspace).env("TMP", workspace);
 
@@ -336,7 +337,6 @@ fn execute_child(
     // remain owned by the parent until spawn returns.
     unsafe {
         command.pre_exec(move || {
-            if libc::setsid() != 0 { return Err(std::io::Error::last_os_error()); }
             set_limit(libc::RLIMIT_CPU, cpu_seconds as libc::rlim_t)
                 .map_err(|e| std::io::Error::new(e.kind(), format!("RLIMIT_CPU: {e}")))?;
             set_limit(libc::RLIMIT_AS, memory as libc::rlim_t)
