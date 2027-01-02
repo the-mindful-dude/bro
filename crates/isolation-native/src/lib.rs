@@ -920,7 +920,7 @@ mod tests {
     fn identity_preflight_rejects_missing_transition_capabilities() {
         if unsafe { libc::geteuid() } != 0 { return; }
         let required = (1u64 << 6) | (1u64 << 7) | (1u64 << 8);
-        if effective_capability_mask().map_or(false, |mask| mask & required == required) { return; }
+        if effective_capability_mask().is_ok_and(|mask| mask & required == required) { return; }
         let root = workspace();
         let config = NativeProviderConfig::new("/bin/cat", &root)
             .execution_identity(ProviderExecutionIdentity::new(65534, 65534));
